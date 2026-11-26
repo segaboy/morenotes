@@ -172,9 +172,15 @@ internal sealed class NotebookCaptionButton : CheckBox
         g.ScaleTransform(scale, scale);
         if (disclosure)
         {
-            if (Checked) g.RotateTransform(-90);
-            using (var pen = new Pen(ForeColor, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                g.DrawLines(pen, new[] { new PointF(-4.8f, -2.4f), new PointF(0, 2.4f), new PointF(4.8f, -2.4f) });
+            using (var pen = new Pen(ForeColor, 1.4f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                // Two offset tab outlines. A filled front tab marks a collapsed stack.
+                g.DrawLines(pen, new[] { new PointF(-3.2f, -4.5f), new PointF(-3.2f, -5.5f),
+                    new PointF(5.2f, -5.5f), new PointF(5.2f, 1.8f), new PointF(4.2f, 1.8f) });
+                var front = new RectangleF(-5.6f, -2.4f, 8.3f, 7.1f);
+                if (Checked) using (var ink = new SolidBrush(ForeColor)) g.FillRectangle(ink, front);
+                g.DrawRectangle(pen, front.X, front.Y, front.Width, front.Height);
+            }
             g.Restore(saved);
             return;
         }
@@ -199,6 +205,7 @@ internal sealed class NotebookTabLabel : Label
     internal string GroupKey;
     internal BookmarkNotebook[] Books = new BookmarkNotebook[0];
     internal Color[] BandColors, BandInks;
+    internal bool Gradient;
     internal GroupListButton ListButton;
     internal bool DropReady;
     internal string Representative;
@@ -260,6 +267,16 @@ internal sealed class NotebookTabLabel : Label
         for (int i = 0; i < Books.Length; i++)
             using (var fill = new SolidBrush(BandColors[i]))
                 graphics.FillRectangle(fill, Boundary(i), y, Boundary(i + 1) - Boundary(i), height);
+        if (!Gradient) return;
+        for (int i = 1; i < Books.Length; i++)
+        {
+            int seam = Boundary(i);
+            int radius = Math.Min(seam - Boundary(i - 1), Boundary(i + 1) - seam) / 3;
+            if (radius == 0) continue;
+            var area = new Rectangle(seam - radius, y, 2 * radius, height);
+            using (var blend = new LinearGradientBrush(area, BandColors[i - 1], BandColors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
+                graphics.FillRectangle(blend, area);
+        }
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -270,7 +287,7 @@ internal sealed class NotebookTabLabel : Label
         {
             horizontal = TextFormatFlags.HorizontalCenter;
             int centeredWidth = Width - 2 * Padding.Left;
-            if (Pin != null && centeredWidth >= TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width)
+            if ((Pin != null || Collapse != null) && centeredWidth >= TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width)
                 title.Width = centeredWidth;
         }
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
@@ -297,11 +314,11 @@ internal sealed class NotebookTabLabel : Label
             int pinWidth = HostChrome.Px(18, dpi);
             Pin.Bounds = new Rectangle(inset - HostChrome.Px(3, dpi), 0, pinWidth, height);
             inset = Pin.Right + HostChrome.Px(2, dpi);
-            if (Collapse != null)
-            {
-                Collapse.Bounds = new Rectangle(Pin.Right, 0, HostChrome.Px(15, dpi), height);
-                inset = Collapse.Right + HostChrome.Px(2, dpi);
-            }
+        }
+        if (Collapse != null)
+        {
+            Collapse.Bounds = new Rectangle(Pin == null ? inset : Pin.Right, 0, HostChrome.Px(15, dpi), height);
+            inset = Collapse.Right + HostChrome.Px(2, dpi);
         }
         Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
         Bounds = Rectangle.FromLTRB(bandLeft, 0, right + endPadding, height);

@@ -57,7 +57,7 @@ internal static class SavedSessionTests
         Directory.CreateDirectory(directory);
         try
         {
-            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed" })
+            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins" })
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath, "sessiontest " + run.ToString("D") + " " + phase) {
                     UseShellExecute = false, CreateNoWindow = true
@@ -259,6 +259,11 @@ internal static class SavedSessionTests
     }
     private static void RunPhase(Guid run, string phase)
     {
+        if (phase == "collapse-pins" || phase == "reopen-collapsed-pins")
+        {
+            PrototypeTests.CheckCollapsedPins(new SessionStore(Path.Combine(DirectoryFor(run), "pinned-stack.xml")), phase == "reopen-collapsed-pins");
+            return;
+        }
         if (phase == "collapse" || phase == "reopen-collapsed")
         {
             PrototypeTests.CheckCollapsedNotebook(new SessionStore(Path.Combine(DirectoryFor(run), "collapsed.xml")), phase == "reopen-collapsed");

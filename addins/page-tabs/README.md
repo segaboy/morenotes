@@ -99,13 +99,13 @@ Click the outlined pushpin at the left of a notebook label to pin the entire gro
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. If labels are hidden or a group is in the overflow menu, right-click one of its regular tabs and choose **Pin notebook group** or **Unpin notebook group**. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 
-Click the small chevron beside an individual notebook's pin to show just its selected page tab and a separate list button immediately to the right. The list shows each page beside its section name, with the same colored edge as its tab. A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the notebook collapsed. MoreTabs remembers that tab when you switch notebooks or restart. Click the chevron again to expand the tabs in their original order. When labels are hidden, choose **Expand notebook tabs** from the list.
+Click the **stacked tabs** icon beside a notebook's pin or at the left of **Pinned** to show its selected page tab and a separate list button. The front tab in the icon fills in when the group is collapsed. The list shows each page beside its section name, with the same colored edge as its tab. A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the group collapsed. MoreTabs remembers that tab when you switch groups or restart. Click the stack again to expand the tabs in their original order. When labels are hidden, use the expand command at the bottom of the list.
 
 ![A collapsed Open Studio notebook with its page list open beside the expanded Workshop notebook](media/collapsed-notebook.png)
 
-To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. Each keeps its own segment of the label. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
+To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Settings → Blend combined group colors** for solid segments. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
-![Open Studio and Workshop sharing one page tab, with the list open to three pages grouped by notebook](media/combined-notebooks.png)
+![Collapsed Pinned group beside Open Studio and Workshop, whose blended notebook band sits below the page tab and open list button](media/combined-notebooks.png)
 
 When a notebook label is hidden or its tabs are in the overflow menu, right-click a page tab and use **Combine group with** to choose the other notebook.
 

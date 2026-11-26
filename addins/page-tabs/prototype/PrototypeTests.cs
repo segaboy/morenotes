@@ -421,7 +421,7 @@ internal static class PrototypeTests
     private static void ClickDisclosure(NotebookTabLabel label)
     {
         var button = label.Collapse;
-        Check(button != null && button.Visible && button.Left == label.Pin.Right, "Missing disclosure beside the notebook pin.");
+        Check(button != null && button.Visible && (label.Pinned || button.Left == label.Pin.Right), "Missing group stack button.");
         var center = new Point(button.Width / 2, button.Height / 2);
         Check(label.GetChildAtPoint(new Point(button.Left + center.X, button.Top + center.Y)) == button,
             "The notebook disclosure must have its own hit target.");
@@ -459,7 +459,7 @@ internal static class PrototypeTests
             var visible = strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key);
             Check(atlas.Collapsed && atlas.ListButton.Available && atlas.Visible && !strip.MoreTabs.Available &&
                 face().Bounds.Right + face().Margin.Right + atlas.ListButton.Margin.Left == atlas.ListButton.Bounds.Left &&
-                label("Tools").Collapse == null && label("Pinned").Collapse == null && strip.ActiveTabKey == pages.Current &&
+                label("Tools").Collapse == null && label("Pinned").Collapse.Visible && strip.ActiveTabKey == pages.Current &&
                 store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Collapsing changed a tab, misplaced the list, or affected another group.");
             Check(((SavedTab)face().Tag).Key == expected && visible.SequenceEqual(reopen ? new[] {"pinned", "b/1", expected} :
                 new[] {"pinned", expected, "b/1"}), "Expected notebook representative " + expected + " among visible tabs: " + String.Join(", ", visible));
@@ -474,7 +474,7 @@ internal static class PrototypeTests
                 atlas.ListButton.ShowDropDown();
                 var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
                 command.PerformClick();
-                Check(atlas.ListButton == null && !store.Read().CollapsedNotebooks.Any(), "The list could not expand a notebook with hidden labels.");
+                Check(atlas.ListButton == null && !store.Read().CollapsedGroups.Any(), "The list could not expand a notebook with hidden labels.");
                 Console.WriteLine("PASS reopened collapsed notebook, hidden captions and expansion from the list.");
                 return;
             }
@@ -511,6 +511,56 @@ internal static class PrototypeTests
             combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
             Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
             Console.WriteLine("PASS notebook disclosure, shared page list, duplicate identity, focus, overflow, pins, combine and separate.");
+        }
+    }
+
+    internal static void CheckCollapsedPins(SessionStore store, bool reopen)
+    {
+        var pages = new TestPages();
+        string[] ids = { "a/1", "a/2", "b/1", "b/2" };
+        pages.Navigate(reopen ? "a/2" : "a/1");
+        if (!reopen) store.Change(s => {
+            foreach (var id in ids)
+                s.Tabs.Add(new SavedTab(id, new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id]), id != "a/2"));
+            return true;
+        });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(1100, 300) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 1100, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed(pages.Current);
+            var pinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned);
+            if (!reopen) ClickDisclosure(pinned);
+            Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == pinned && t.Available);
+            Check(pinned.Pin == null && pinned.Collapsed && pinned.ListButton.Available &&
+                ((SavedTab)face().Tag).Key == (reopen ? "b/2" : "a/1") && face().Bounds.Right <= pinned.ListButton.Bounds.Left,
+                "Pinned lost its selected page or separate list.");
+            pinned.ListButton.ShowDropDown();
+            var rows = pinned.ListButton.DropDownItems.OfType<GroupPageRow>().ToArray();
+            Check(rows.Select(t => (string)t.Tag).SequenceEqual(new[]{"a/1","b/1","b/2"}) &&
+                pinned.ListButton.DropDownItems.OfType<BookmarkHeader>().Single().Text == "Pinned", "Pinned menu mixed notebook groups or lost page order.");
+            if (reopen)
+            {
+                pinned.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand pinned tabs").PerformClick();
+                Check(pinned.ListButton == null && strip.Items.OfType<PageTabButton>().Count(t => t.Group == pinned && t.Available) == 3,
+                    "Expanding the Pinned menu lost a page.");
+            }
+            else
+            {
+                rows.Last().PerformClick();
+                pinned.ListButton.HideDropDown();
+                strip.ClickTab("a/2");
+                Check(((SavedTab)face().Tag).Key == "b/2", "Leaving Pinned changed the remembered page.");
+                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[0].PerformClick();
+                strip.TabMenuFor(store.Read().Tabs.First()).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand pinned tabs").PerformClick();
+                strip.TabMenuFor(store.Read().Tabs.First()).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse pinned tabs").PerformClick();
+                Check(!pinned.Visible && pinned.ListButton.Available && ((SavedTab)face().Tag).Key == "b/2",
+                    "Pinned collapse requires visible notebook labels.");
+                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[0].PerformClick();
+            }
+            Console.WriteLine("PASS Pinned stack, multi-notebook list, selection, saved order and hidden labels.");
         }
     }
 
@@ -558,6 +608,11 @@ internal static class PrototypeTests
                 DragCaption(label("Workshop"), label("Atlas"), true);
             }
             var combined = label("Atlas / Workshop");
+            var blend = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Blend combined group colors");
+            Check(blend.Enabled && blend.Checked == !reopen, "The gradient default or saved preference was lost.");
+            CheckBandColors(combined, blend.Checked);
+            blend.PerformClick();
+            CheckBandColors(combined, blend.Checked);
             Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left >= face(combined).Bounds.Right &&
                 combined.ListButton.Bounds.Right <= combined.Right && !strip.MoreTabs.Available &&
                 combined.BandColors.Length == 2 && combined.BandColors[0] != combined.BandColors[1] &&
@@ -567,6 +622,7 @@ internal static class PrototypeTests
                 Check(combined.Pin.Checked && ((SavedTab)face(combined).Tag).Key == "b/1", "Restart lost the combined pin or last displayed tab.");
                 DragCaption(label("Personal"), combined, true);
                 combined = label("Atlas / Workshop / Personal");
+                CheckBandColors(combined, true);
                 Check(combined.Pin.Checked && ((SavedTab)face(combined).Tag).Key == outside, "Adding a third notebook lost the pin or active tab.");
                 combined.ListButton.ShowDropDown();
                 combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
@@ -614,10 +670,35 @@ internal static class PrototypeTests
             strip.Host.Width = 1300;
             var settings = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems;
             settings[0].PerformClick();
-            Check(strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4, "Disabling grouping should expand every page.");
+            Check(!blend.Enabled && !blend.Checked && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4,
+                "Turning grouping off should suspend the gradient control and expand every page.");
             settings[0].PerformClick();
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
+        }
+    }
+
+    private static void CheckBandColors(NotebookTabLabel group, bool blended)
+    {
+        using (var image = new Bitmap(group.Width, group.Height))
+        using (var g = Graphics.FromImage(image))
+        {
+            group.PaintSegments(g, 0, group.Height);
+            var pixels = Enumerable.Range(0, group.Width).Select(x => image.GetPixel(x, group.Height / 2).ToArgb()).ToArray();
+            var covers = group.BandColors.Select(c => c.ToArgb()).ToArray();
+            int previous = -1;
+            foreach (int color in covers)
+            {
+                int index = Array.IndexOf(pixels, color, previous + 1);
+                Check(index > previous, "A combined notebook lost its exact cover color or position.");
+                if (previous >= 0)
+                {
+                    int shades = pixels.Skip(previous).Take(index - previous).Distinct().Count();
+                    Check((shades > 2) == blended, "Expected gradient " + blended + ", caption setting " + group.Gradient +
+                        ", found " + shades + " shades between x=" + previous + " and " + index + ".");
+                }
+                previous = index;
+            }
         }
     }
 

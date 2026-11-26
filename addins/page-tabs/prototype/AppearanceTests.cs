@@ -675,10 +675,10 @@ internal static class AppearanceTests
                     int pad = colored ? 2 * edge : 0;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
                         label.Font.Size < first.Font.Size && box.Left + pad == group.First().Bounds.Left &&
-                        (label.Pin == null ? label.Padding.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) :
+                        (label.Pin == null ? label.Collapse.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) :
                             label.Pin.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) - HostChrome.Px(3, chrome.Dpi) &&
-                            label.Collapse.Left == label.Pin.Right &&
-                            label.Padding.Left == label.Collapse.Right + HostChrome.Px(2, chrome.Dpi)) && box.Right - pad == group.Last().Bounds.Right &&
+                            label.Collapse.Left == label.Pin.Right) &&
+                        label.Padding.Left == label.Collapse.Right + HostChrome.Px(2, chrome.Dpi) && box.Right - pad == group.Last().Bounds.Right &&
                         box.Height == label.Font.Height + HostChrome.Px(3, chrome.Dpi) &&
                         (bottom ? group.First().Bounds.Top == 0 : group.First().Bounds.Bottom == strip.Height),
                         "The caption must center in the full space between the tab and band edges, with equal end padding.");
