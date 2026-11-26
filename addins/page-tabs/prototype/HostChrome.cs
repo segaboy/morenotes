@@ -16,6 +16,9 @@ internal sealed class HostChrome
     private bool? nativeDark;
     internal bool DarkSections { get { return nativeDark ?? (Surface.GetBrightness() < 0.5f); } }
     internal bool Measured, HighContrast;
+    internal bool AllowAnimation = true;
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
     private DateTime nextRead;
     private bool verticalTabs;
     private Size ribbonSize;
@@ -133,6 +136,8 @@ internal sealed class HostChrome
         bool contrast = SystemInformation.HighContrast;
         if (!force && Dpi == dpi && HighContrast == contrast && verticalTabs == vertical && DateTime.UtcNow < nextRead) return;
         nextRead = DateTime.UtcNow.AddSeconds(2);
+        int animations;
+        AllowAnimation = SystemParametersInfo(0x1042, 0, out animations, 0) && animations != 0; // SPI_GETCLIENTAREAANIMATION
         if (Dpi != dpi || HighContrast != contrast)
         {
             // Retain the measured logical inset when moving a covered window between monitors.

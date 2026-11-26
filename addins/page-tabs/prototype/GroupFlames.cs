@@ -1,0 +1,85 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
+// All visible groups share one small, transparent tile per frame. The caption,
+// tab face and gaps sample it in the same coordinates so the fire stays continuous.
+internal sealed class GroupFlames : IDisposable
+{
+    internal const int FrameCount = 48;
+    internal int Frame;
+    private readonly TextureBrush[] frames = new TextureBrush[FrameCount];
+    private int tileHeight, tileWidth;
+
+    internal void Paint(Graphics g, Rectangle area, Point origin, int height, uint dpi)
+    {
+        if (area.Width <= 0 || area.Height <= 0 || height <= 0) return;
+        int width = HostChrome.Px(112, dpi);
+        if (tileWidth != width || tileHeight != height)
+        {
+            Dispose();
+            tileWidth = width;
+            tileHeight = height;
+        }
+        var brush = frames[Frame] ?? (frames[Frame] = MakeFrame(width, height, Frame));
+        brush.ResetTransform();
+        brush.TranslateTransform(origin.X, origin.Y);
+        g.FillRectangle(brush, area);
+    }
+
+    private static TextureBrush MakeFrame(int width, int height, int frame)
+    {
+        using (var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb))
+        {
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.ScaleTransform(width / 112f, height / 40f);
+                double phase = frame * 2 * Math.PI / FrameCount;
+                DrawLayer(g, phase, 0, 33, Color.FromArgb(52, 238, 83, 23));
+                DrawLayer(g, phase, 9, 18, Color.FromArgb(61, 255, 154, 44));
+                DrawLayer(g, phase, 4, 8, Color.FromArgb(58, 255, 214, 110));
+            }
+            return new TextureBrush(bitmap, WrapMode.Tile);
+        }
+    }
+
+    private static void DrawLayer(Graphics g, double phase, int offset, int height, Color color)
+    {
+        using (var shape = new GraphicsPath())
+        using (var fill = new SolidBrush(color))
+        {
+            // Four different tongues repeat exactly at either edge of the tile.
+            const int step = 28;
+            for (int i = -1; i < 4; i++)
+            {
+                double seed = ((i + 4) % 4) * 1.85 + offset;
+                float x = offset + i * step;
+                float tip = 40 - height * (.86f + .13f * (float)Math.Sin(phase + seed)
+                    + .10f * (float)Math.Cos(2 * phase - seed));
+                float sway = 4.3f * (float)Math.Sin(phase + seed);
+                float valley = 40 - height * .22f;
+                shape.StartFigure();
+                shape.AddLine(x, 41, x, valley);
+                shape.AddBezier(x, valley, x + 9, valley + 2, x + 5 + sway, tip + 7, x + 13 + sway, tip);
+                float fork = tip + (valley - tip) * .56f;
+                shape.AddBezier(x + 13 + sway, tip, x + 10 + sway, tip + 7, x + 19, fork + 1, x + 19, fork + 3);
+                shape.AddBezier(x + 19, fork + 3, x + 21, fork + 1, x + 21, fork - 1, x + 21, fork - 4);
+                shape.AddBezier(x + 21, fork - 4, x + 26, fork + 1, x + 23, valley - 1, x + step, valley);
+                shape.AddLine(x + step, valley, x + step, 41);
+                shape.CloseFigure();
+            }
+            g.FillPath(fill, shape);
+        }
+    }
+
+    public void Dispose()
+    {
+        for (int i = 0; i < frames.Length; i++)
+        {
+            if (frames[i] != null) frames[i].Dispose();
+            frames[i] = null;
+        }
+    }
+}

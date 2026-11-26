@@ -109,6 +109,7 @@ internal static class AppearanceTests
                     }
                 }
                 using (var menuImage = CheckBookmarkMenu(strip, expected)) { }
+                if (dpi == 96 && surface == dark) CheckFlameRendering(strip, original);
                 CheckGroupListAppearance(strip, original);
             }
         TogglePin(strip, schedule, false);
@@ -161,6 +162,31 @@ internal static class AppearanceTests
             list.HideDropDown();
             strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
         }
+    }
+
+    private static void CheckFlameRendering(PageStrip strip, PageTabButton tab)
+    {
+        var apply = strip.TabMenuFor((SavedTab)tab.Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Flames").PerformClick();
+        using (var first = new Bitmap(strip.Width, strip.Height))
+        using (var second = new Bitmap(strip.Width, strip.Height))
+        {
+            tab.Group.Flames.Frame = 0;
+            strip.DrawToBitmap(first, strip.ClientRectangle);
+            tab.Group.Flames.Frame = GroupFlames.FrameCount / 3;
+            strip.DrawToBitmap(second, strip.ClientRectangle);
+            int faceChanges = 0, spill = 0;
+            int stripe = FlatEdgeY(tab, strip.AtBottom, 1);
+            for (int y = 0; y < first.Height; y++)
+                for (int x = 0; x < first.Width; x++)
+                {
+                    if (first.GetPixel(x, y) == second.GetPixel(x, y)) continue;
+                    if (x < tab.Group.Left || x >= tab.Group.Right || (tab.Bounds.Contains(x, y) && y == stripe)) spill++;
+                    if (tab.Bounds.Contains(x, y)) faceChanges++;
+                }
+            Check(faceChanges > 10 && spill == 0, "Flames must move inside the tab face and preserve the section stripe and neighboring groups.");
+        }
+        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
     }
 
     private static void CheckRibbonEdges(uint dpi, Color face)
@@ -679,7 +705,8 @@ internal static class AppearanceTests
                         (label.Pin == null ? label.Collapse.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) :
                             label.Pin.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) - HostChrome.Px(3, chrome.Dpi) &&
                             label.Collapse.Left == label.Pin.Right) &&
-                        label.Padding.Left == label.Collapse.Right + HostChrome.Px(2, chrome.Dpi) && box.Right - pad == group.Last().Bounds.Right &&
+                        label.Settings.Left == label.Collapse.Right && label.Padding.Left == label.Settings.Right + HostChrome.Px(2, chrome.Dpi) &&
+                        box.Right - pad == group.Last().Bounds.Right &&
                         box.Height == label.Font.Height + HostChrome.Px(3, chrome.Dpi) &&
                         (bottom ? group.First().Bounds.Top == 0 : group.First().Bounds.Bottom == strip.Height),
                         "The caption must center in the full space between the tab and band edges, with equal end padding.");

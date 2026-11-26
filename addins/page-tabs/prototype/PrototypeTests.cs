@@ -428,12 +428,30 @@ internal static class PrototypeTests
     {
         var button = label.Collapse;
         Check(button != null && button.Visible && (label.Pinned || button.Left == label.Pin.Right), "Missing group stack button.");
+        ClickCaptionButton(label, button);
+    }
+
+    private static void ClickCaptionButton(NotebookTabLabel label, NotebookCaptionButton button)
+    {
         var center = new Point(button.Width / 2, button.Height / 2);
         Check(label.GetChildAtPoint(new Point(button.Left + center.X, button.Top + center.Y)) == button,
-            "The notebook disclosure must have its own hit target.");
+            "A group caption button lost its own hit target.");
         var packed = (IntPtr)((center.Y << 16) | (center.X & 0xffff));
         SendMessage(button.Handle, 0x0201, (IntPtr)1, packed);
         SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
+    }
+
+    private static void PickGroupEffect(NotebookTabLabel label, string effect)
+    {
+        ClickCaptionButton(label, label.Settings);
+        var popup = label.Settings.ContextMenuStrip;
+        Check(popup.Visible && popup.SourceControl == label.Settings, "The gear did not open its group's menu.");
+        var command = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        command.ShowDropDown();
+        var choice = command.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == effect);
+        Check(!choice.Checked && command.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked) == 1,
+            "The effect menu must identify the current choice.");
+        LeftClickItem(choice);
     }
 
     internal static void CheckCollapsedNotebook(SessionStore store, bool reopen)
@@ -459,6 +477,32 @@ internal static class PrototypeTests
             strip.RestoreOrSeed(pages.Current);
             Func<string, NotebookTabLabel> label = name => strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == name);
             var atlas = label("Atlas");
+            if (!reopen)
+            {
+                Check(label("Tools").Settings == null && atlas.Flames == null, "Groups must start without decoration.");
+                PickGroupEffect(label("Pinned"), "Flames");
+                Check(atlas.Flames == null && label("Pinned").Flames != null, "The Pinned gear changed another group.");
+                PickGroupEffect(label("Pinned"), "None");
+                PickGroupEffect(atlas, "Flames");
+                var chrome = new HostChrome { Dpi = 96, Surface = Color.FromArgb(34,34,34), AllowAnimation = false };
+                strip.ApplyAppearance(chrome);
+                int still = atlas.Flames.Frame;
+                System.Threading.Thread.Sleep(180);
+                Application.DoEvents();
+                Check(atlas.Flames.Frame == still, "Reduced motion must keep a stationary effect.");
+                chrome.AllowAnimation = true;
+                strip.ApplyAppearance(chrome);
+                System.Threading.Thread.Sleep(180);
+                Application.DoEvents();
+                Check(atlas.Flames.Frame != still, "A visible group's flames did not animate.");
+                chrome.HighContrast = true;
+                strip.ApplyAppearance(chrome);
+                Check(atlas.Flames == null, "High contrast must suppress decorative effects.");
+                chrome.HighContrast = false;
+                strip.ApplyAppearance(chrome);
+            }
+            Check(atlas.Flames != null && label("Workshop").Flames == null && label("Pinned").Flames == null,
+                "The notebook effect must persist independently of its neighbors.");
             if (!reopen) ClickDisclosure(atlas);
             Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == atlas && t.Available);
             string expected = reopen ? "duplicate" : "a/1";
@@ -477,6 +521,9 @@ internal static class PrototypeTests
                 // Hidden captions remove the disclosure, so expanding from the list must work too.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
+                var effectMenu = strip.TabMenuFor((SavedTab)face().Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+                effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
+                Check(atlas.Flames == null && store.Read().FlameGroups.Count == 0, "Hidden labels must still allow removing an effect.");
                 atlas.ListButton.ShowDropDown();
                 var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
                 command.PerformClick();
@@ -513,9 +560,13 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
+            Check(combined.Settings.Left == combined.Pin.Right && combined.Flames != null, "Combined notebooks lost their effect or gear.");
+            PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
             combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
             Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
+            Check(label("Atlas").Flames != null && label("Workshop").Flames == null,
+                "Separating notebooks must restore each notebook's own effect.");
             Console.WriteLine("PASS notebook disclosure, shared page list, duplicate identity, focus, overflow, pins, combine and separate.");
         }
     }

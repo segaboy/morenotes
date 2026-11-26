@@ -270,6 +270,11 @@ internal sealed class PageStrip : ToolStrip
     private readonly ToolStripMenuItem gradient = new ToolStripMenuItem("Blend combined group colors");
     private readonly ToolStripSeparator bookmarkDivider = new ToolStripSeparator();
     private readonly ContextMenuStrip tabMenu = new ContextMenuStrip();
+    private readonly ContextMenuStrip groupMenu = new ContextMenuStrip();
+    private readonly GroupFlames flames = new GroupFlames();
+    private readonly Timer flameTimer = new Timer { Interval = 80 };
+    private readonly List<NotebookTabLabel> visibleFlames = new List<NotebookTabLabel>();
+    private bool allowAnimation;
     private readonly ToolTip notice = new ToolTip();
     private readonly TabCloseInput stripClose, overflowClose;
     private TabRenderer appearance;
@@ -335,6 +340,23 @@ internal sealed class PageStrip : ToolStrip
         stripClose = new TabCloseInput(this, closePageTab);
         overflowClose = new TabCloseInput(MoreTabs.DropDown, closePageTab);
         Host = new StripHost(frame, this);
+        groupMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
+            var control = groupMenu.SourceControl;
+            var group = control == null ? null : control.Parent as NotebookTabLabel;
+            ClearMenu(groupMenu.Items);
+            args.Cancel = group == null || !Host.Enabled;
+            if (!args.Cancel) groupMenu.Items.Add(EffectMenu(group.GroupKey));
+        };
+        flameTimer.Tick += delegate {
+            if (NativeLayout.IsIconic(frame)) return;
+            flames.Frame = (flames.Frame + 1) % GroupFlames.FrameCount;
+            foreach (var group in visibleFlames)
+            {
+                Invalidate(new Rectangle(group.EffectBounds.Left, 0, group.EffectBounds.Width, Height));
+                if (group.Visible) group.Invalidate(true);
+            }
+        };
+        VisibleChanged += delegate { UpdateFlameTimer(); };
         groupDrag = new GroupDrag(GroupAt, (target, source) =>
             Perform(delegate { ApplyState(this.store.Change(s => s.Combine(target, source, activeKey))); }));
         AddCaption(toolsLabel);
@@ -401,6 +423,14 @@ internal sealed class PageStrip : ToolStrip
             label.Pin.Click += delegate { Perform(delegate { SetNotebookPinned(label.GroupKey, !label.Pin.Checked); }); };
         if (label.Collapse != null)
             label.Collapse.Click += delegate { Perform(delegate { SetGroupCollapsed(label, !label.Collapsed); }); };
+        if (label.Settings != null)
+        {
+            label.Settings.ContextMenuStrip = groupMenu;
+            label.Settings.Click += delegate { Perform(delegate {
+                groupMenu.Show(label.Settings, new Point(0, AtBottom ? 0 : label.Settings.Height),
+                    AtBottom ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight);
+            }); };
+        }
         Host.Captions.Controls.Add(label);
     }
     private NotebookTabLabel GroupAt(Point screen)
@@ -425,6 +455,9 @@ internal sealed class PageStrip : ToolStrip
         if (disposing)
         {
             groupDrag.Dispose();
+            flameTimer.Dispose();
+            flames.Dispose();
+            groupMenu.Dispose();
             stripClose.Dispose();
             overflowClose.Dispose();
             tabMenu.Dispose();
@@ -665,6 +698,11 @@ internal sealed class PageStrip : ToolStrip
     internal void ApplyAppearance(HostChrome chrome)
     {
         currentChrome = chrome;
+        if (allowAnimation != chrome.AllowAnimation)
+        {
+            allowAnimation = chrome.AllowAnimation;
+            UpdateFlameTimer();
+        }
         var theme = state == null ? MoreTabsTheme.NotebookColors : state.EffectiveTheme;
         bool metrics = appearance == null || appearance.Dpi != chrome.Dpi;
         if (metrics || appearance.Surface.ToArgb() != chrome.Surface.ToArgb() || highContrast != chrome.HighContrast ||
@@ -674,7 +712,7 @@ internal sealed class PageStrip : ToolStrip
             appearance = new TabRenderer(chrome.Surface, chrome.Dpi, highContrast, chrome.DarkSections, theme);
             Renderer = appearance;
             foreach (var category in options.DropDownItems.OfType<SettingsCategory>()) category.DropDown.Renderer = appearance;
-            tabMenu.Renderer = bookmarks.DropDown.Renderer = options.DropDown.Renderer = MoreTabs.DropDown.Renderer = OverflowButton.DropDown.Renderer = appearance;
+            groupMenu.Renderer = tabMenu.Renderer = bookmarks.DropDown.Renderer = options.DropDown.Renderer = MoreTabs.DropDown.Renderer = OverflowButton.DropDown.Renderer = appearance;
             add.DropDown.Renderer = chooseHome.DropDown.Renderer = chooseSection.DropDown.Renderer = appearance.NotebookMenu;
             BackColor = appearance.Surface;
             ForeColor = appearance.Ink;
@@ -702,7 +740,7 @@ internal sealed class PageStrip : ToolStrip
             tabFont = new Font(menuFont.FontFamily, menuFont.SizeInPoints * chrome.Dpi / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
             selectedTabFont = new Font(tabFont, FontStyle.Bold);
             captionFont = HostChrome.CaptionFont(chrome.Dpi);
-            Font = tabMenu.Font = tabFont;
+            Font = groupMenu.Font = tabMenu.Font = tabFont;
             add.DropDown.Font = chooseHome.DropDown.Font = chooseSection.DropDown.Font = tabFont;
             MoreTabs.DropDown.Font = tabFont;
             options.DropDown.Font = tabFont;
@@ -770,6 +808,13 @@ internal sealed class PageStrip : ToolStrip
     }
     private void StyleCaption(NotebookTabLabel label)
     {
+        var effect = !highContrast && state.FlameGroups.Contains(label.GroupKey) ? flames : null;
+        if (label.Flames != effect)
+        {
+            label.Flames = effect;
+            label.Invalidate(true);
+            Invalidate();
+        }
         Color fill = Color.Empty;
         if (ShowGroupColors)
         {
@@ -1176,6 +1221,11 @@ internal sealed class PageStrip : ToolStrip
                     .OrderBy(book => combined == null ? 0 : combined.Books.IndexOf(book.GroupKey)).ToArray();
                 label.Notebook = !pinned && state.GroupByNotebook ? label.Books[0] : null;
                 string caption = pinned ? "Pinned" : label.Notebook == null ? "" : String.Join(" / ", label.Books.Select(b => b.Name));
+                if (label.Settings != null && label.Text != caption)
+                {
+                    label.Settings.AccessibleName = caption + " group settings";
+                    notice.SetToolTip(label.Settings, label.Settings.AccessibleName);
+                }
                 if (label.Collapse != null)
                 {
                     label.Collapse.Checked = state.CollapsedGroups.ContainsKey(label.GroupKey);
@@ -1270,9 +1320,10 @@ internal sealed class PageStrip : ToolStrip
         // caption's fill across the tab row before WinForms paints the individual tabs.
         foreach (var label in Host.Captions.Controls.OfType<NotebookTabLabel>())
         {
-            if (!label.Visible || label.GroupFill.IsEmpty) continue;
-            using (var fill = new SolidBrush(label.GroupFill))
-                e.Graphics.FillRectangle(fill, label.Left, 0, label.Width, Height);
+            if (!label.Visible) continue;
+            var band = new Rectangle(label.Left, 0, label.Width, Height);
+            if (!label.GroupFill.IsEmpty)
+                using (var fill = new SolidBrush(label.GroupFill)) e.Graphics.FillRectangle(fill, band);
             if (label.BandColors != null)
             {
                 var saved = e.Graphics.Save();
@@ -1280,6 +1331,7 @@ internal sealed class PageStrip : ToolStrip
                 label.PaintSegments(e.Graphics, 0, Height);
                 e.Graphics.Restore(saved);
             }
+            if (label.Flames != null) flames.Paint(e.Graphics, band, label.EffectBounds.Location, label.EffectBounds.Height, appearance.Dpi);
         }
     }
     private void AlignNotebookCaptions()
@@ -1288,15 +1340,29 @@ internal sealed class PageStrip : ToolStrip
         toolsLabel.Align(tools.Left, tools.Right, Host.Captions.Height, appearance.Dpi, GroupEndPadding(toolsLabel));
         // Use the final main-row item bounds. Overflow pages and notebook names consume no caption width.
         var visible = Items.OfType<PageTabButton>().Where(t => t.Available && t.Placement == ToolStripItemPlacement.Main).ToLookup(t => t.Group);
+        visibleFlames.Clear();
         foreach (var label in labels.Values)
         {
             var tabs = visible[label];
             var first = tabs.FirstOrDefault();
-            if (first == null || !WantsCaptionRow) { label.Hide(); continue; }
+            if (first == null) { label.Hide(); continue; }
             int right = label.ListButton != null ? label.ListButton.Bounds.Right : tabs.Last().Bounds.Right;
-            label.Align(first.Bounds.Left, right, Host.Captions.Height, appearance.Dpi, GroupEndPadding(label));
+            int pad = GroupEndPadding(label);
+            int captionHeight = WantsCaptionRow ? Host.Captions.Height : 0;
+            int left = Math.Max(0, first.Bounds.Left - pad);
+            label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right + pad - left, Height + captionHeight);
+            label.Dpi = appearance.Dpi;
+            if (label.Flames != null) visibleFlames.Add(label);
+            if (!WantsCaptionRow) { label.Hide(); continue; }
+            label.Align(first.Bounds.Left, right, captionHeight, appearance.Dpi, pad);
             label.Show();
         }
+        UpdateFlameTimer();
+    }
+    private void UpdateFlameTimer()
+    {
+        if (!Disposing && !IsDisposed && flameTimer != null)
+            flameTimer.Enabled = allowAnimation && Visible && visibleFlames.Count != 0;
     }
     private static int ItemWidth(ToolStripItem item)
     {
@@ -1321,7 +1387,7 @@ internal sealed class PageStrip : ToolStrip
             {
                 var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
                 int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
-                int controls = (label.Pin == null ? 0 : 18) + (label.Collapse == null ? 0 : 15);
+                int controls = (label.Pin == null ? 0 : 18) + (label.Collapse == null ? 0 : 15) + (label.Settings == null ? 0 : 15);
                 face.CaptionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
                     + HostChrome.Px(10 + controls, appearance.Dpi) - label.ListButton.TabWidth);
             }
@@ -1575,9 +1641,23 @@ internal sealed class PageStrip : ToolStrip
             if (button.Group.Collapse == null && button.Group.ListButton != null) AddSeparateCommand(tabMenu.Items, key);
         }
         if (button != null && button.Group.Collapse != null) AddCollapseCommand(tabMenu.Items, button.Group);
+        if (button != null && button.Group.Settings != null) tabMenu.Items.Add(EffectMenu(button.Group.GroupKey));
         tabMenu.Items.Add("Bookmark this tab", null, delegate { Perform(delegate { SaveBookmark(tab.Page); }); });
         tabMenu.Items.Add("Close tab", null, delegate { Perform(delegate { CloseTab(tab); }); });
         return tabMenu;
+    }
+    private ToolStripMenuItem EffectMenu(string key)
+    {
+        var menu = new ToolStripMenuItem("Apply effect");
+        menu.DropDown.Renderer = appearance;
+        bool enabled = state.FlameGroups.Contains(key);
+        foreach (bool apply in new[] { false, true })
+        {
+            var choice = new ToolStripMenuItem(apply ? "Flames" : "None") { Checked = enabled == apply };
+            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => s.SetGroupFlames(key, apply))); }); };
+            menu.DropDownItems.Add(choice);
+        }
+        return menu;
     }
     private void SetPinned(string key, bool pinned)
     {

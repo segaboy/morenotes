@@ -119,21 +119,23 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
+internal enum CaptionIcon { Pin, Collapse, Settings }
+
 internal sealed class NotebookCaptionButton : CheckBox
 {
-    private readonly bool disclosure;
+    private readonly CaptionIcon icon;
     private Font measuredFont;
     private string measuredCaption;
     private RectangleF captionInk;
 
-    internal NotebookCaptionButton(bool disclosure = false)
+    internal NotebookCaptionButton(CaptionIcon icon)
     {
-        this.disclosure = disclosure;
+        this.icon = icon;
         AutoSize = AutoCheck = TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         Cursor = Cursors.Hand;
-        AccessibleRole = AccessibleRole.CheckButton;
+        AccessibleRole = icon == CaptionIcon.Settings ? AccessibleRole.ButtonMenu : AccessibleRole.CheckButton;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -170,7 +172,15 @@ internal sealed class NotebookCaptionButton : CheckBox
         float centerY = lineTop + captionInk.Top + captionInk.Height / 2f;
         g.TranslateTransform(Width / 2f, centerY + (Checked ? -0.3f : 0.65f) * scale);
         g.ScaleTransform(scale, scale);
-        if (disclosure)
+        if (icon == CaptionIcon.Settings)
+        {
+            g.TranslateTransform(-6, -6);
+            g.ScaleTransform(.75f, .75f);
+            using (var pen = new Pen(ForeColor, 1.6f) { LineJoin = LineJoin.Round }) TabRenderer.DrawGear(g, pen);
+            g.Restore(saved);
+            return;
+        }
+        if (icon == CaptionIcon.Collapse)
         {
             using (var pen = new Pen(ForeColor, 1.4f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
@@ -210,7 +220,11 @@ internal sealed class NotebookTabLabel : Label
     internal bool DropReady;
     internal string Representative;
     internal bool Pinned;
-    internal readonly NotebookCaptionButton Pin, Collapse;
+    internal readonly NotebookCaptionButton Pin, Collapse, Settings;
+    internal GroupFlames Flames;
+    // The group rectangle in strip coordinates includes the separate caption window.
+    internal Rectangle EffectBounds { get; set; }
+    internal uint Dpi;
     internal bool Collapsed { get { return Collapse != null && Collapse.Checked; } }
     internal ToolStripSeparator Divider;
     internal Color GroupFill { get; set; }
@@ -225,32 +239,38 @@ internal sealed class NotebookTabLabel : Label
         TabStop = false;
         UseMnemonic = false;
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
+        DoubleBuffered = true;
         if (hasNotebookPin)
         {
-            Pin = new NotebookCaptionButton();
+            Pin = new NotebookCaptionButton(CaptionIcon.Pin);
             Controls.Add(Pin);
         }
         if (canCollapse)
         {
-            Collapse = new NotebookCaptionButton(true);
+            Collapse = new NotebookCaptionButton(CaptionIcon.Collapse);
             Controls.Add(Collapse);
+        }
+        if (canCollapse || hasNotebookPin)
+        {
+            Settings = new NotebookCaptionButton(CaptionIcon.Settings);
+            Controls.Add(Settings);
         }
     }
     internal void PaintBand(Graphics graphics)
     {
-        if (GroupFill.IsEmpty) return;
+        if (GroupFill.IsEmpty && Flames == null) return;
         var saved = graphics.Save();
         using (var shape = TabRenderer.TabOutline(Width, Height, cornerRadius, Parent.Dock == DockStyle.Top))
-        using (var brush = new SolidBrush(GroupFill))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            graphics.FillPath(brush, shape);
-            if (BandColors != null)
-            {
-                graphics.SetClip(shape, CombineMode.Intersect);
-                PaintSegments(graphics, 0, Height);
-            }
+            if (!GroupFill.IsEmpty)
+                using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
+            graphics.SetClip(shape, CombineMode.Intersect);
+            PaintSegments(graphics, 0, Height);
+            if (Flames != null)
+                Flames.Paint(graphics, ClientRectangle, new Point(0, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height),
+                    EffectBounds.Height, Dpi);
         }
         graphics.Restore(saved);
     }
@@ -258,7 +278,7 @@ internal sealed class NotebookTabLabel : Label
     {
         if (index == 0) return 0;
         if (index == Books.Length) return Width;
-        int pinSpace = Pin == null ? 0 : Pin.Right;
+        int pinSpace = Settings == null ? 0 : Settings.Right;
         return pinSpace + (Width - pinSpace) * index / Books.Length;
     }
     internal void PaintSegments(Graphics graphics, int y, int height)
@@ -319,6 +339,11 @@ internal sealed class NotebookTabLabel : Label
         {
             Collapse.Bounds = new Rectangle(Pin == null ? inset : Pin.Right, 0, HostChrome.Px(15, dpi), height);
             inset = Collapse.Right + HostChrome.Px(2, dpi);
+        }
+        if (Settings != null)
+        {
+            Settings.Bounds = new Rectangle((Collapse ?? Pin).Right, 0, HostChrome.Px(15, dpi), height);
+            inset = Settings.Right + HostChrome.Px(2, dpi);
         }
         Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
         Bounds = Rectangle.FromLTRB(bandLeft, 0, right + endPadding, height);
@@ -657,6 +682,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     e.Graphics.Restore(saved);
                 }
                 else e.Graphics.FillPath(fill, shape);
+                var group = page == null ? e.Item.Tag as NotebookTabLabel : page.Group;
+                if (group != null && group.Flames != null && e.ToolStrip is PageStrip)
+                {
+                    var saved = e.Graphics.Save();
+                    e.Graphics.SetClip(shape, CombineMode.Intersect);
+                    var area = new Rectangle(1, 1, w - 2, h - 2);
+                    group.Flames.Paint(e.Graphics, area, new Point(group.EffectBounds.Left - e.Item.Bounds.Left,
+                        group.EffectBounds.Top - e.Item.Bounds.Top), group.EffectBounds.Height, Dpi);
+                    e.Graphics.Restore(saved);
+                }
                 if (contrast)
                     using (var border = new Pen(Ink) { Alignment = PenAlignment.Inset }) e.Graphics.DrawPath(border, shape);
                 if (page != null)
@@ -779,8 +814,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                         g.DrawLine(pen, 3.5f, 2, 3.5f, 7);
                         break;
                     case ToolIcon.Settings:
-                        g.DrawPolygon(pen, GearOutline);
-                        g.DrawEllipse(pen, 5.5f, 5.5f, 5, 5);
+                        DrawGear(g, pen);
                         break;
                 }
             }
@@ -789,6 +823,11 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         DrawFocus(e, ink);
     }
     private static readonly PointF[] GearOutline = MakeGearOutline();
+    internal static void DrawGear(Graphics g, Pen pen)
+    {
+        g.DrawPolygon(pen, GearOutline);
+        g.DrawEllipse(pen, 5.5f, 5.5f, 5, 5);
+    }
     private static PointF[] MakeGearOutline()
     {
         var points = new PointF[32];
