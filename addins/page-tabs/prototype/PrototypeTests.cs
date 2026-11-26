@@ -479,29 +479,33 @@ internal static class PrototypeTests
             var atlas = label("Atlas");
             if (!reopen)
             {
-                Check(label("Tools").Settings == null && atlas.Flames == null, "Groups must start without decoration.");
+                Check(label("Tools").Settings == null && atlas.Animation == null, "Groups must start without decoration.");
                 PickGroupEffect(label("Pinned"), "Flames");
-                Check(atlas.Flames == null && label("Pinned").Flames != null, "The Pinned gear changed another group.");
+                Check(atlas.Animation == null && label("Pinned").Animation != null, "The Pinned gear changed another group.");
                 PickGroupEffect(label("Pinned"), "None");
-                PickGroupEffect(atlas, "Flames");
+                PickGroupEffect(atlas, "Snowfall");
+                PickGroupEffect(label("Workshop"), "Falling Leaves");
+                PickGroupEffect(label("Pinned"), "Lava Lamp");
                 var chrome = new HostChrome { Dpi = 96, Surface = Color.FromArgb(34,34,34), AllowAnimation = false };
                 strip.ApplyAppearance(chrome);
-                int still = atlas.Flames.Frame;
+                int still = atlas.Animation.Frame;
                 System.Threading.Thread.Sleep(180);
                 Application.DoEvents();
-                Check(atlas.Flames.Frame == still, "Reduced motion must keep a stationary effect.");
+                Check(atlas.Animation.Frame == still, "Reduced motion must keep a stationary effect.");
                 chrome.AllowAnimation = true;
                 strip.ApplyAppearance(chrome);
                 System.Threading.Thread.Sleep(180);
                 Application.DoEvents();
-                Check(atlas.Flames.Frame != still, "A visible group's flames did not animate.");
+                Check(atlas.Animation.Frame != still, "A visible group's decoration did not animate.");
                 chrome.HighContrast = true;
                 strip.ApplyAppearance(chrome);
-                Check(atlas.Flames == null, "High contrast must suppress decorative effects.");
+                Check(atlas.Animation == null && label("Pinned").Animation == null && label("Workshop").Animation == null,
+                    "High contrast must suppress all decorative effects.");
                 chrome.HighContrast = false;
                 strip.ApplyAppearance(chrome);
             }
-            Check(atlas.Flames != null && label("Workshop").Flames == null && label("Pinned").Flames == null,
+            Check(atlas.Animation.Kind == GroupEffect.Snowfall && label("Workshop").Animation.Kind == GroupEffect.FallingLeaves &&
+                label("Pinned").Animation.Kind == GroupEffect.LavaLamp,
                 "The notebook effect must persist independently of its neighbors.");
             if (!reopen) ClickDisclosure(atlas);
             Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == atlas && t.Available);
@@ -523,7 +527,7 @@ internal static class PrototypeTests
                 Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
                 var effectMenu = strip.TabMenuFor((SavedTab)face().Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
-                Check(atlas.Flames == null && store.Read().FlameGroups.Count == 0, "Hidden labels must still allow removing an effect.");
+                Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
                 atlas.ListButton.ShowDropDown();
                 var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
                 command.PerformClick();
@@ -560,12 +564,13 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
-            Check(combined.Settings.Left == combined.Pin.Right && combined.Flames != null, "Combined notebooks lost their effect or gear.");
+            Check(combined.Settings.Left == combined.Pin.Right && combined.Animation.Kind == GroupEffect.FallingLeaves,
+                "Combining differently decorated notebooks must keep the destination's effect and gear.");
             PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
             combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
             Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
-            Check(label("Atlas").Flames != null && label("Workshop").Flames == null,
+            Check(label("Atlas").Animation.Kind == GroupEffect.Snowfall && label("Workshop").Animation.Kind == GroupEffect.FallingLeaves,
                 "Separating notebooks must restore each notebook's own effect.");
             Console.WriteLine("PASS notebook disclosure, shared page list, duplicate identity, focus, overflow, pins, combine and separate.");
         }

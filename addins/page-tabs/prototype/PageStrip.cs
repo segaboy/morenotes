@@ -271,9 +271,10 @@ internal sealed class PageStrip : ToolStrip
     private readonly ToolStripSeparator bookmarkDivider = new ToolStripSeparator();
     private readonly ContextMenuStrip tabMenu = new ContextMenuStrip();
     private readonly ContextMenuStrip groupMenu = new ContextMenuStrip();
-    private readonly GroupFlames flames = new GroupFlames();
-    private readonly Timer flameTimer = new Timer { Interval = 80 };
-    private readonly List<NotebookTabLabel> visibleFlames = new List<NotebookTabLabel>();
+    private readonly Dictionary<GroupEffect, GroupAnimation> animations = Enum.GetValues(typeof(GroupEffect)).Cast<GroupEffect>()
+        .Where(effect => effect != GroupEffect.None).ToDictionary(effect => effect, effect => new GroupAnimation(effect));
+    private readonly Timer effectTimer = new Timer { Interval = 80 };
+    private readonly List<NotebookTabLabel> animatedGroups = new List<NotebookTabLabel>();
     private bool allowAnimation;
     private readonly ToolTip notice = new ToolTip();
     private readonly TabCloseInput stripClose, overflowClose;
@@ -347,16 +348,16 @@ internal sealed class PageStrip : ToolStrip
             args.Cancel = group == null || !Host.Enabled;
             if (!args.Cancel) groupMenu.Items.Add(EffectMenu(group.GroupKey));
         };
-        flameTimer.Tick += delegate {
+        effectTimer.Tick += delegate {
             if (NativeLayout.IsIconic(frame)) return;
-            flames.Frame = (flames.Frame + 1) % GroupFlames.FrameCount;
-            foreach (var group in visibleFlames)
+            foreach (var animation in animations.Values) animation.Frame = (animation.Frame + 1) % GroupAnimation.FrameCount;
+            foreach (var group in animatedGroups)
             {
                 Invalidate(new Rectangle(group.EffectBounds.Left, 0, group.EffectBounds.Width, Height));
                 if (group.Visible) group.Invalidate(true);
             }
         };
-        VisibleChanged += delegate { UpdateFlameTimer(); };
+        VisibleChanged += delegate { UpdateEffectTimer(); };
         groupDrag = new GroupDrag(GroupAt, (target, source) =>
             Perform(delegate { ApplyState(this.store.Change(s => s.Combine(target, source, activeKey))); }));
         AddCaption(toolsLabel);
@@ -455,8 +456,8 @@ internal sealed class PageStrip : ToolStrip
         if (disposing)
         {
             groupDrag.Dispose();
-            flameTimer.Dispose();
-            flames.Dispose();
+            effectTimer.Dispose();
+            foreach (var animation in animations.Values) animation.Dispose();
             groupMenu.Dispose();
             stripClose.Dispose();
             overflowClose.Dispose();
@@ -701,7 +702,7 @@ internal sealed class PageStrip : ToolStrip
         if (allowAnimation != chrome.AllowAnimation)
         {
             allowAnimation = chrome.AllowAnimation;
-            UpdateFlameTimer();
+            UpdateEffectTimer();
         }
         var theme = state == null ? MoreTabsTheme.NotebookColors : state.EffectiveTheme;
         bool metrics = appearance == null || appearance.Dpi != chrome.Dpi;
@@ -808,10 +809,11 @@ internal sealed class PageStrip : ToolStrip
     }
     private void StyleCaption(NotebookTabLabel label)
     {
-        var effect = !highContrast && state.FlameGroups.Contains(label.GroupKey) ? flames : null;
-        if (label.Flames != effect)
+        GroupAnimation effect;
+        animations.TryGetValue(highContrast ? GroupEffect.None : state.EffectFor(label.GroupKey), out effect);
+        if (label.Animation != effect)
         {
-            label.Flames = effect;
+            label.Animation = effect;
             label.Invalidate(true);
             Invalidate();
         }
@@ -1137,6 +1139,8 @@ internal sealed class PageStrip : ToolStrip
         AlignTools();
         RefreshOptions();
         if (displayedRevision == updated.Revision) return;
+        foreach (var animation in animations.Values)
+            if (!updated.GroupEffects.ContainsValue(animation.Kind)) animation.ClearFrames();
         bool resize = attachedLayout != null && attachedLayout.ShowCaptions != WantsCaptionRow;
         SuspendLayout();
         try { UpdateTabItems(); displayedRevision = updated.Revision; }
@@ -1331,7 +1335,7 @@ internal sealed class PageStrip : ToolStrip
                 label.PaintSegments(e.Graphics, 0, Height);
                 e.Graphics.Restore(saved);
             }
-            if (label.Flames != null) flames.Paint(e.Graphics, band, label.EffectBounds.Location, label.EffectBounds.Height, appearance.Dpi);
+            if (label.Animation != null) label.Animation.Paint(e.Graphics, band, label.EffectBounds.Location, label.EffectBounds.Height, appearance.Dpi);
         }
     }
     private void AlignNotebookCaptions()
@@ -1340,7 +1344,7 @@ internal sealed class PageStrip : ToolStrip
         toolsLabel.Align(tools.Left, tools.Right, Host.Captions.Height, appearance.Dpi, GroupEndPadding(toolsLabel));
         // Use the final main-row item bounds. Overflow pages and notebook names consume no caption width.
         var visible = Items.OfType<PageTabButton>().Where(t => t.Available && t.Placement == ToolStripItemPlacement.Main).ToLookup(t => t.Group);
-        visibleFlames.Clear();
+        animatedGroups.Clear();
         foreach (var label in labels.Values)
         {
             var tabs = visible[label];
@@ -1352,17 +1356,17 @@ internal sealed class PageStrip : ToolStrip
             int left = Math.Max(0, first.Bounds.Left - pad);
             label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right + pad - left, Height + captionHeight);
             label.Dpi = appearance.Dpi;
-            if (label.Flames != null) visibleFlames.Add(label);
+            if (label.Animation != null) animatedGroups.Add(label);
             if (!WantsCaptionRow) { label.Hide(); continue; }
             label.Align(first.Bounds.Left, right, captionHeight, appearance.Dpi, pad);
             label.Show();
         }
-        UpdateFlameTimer();
+        UpdateEffectTimer();
     }
-    private void UpdateFlameTimer()
+    private void UpdateEffectTimer()
     {
-        if (!Disposing && !IsDisposed && flameTimer != null)
-            flameTimer.Enabled = allowAnimation && Visible && visibleFlames.Count != 0;
+        if (!Disposing && !IsDisposed && effectTimer != null)
+            effectTimer.Enabled = allowAnimation && Visible && animatedGroups.Count != 0;
     }
     private static int ItemWidth(ToolStripItem item)
     {
@@ -1650,11 +1654,11 @@ internal sealed class PageStrip : ToolStrip
     {
         var menu = new ToolStripMenuItem("Apply effect");
         menu.DropDown.Renderer = appearance;
-        bool enabled = state.FlameGroups.Contains(key);
-        foreach (bool apply in new[] { false, true })
+        GroupEffect selected = state.EffectFor(key);
+        foreach (GroupEffect effect in Enum.GetValues(typeof(GroupEffect)))
         {
-            var choice = new ToolStripMenuItem(apply ? "Flames" : "None") { Checked = enabled == apply };
-            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => s.SetGroupFlames(key, apply))); }); };
+            var choice = new ToolStripMenuItem(GroupAnimation.DisplayName(effect)) { Checked = selected == effect };
+            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => s.SetGroupEffect(key, effect))); }); };
             menu.DropDownItems.Add(choice);
         }
         return menu;

@@ -112,11 +112,17 @@ The Tools buttons share the outline of an inactive page tab. With **Notebook Col
 
 Click the outlined pushpin at the left of a notebook label to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
-Use the small gear on a notebook group, a combined group, or **Pinned** and choose **Apply effect → Flames**. Translucent flames rise across the group's tabs and label, behind their text and controls. Choose **None** to remove them. With labels hidden, the same command is on the tab's right-click menu.
+Use the small gear on a notebook group, a combined group, or **Pinned** and choose **Apply effect**. Each group can have one effect behind its tab titles, label, and controls. Choose **None** to remove it. With labels hidden, the same command is on the tab's right-click menu.
 
-Effects start off and are saved per group. A combined group inherits Flames if either group uses it. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still flame pattern. High contrast hides the effect.
+**Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.
+
+![Snowfall, Falling Leaves, and Lava Lamp running on neighboring groups in dark and light appearances](media/group-effects.gif)
+
+**Flames** sends a low band of translucent fire across the group's tabs.
 
 ![Translucent flames moving behind the two Open Studio tabs beside a Workshop group with its normal colors](media/group-flames.gif)
+
+Effects start off and are saved per group. When you combine groups, the group you drop onto keeps its effect. If it has none, it picks up the dragged group's effect. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still pattern. High contrast hides the effects.
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. If labels are hidden or a group is in the overflow menu, right-click one of its regular tabs and choose **Pin notebook group** or **Unpin notebook group**. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 

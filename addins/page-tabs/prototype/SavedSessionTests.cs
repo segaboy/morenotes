@@ -139,6 +139,11 @@ internal static class SavedSessionTests
         Check(!older.ThemesEnabled && older.Theme == MoreTabsTheme.NotebookColors, "A saved plain-label preference was overwritten.");
         var v2 = older.Tabs.Single();
         Check(v2.Key == "slot" && !v2.Pinned, "Version 2 lost the existing tab identity or invented a pin.");
+        File.WriteAllText(path, "<workingSet version='3' revision='old'><options><groupEffect key='id:atlas' name='Flames'/></options><tabs/><bookmarks/></workingSet>");
+        store.Change(s => s.SetGroupEffect("pinned", GroupEffect.Snowfall));
+        var effects = new SessionStore(path).Read();
+        Check(effects.EffectFor("id:atlas") == GroupEffect.Flames && effects.EffectFor("pinned") == GroupEffect.Snowfall,
+            "A pre-existing Flames selection must survive saving a new effect on another group.");
         Console.WriteLine("PASS migrated saved tabs, independent same-page slots, persistent order, bookmarks and stale-window protection.");
     }
 

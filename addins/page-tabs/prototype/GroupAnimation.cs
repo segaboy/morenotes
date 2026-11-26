@@ -3,43 +3,62 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-// All visible groups share one small, transparent tile per frame. The caption,
-// tab face and gaps sample it in the same coordinates so the fire stays continuous.
-internal sealed class GroupFlames : IDisposable
+internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp }
+
+// Groups using the same effect share its tiles. The caption, tab faces and gaps
+// sample the same coordinates so the artwork continues across their boundaries.
+internal sealed class GroupAnimation : IDisposable
 {
     internal const int FrameCount = 48;
+    internal readonly GroupEffect Kind;
     internal int Frame;
     private readonly TextureBrush[] frames = new TextureBrush[FrameCount];
     private int tileHeight, tileWidth;
 
+    internal GroupAnimation(GroupEffect kind) { Kind = kind; }
+
+    internal static string DisplayName(GroupEffect kind)
+    {
+        if (kind == GroupEffect.FallingLeaves) return "Falling Leaves";
+        if (kind == GroupEffect.LavaLamp) return "Lava Lamp";
+        return kind.ToString();
+    }
+
     internal void Paint(Graphics g, Rectangle area, Point origin, int height, uint dpi)
     {
         if (area.Width <= 0 || area.Height <= 0 || height <= 0) return;
-        int width = HostChrome.Px(112, dpi);
+        int logicalWidth = Kind == GroupEffect.Flames ? 112 : GroupEffectArt.Width;
+        int width = HostChrome.Px(logicalWidth, dpi);
         if (tileWidth != width || tileHeight != height)
         {
-            Dispose();
+            ClearFrames();
             tileWidth = width;
             tileHeight = height;
         }
-        var brush = frames[Frame] ?? (frames[Frame] = MakeFrame(width, height, Frame));
+        var brush = frames[Frame] ?? (frames[Frame] = MakeFrame(width, height, logicalWidth));
         brush.ResetTransform();
         brush.TranslateTransform(origin.X, origin.Y);
         g.FillRectangle(brush, area);
     }
 
-    private static TextureBrush MakeFrame(int width, int height, int frame)
+    private TextureBrush MakeFrame(int width, int height, int logicalWidth)
     {
         using (var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb))
         {
             using (var g = Graphics.FromImage(bitmap))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.ScaleTransform(width / 112f, height / 40f);
-                double phase = frame * 2 * Math.PI / FrameCount;
-                DrawLayer(g, phase, 0, 33, Color.FromArgb(52, 238, 83, 23));
-                DrawLayer(g, phase, 9, 18, Color.FromArgb(61, 255, 154, 44));
-                DrawLayer(g, phase, 4, 8, Color.FromArgb(58, 255, 214, 110));
+                g.ScaleTransform(width / (float)logicalWidth, height / 40f);
+                double progress = Frame / (double)FrameCount;
+                if (Kind == GroupEffect.Flames)
+                {
+                    double phase = progress * 2 * Math.PI;
+                    DrawLayer(g, phase, 0, 33, Color.FromArgb(52, 238, 83, 23));
+                    DrawLayer(g, phase, 9, 18, Color.FromArgb(61, 255, 154, 44));
+                    DrawLayer(g, phase, 4, 8, Color.FromArgb(58, 255, 214, 110));
+                }
+                else if (Kind == GroupEffect.LavaLamp) GroupEffectArt.DrawLava(g, progress);
+                else GroupEffectArt.DrawFalling(g, progress, Kind == GroupEffect.FallingLeaves);
             }
             return new TextureBrush(bitmap, WrapMode.Tile);
         }
@@ -74,12 +93,16 @@ internal sealed class GroupFlames : IDisposable
         }
     }
 
-    public void Dispose()
+    internal void ClearFrames()
     {
+        if (tileWidth == 0) return;
+        tileWidth = tileHeight = 0;
         for (int i = 0; i < frames.Length; i++)
         {
             if (frames[i] != null) frames[i].Dispose();
             frames[i] = null;
         }
     }
+
+    public void Dispose() { ClearFrames(); }
 }

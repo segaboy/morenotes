@@ -1,0 +1,107 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+
+internal static class GroupEffectArt
+{
+    internal const int Width = 168;
+    private static readonly Color[] leaves = { Color.FromArgb(186, 220, 102, 39), Color.FromArgb(188, 246, 178, 50),
+        Color.FromArgb(176, 179, 66, 57), Color.FromArgb(174, 203, 154, 69) };
+
+    internal static void DrawFalling(Graphics g, double progress, bool foliage)
+    {
+        // Fixed starting positions keep particles continuous across frames. The
+        // travel wraps just outside the row so a flake or leaf can enter gradually.
+        int count = foliage ? 9 : 26;
+        for (int i = 0; i < count; i++)
+        {
+            double phase = 2 * Math.PI * progress + i * 2.4;
+            int laps = i % 4 == 0 ? 2 : 1;
+            float x = (float)((i * 67 + 13) % Width + (foliage ? 10 : 4) * Math.Sin(phase));
+            float y = (float)(((progress * laps + i * .618034 + .14) % 1) * 58 - 9);
+            DrawParticle(g, x, y, i, phase, foliage);
+            if (x < 9) DrawParticle(g, x + Width, y, i, phase, foliage);
+            else if (x > Width - 9) DrawParticle(g, x - Width, y, i, phase, foliage);
+        }
+    }
+
+    private static void DrawParticle(Graphics g, float x, float y, int i, double phase, bool foliage)
+    {
+        if (foliage)
+        {
+            var saved = g.Save();
+            g.TranslateTransform(x, y);
+            g.RotateTransform((float)(i * 47 + 46 * Math.Sin(phase)));
+            g.ScaleTransform(.42f + .58f * (float)Math.Abs(Math.Cos(phase)), 1);
+            float size = .57f + .11f * (i % 4);
+            FallPalette.DrawLeaf(g, 0, .65f, size, 0, Color.FromArgb(75, 90, 49, 38));
+            FallPalette.DrawLeaf(g, 0, 0, size, 0, leaves[i % leaves.Length]);
+            g.Restore(saved);
+            return;
+        }
+        float radius = i % 4 == 0 ? 2.9f + .3f * (i % 3) : .75f + .3f * (i % 3);
+        if (radius < 2)
+        {
+            using (var rim = new SolidBrush(Color.FromArgb(95, 98, 144, 177)))
+                g.FillEllipse(rim, x - radius, y - radius + .6f, 2 * radius, 2 * radius);
+            using (var snow = new SolidBrush(Color.FromArgb(172, 234, 247, 255)))
+                g.FillEllipse(snow, x - radius, y - radius, 2 * radius, 2 * radius);
+            return;
+        }
+        var state = g.Save();
+        g.TranslateTransform(x, y);
+        g.RotateTransform((float)(i * 19 + 12 * Math.Sin(phase)));
+        using (var rim = new Pen(Color.FromArgb(108, 78, 132, 173), 1.6f))
+        using (var snow = new Pen(Color.FromArgb(216, 240, 250, 255), .9f))
+        {
+            foreach (var pen in new[] { rim, snow })
+                for (int arm = 0; arm < 6; arm++)
+                {
+                    g.DrawLine(pen, 0, 0, 0, -radius);
+                    g.DrawLine(pen, 0, -radius * .46f, .9f, -radius * .74f);
+                    g.RotateTransform(60);
+                }
+        }
+        g.Restore(state);
+    }
+
+    private static readonly Color[] lava = { Color.Turquoise, Color.Orchid, Color.Coral, Color.DeepSkyBlue, Color.HotPink };
+    internal static void DrawLava(Graphics g, double progress)
+    {
+        double phase = progress * 2 * Math.PI;
+        for (int i = 0; i < lava.Length; i++)
+        {
+            double angle = phase + i * 2.6;
+            float x = (float)((i + .45) * Width / lava.Length + 11 * Math.Sin(angle));
+            float y = (float)(20 + 14 * Math.Cos(angle));
+            float rx = (float)(11 + i % 3 + 2.5 * Math.Sin(angle));
+            float ry = (float)(8 + i % 4 - 2 * Math.Sin(angle));
+            var points = new PointF[10];
+            for (int p = 0; p < points.Length; p++)
+            {
+                double theta = 2 * Math.PI * p / points.Length;
+                double wobble = 1 + .19 * Math.Sin(3 * theta + angle) + .09 * Math.Cos(2 * theta - phase);
+                points[p] = new PointF((float)(rx * wobble * Math.Cos(theta)), (float)(ry * wobble * Math.Sin(theta)));
+            }
+            using (var blob = new GraphicsPath())
+            {
+                blob.AddClosedCurve(points);
+                using (var glow = new PathGradientBrush(blob) { CenterPoint = new PointF(-rx * .27f, -ry * .3f),
+                    CenterColor = Color.FromArgb(142, lava[i]), SurroundColors = new[] { Color.FromArgb(69, lava[(i + 1) % lava.Length]) } })
+                using (var edge = new Pen(Color.FromArgb(86, lava[i]), .8f))
+                {
+                    for (int tile = -1; tile <= 1; tile++)
+                    {
+                        float cx = x + tile * Width;
+                        if (cx < -22 || cx > Width + 22) continue;
+                        var saved = g.Save();
+                        g.TranslateTransform(cx, y);
+                        g.FillPath(glow, blob);
+                        g.DrawPath(edge, blob);
+                        g.Restore(saved);
+                    }
+                }
+            }
+        }
+    }
+}

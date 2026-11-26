@@ -109,7 +109,7 @@ internal static class AppearanceTests
                     }
                 }
                 using (var menuImage = CheckBookmarkMenu(strip, expected)) { }
-                if (dpi == 96 && surface == dark) CheckFlameRendering(strip, original);
+                if (dpi == 96 && !contrast) CheckEffectRendering(strip, original);
                 CheckGroupListAppearance(strip, original);
             }
         TogglePin(strip, schedule, false);
@@ -164,16 +164,25 @@ internal static class AppearanceTests
         }
     }
 
-    private static void CheckFlameRendering(PageStrip strip, PageTabButton tab)
+    private static void CheckEffectRendering(PageStrip strip, PageTabButton tab)
     {
         var apply = strip.TabMenuFor((SavedTab)tab.Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
-        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Flames").PerformClick();
+        foreach (var choice in apply.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Text != "None"))
+        {
+            choice.PerformClick();
+            CheckMovingFace(strip, tab, choice.Text);
+        }
+        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
+    }
+
+    private static void CheckMovingFace(PageStrip strip, PageTabButton tab, string effect)
+    {
         using (var first = new Bitmap(strip.Width, strip.Height))
         using (var second = new Bitmap(strip.Width, strip.Height))
         {
-            tab.Group.Flames.Frame = 0;
+            tab.Group.Animation.Frame = 0;
             strip.DrawToBitmap(first, strip.ClientRectangle);
-            tab.Group.Flames.Frame = GroupFlames.FrameCount / 3;
+            tab.Group.Animation.Frame = GroupAnimation.FrameCount / 3;
             strip.DrawToBitmap(second, strip.ClientRectangle);
             int faceChanges = 0, spill = 0;
             int stripe = FlatEdgeY(tab, strip.AtBottom, 1);
@@ -184,9 +193,8 @@ internal static class AppearanceTests
                     if (x < tab.Group.Left || x >= tab.Group.Right || (tab.Bounds.Contains(x, y) && y == stripe)) spill++;
                     if (tab.Bounds.Contains(x, y)) faceChanges++;
                 }
-            Check(faceChanges > 10 && spill == 0, "Flames must move inside the tab face and preserve the section stripe and neighboring groups.");
+            Check(faceChanges > 10 && spill == 0, effect + " must move inside the tab face and preserve the section stripe and neighboring groups.");
         }
-        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
     }
 
     private static void CheckRibbonEdges(uint dpi, Color face)

@@ -221,7 +221,7 @@ internal sealed class NotebookTabLabel : Label
     internal string Representative;
     internal bool Pinned;
     internal readonly NotebookCaptionButton Pin, Collapse, Settings;
-    internal GroupFlames Flames;
+    internal GroupAnimation Animation;
     // The group rectangle in strip coordinates includes the separate caption window.
     internal Rectangle EffectBounds { get; set; }
     internal uint Dpi;
@@ -258,7 +258,7 @@ internal sealed class NotebookTabLabel : Label
     }
     internal void PaintBand(Graphics graphics)
     {
-        if (GroupFill.IsEmpty && Flames == null) return;
+        if (GroupFill.IsEmpty && Animation == null) return;
         var saved = graphics.Save();
         using (var shape = TabRenderer.TabOutline(Width, Height, cornerRadius, Parent.Dock == DockStyle.Top))
         {
@@ -268,8 +268,8 @@ internal sealed class NotebookTabLabel : Label
                 using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
             graphics.SetClip(shape, CombineMode.Intersect);
             PaintSegments(graphics, 0, Height);
-            if (Flames != null)
-                Flames.Paint(graphics, ClientRectangle, new Point(0, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height),
+            if (Animation != null)
+                Animation.Paint(graphics, ClientRectangle, new Point(0, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height),
                     EffectBounds.Height, Dpi);
         }
         graphics.Restore(saved);
@@ -683,12 +683,12 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 }
                 else e.Graphics.FillPath(fill, shape);
                 var group = page == null ? e.Item.Tag as NotebookTabLabel : page.Group;
-                if (group != null && group.Flames != null && e.ToolStrip is PageStrip)
+                if (group != null && group.Animation != null && e.ToolStrip is PageStrip)
                 {
                     var saved = e.Graphics.Save();
                     e.Graphics.SetClip(shape, CombineMode.Intersect);
                     var area = new Rectangle(1, 1, w - 2, h - 2);
-                    group.Flames.Paint(e.Graphics, area, new Point(group.EffectBounds.Left - e.Item.Bounds.Left,
+                    group.Animation.Paint(e.Graphics, area, new Point(group.EffectBounds.Left - e.Item.Bounds.Left,
                         group.EffectBounds.Top - e.Item.Bounds.Top), group.EffectBounds.Height, Dpi);
                     e.Graphics.Restore(saved);
                 }

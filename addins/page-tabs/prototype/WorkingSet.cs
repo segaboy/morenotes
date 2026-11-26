@@ -86,7 +86,7 @@ internal sealed class WorkingSet
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
-    internal readonly HashSet<string> FlameGroups = new HashSet<string>(StringComparer.Ordinal);
+    internal readonly Dictionary<string, GroupEffect> GroupEffects = new Dictionary<string, GroupEffect>(StringComparer.Ordinal);
     // A null tab key is valid for a notebook collapsed by an earlier version.
     internal readonly Dictionary<string, string> CollapsedGroups = new Dictionary<string, string>(StringComparer.Ordinal);
     internal string Revision;
@@ -198,11 +198,13 @@ internal sealed class WorkingSet
         string selected = Tabs.Any(t => !t.Pinned && t.Key == active && members.Contains(BookFor(t, known).GroupKey))
             ? active : replaced.Select(g => g.SelectedTab).FirstOrDefault(key => key != null);
         var combined = new CombinedGroup("group:" + Guid.NewGuid().ToString("N"), members, selected);
-        if (FlameGroups.Contains(destination) || FlameGroups.Contains(source)) FlameGroups.Add(combined.Key);
+        GroupEffect inherited;
+        if (GroupEffects.TryGetValue(destination, out inherited) || GroupEffects.TryGetValue(source, out inherited))
+            GroupEffects.Add(combined.Key, inherited);
         foreach (var old in replaced)
         {
             CombinedGroups.Remove(old);
-            FlameGroups.Remove(old.Key);
+            GroupEffects.Remove(old.Key);
         }
         CombinedGroups.Add(combined);
         PinnedNotebookKeys.Remove(destination);
@@ -221,7 +223,7 @@ internal sealed class WorkingSet
             PinnedNotebookKeys.RemoveAt(index);
             PinnedNotebookKeys.InsertRange(index, group.Books);
         }
-        FlameGroups.Remove(key);
+        GroupEffects.Remove(key);
         return CombinedGroups.Remove(group);
     }
 
@@ -231,12 +233,21 @@ internal sealed class WorkingSet
         return book.Id.Length == 0 && known[book.Name].Count() == 1 ? known[book.Name].First() : book;
     }
 
-    internal bool SetGroupFlames(string key, bool enabled)
+    internal GroupEffect EffectFor(string key)
+    {
+        GroupEffect effect;
+        return key != null && GroupEffects.TryGetValue(key, out effect) ? effect : GroupEffect.None;
+    }
+
+    internal bool SetGroupEffect(string key, GroupEffect effect)
     {
         if (String.IsNullOrEmpty(key)) return false;
         if (key.StartsWith("group:", StringComparison.Ordinal) && !CombinedGroups.Any(g => g.Key == key)) return false;
         if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, KnownNotebooks());
-        return enabled ? FlameGroups.Add(key) : FlameGroups.Remove(key);
+        if (effect == GroupEffect.None) return GroupEffects.Remove(key);
+        if (EffectFor(key) == effect) return false;
+        GroupEffects[key] = effect;
+        return true;
     }
 
     internal bool SetNotebookPinned(string key, bool pinned)
@@ -266,12 +277,14 @@ internal sealed class WorkingSet
     internal void ResolveNotebookPins()
     {
         // Older tabs can supply just a notebook name until OneNote identifies the page.
-        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(FlameGroups).Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
+        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(GroupEffects.Keys).Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
         var known = KnownNotebooks();
-        foreach (string key in FlameGroups.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
+        foreach (string key in GroupEffects.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
         {
-            FlameGroups.Remove(key);
-            FlameGroups.Add(ResolveNamedPin(key, known));
+            string resolved = ResolveNamedPin(key, known);
+            if (resolved == key) continue;
+            if (!GroupEffects.ContainsKey(resolved)) GroupEffects[resolved] = GroupEffects[key];
+            GroupEffects.Remove(key);
         }
         foreach (string key in CollapsedGroups.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
         {
@@ -409,7 +422,9 @@ internal sealed class SessionStore
             foreach (var element in options.Elements("groupEffect"))
             {
                 string key = (string)element.Attribute("key");
-                if (!String.IsNullOrEmpty(key) && (string)element.Attribute("name") == "Flames") state.FlameGroups.Add(key);
+                string name = (string)element.Attribute("name");
+                if (!String.IsNullOrEmpty(key) && name != null && name != "None" && Enum.IsDefined(typeof(GroupEffect), name))
+                    state.GroupEffects[key] = (GroupEffect)Enum.Parse(typeof(GroupEffect), name);
             }
             foreach (var tool in options.Elements("hiddenTool"))
             {
@@ -486,8 +501,8 @@ internal sealed class SessionStore
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
                     new XAttribute("gradientGroupColors", state.GradientGroupColors),
-                    state.FlameGroups.OrderBy(key => key, StringComparer.Ordinal).Select(key =>
-                        new XElement("groupEffect", new XAttribute("key", key), new XAttribute("name", "Flames"))),
+                    state.GroupEffects.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
+                        new XElement("groupEffect", new XAttribute("key", pair.Key), new XAttribute("name", pair.Value))),
                     state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
                     state.CollapsedGroups.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .Select(pair => new XElement(pair.Key == WorkingSet.PinnedGroupKey ? "collapsedPinned" : "collapsedNotebook",
