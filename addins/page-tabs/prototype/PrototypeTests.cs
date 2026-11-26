@@ -322,6 +322,8 @@ internal static class PrototypeTests
                         originalActive.PerformClick();
                         Console.WriteLine("PASS MoreTabs right-click opens the clicked page in an independent focused tab.");
                         CheckPageMenuPreselection(strip, source, moving, frame.Handle);
+                        // Exercise the close glyph on a visible duplicate before narrowing to test overflow.
+                        strip.Host.Width = 1600;
                         originalActive.PerformClick();
                         CheckCloseIcons(strip, source);
                         if (failure != null) throw failure;
@@ -415,27 +417,25 @@ internal static class PrototypeTests
     {
         var pin = label.Pin;
         Check(pin != null && pin.Visible, "Missing notebook pin on " + label.Text);
-        Check(label.GetChildAtPoint(new Point(pin.Left + pin.Width / 2, pin.Top + pin.Height / 2)) == pin,
-            "The pin must own the hit target at the left edge of the caption.");
         bool before = pin.Checked;
-        var target = (IntPtr)(((pin.Height / 2) << 16) | (pin.Width / 2));
-        SendMessage(pin.Handle, 0x0201, (IntPtr)1, target);
-        SendMessage(pin.Handle, 0x0202, IntPtr.Zero, target);
+        ClickCaptionButton(label, pin);
         Check(before != pin.Checked, "The pin action did not change " + label.Text + ".");
     }
 
     private static void ClickDisclosure(NotebookTabLabel label)
     {
         var button = label.Collapse;
-        Check(button != null && button.Visible && (label.Pinned || button.Left == label.Pin.Right), "Missing group stack button.");
+        Check(button != null && button.Visible && (label.Pinned || button.Top == label.Pin.Bottom), "Missing group stack button.");
         ClickCaptionButton(label, button);
     }
 
     private static void ClickCaptionButton(NotebookTabLabel label, NotebookCaptionButton button)
     {
         var center = new Point(button.Width / 2, button.Height / 2);
-        Check(label.GetChildAtPoint(new Point(button.Left + center.X, button.Top + center.Y)) == button,
-            "A group caption button lost its own hit target.");
+        var column = label.Column;
+        var screen = button.PointToScreen(center);
+        Check(column.Parent.GetChildAtPoint(column.Parent.PointToClient(screen)) == column &&
+            column.GetChildAtPoint(column.PointToClient(screen)) == button, "A group column button lost its own hit target.");
         var packed = (IntPtr)((center.Y << 16) | (center.X & 0xffff));
         SendMessage(button.Handle, 0x0201, (IntPtr)1, packed);
         SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
@@ -524,7 +524,8 @@ internal static class PrototypeTests
                     "Closing the remembered tab must promote a remaining notebook tab without switching pages.");
                 // Hidden captions remove the disclosure, so expanding from the list must work too.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
-                Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
+                Check(!atlas.Visible && !atlas.Column.Visible && atlas.ListButton.Available,
+                    "Hidden labels must release the button column and keep the collapsed pages accessible.");
                 var effectMenu = strip.TabMenuFor((SavedTab)face().Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
@@ -564,7 +565,7 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
-            Check(combined.Settings.Left == combined.Pin.Right && combined.Animation.Kind == GroupEffect.FallingLeaves,
+            Check(combined.Settings.Top == combined.Pin.Bottom && combined.Animation.Kind == GroupEffect.FallingLeaves,
                 "Combining differently decorated notebooks must keep the destination's effect and gear.");
             PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
@@ -1434,7 +1435,8 @@ internal static class PrototypeTests
             foreach (var group in visible.GroupBy(t => t.Group))
             {
                 int pad = group.Key.GroupFill.IsEmpty ? 0 : 2 * HostChrome.Px(1, layout.Dpi);
-                Check(group.First().Bounds.Left - group.Key.Left == pad && group.Key.Right - group.Last().Bounds.Right == pad,
+                Check(group.First().Bounds.Left + strip.Left - group.Key.Column.Right == 2 * HostChrome.Px(1, layout.Dpi) &&
+                    group.Key.Column.Left - strip.Left - group.Key.Left == pad && group.Key.Right - group.Last().Bounds.Right == pad,
                     "A partially visible group must keep its padding around the tabs still on the strip.");
             }
             frame.ClientSize = new Size(frame.ClientSize.Width + 32, frame.ClientSize.Height + 48);
