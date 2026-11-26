@@ -418,6 +418,91 @@ internal static class PrototypeTests
         Check(before != pin.Checked, "The pin action did not change " + label.Text + ".");
     }
 
+    private static void ClickDisclosure(NotebookTabLabel label)
+    {
+        var button = label.Collapse;
+        Check(button != null && button.Visible && button.Left == label.Pin.Right, "Missing disclosure beside the notebook pin.");
+        var center = new Point(button.Width / 2, button.Height / 2);
+        Check(label.GetChildAtPoint(new Point(button.Left + center.X, button.Top + center.Y)) == button,
+            "The notebook disclosure must have its own hit target.");
+        var packed = (IntPtr)((center.Y << 16) | (center.X & 0xffff));
+        SendMessage(button.Handle, 0x0201, (IntPtr)1, packed);
+        SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
+    }
+
+    internal static void CheckCollapsedNotebook(SessionStore store, bool reopen)
+    {
+        var pages = new TestPages();
+        pages.Navigate("a/1");
+        string[] keys = { "a/1", "duplicate", "a/2", "b/1", "pinned" };
+        if (!reopen)
+            store.Change(s => {
+                foreach (string key in keys)
+                {
+                    string id = key == "pinned" || key == "duplicate" ? "a/1" : key;
+                    s.Tabs.Add(new SavedTab(key, new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id]), key == "pinned"));
+                }
+                return true;
+            });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(1200, 300) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 1200, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed("a/1");
+            Func<string, NotebookTabLabel> label = name => strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == name);
+            var atlas = label("Atlas");
+            if (!reopen) ClickDisclosure(atlas);
+            Check(atlas.Collapsed && atlas.ListButton.Available && atlas.Visible && !strip.MoreTabs.Available &&
+                strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key).SequenceEqual(new[] {"pinned", "b/1"}) &&
+                label("Tools").Collapse == null && label("Pinned").Collapse == null && strip.ActiveTabKey == "a/1" &&
+                store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Collapsing changed a tab, misplaced the list, or affected another group.");
+            if (reopen)
+            {
+                // Hidden captions remove the disclosure, so expanding from the list must work too.
+                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[1].PerformClick();
+                Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
+                atlas.ListButton.ShowDropDown();
+                var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
+                command.PerformClick();
+                Check(atlas.ListButton == null && !store.Read().CollapsedNotebooks.Any(), "The list could not expand a notebook with hidden labels.");
+                Console.WriteLine("PASS reopened collapsed notebook, hidden captions and expansion from the list.");
+                return;
+            }
+            atlas.ListButton.ShowDropDown();
+            var rows = atlas.ListButton.DropDownItems.OfType<GroupPageRow>().ToArray();
+            Check(rows.Select(r => (string)r.Tag).SequenceEqual(keys.Take(3)) && rows.Single(r => r.Checked).Font.Bold &&
+                (string)rows.Single(r => r.Checked).Tag == "a/1", "The list lost the selected tab, a duplicate, or the original order.");
+            rows[1].PerformClick();
+            atlas.ListButton.HideDropDown();
+            Check(strip.ActiveTabKey == "duplicate" && atlas.Collapsed, "Picking a duplicate tab changed its identity or expanded the group.");
+            strip.FocusPageTabs(IntPtr.Zero);
+            Check(atlas.ListButton.Selected, "Keyboard focus skipped the collapsed notebook list.");
+            ClickNotebookPin(atlas);
+            Check(atlas.Pin.Checked && atlas.Collapsed, "Pinning expanded the notebook.");
+            strip.ClickTab("b/1");
+            strip.Host.Width = 230;
+            strip.MoreTabs.ShowDropDown();
+            Check(!atlas.ListButton.Available && strip.MoreTabs.DropDownItems.OfType<PageTabButton>()
+                .Count(t => keys.Take(3).Contains(((SavedTab)t.Tag).Key)) == 3, "Overflow lost a collapsed tab.");
+            strip.MoreTabs.HideDropDown();
+            strip.Host.Width = 1200;
+            ClickDisclosure(atlas);
+            Check(!atlas.Collapsed && atlas.ListButton == null && atlas.Pin.Checked && strip.ActiveTabKey == "b/1" &&
+                strip.Items.OfType<PageTabButton>().Where(t => t.Group == atlas && t.Available).Select(t => ((SavedTab)t.Tag).Key)
+                    .SequenceEqual(keys.Take(3)), "Expanding changed the pin, page, or tab order.");
+            ClickDisclosure(atlas);
+            DragCaption(atlas, label("Workshop"), true);
+            var combined = label("Workshop / Atlas");
+            Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
+            combined.ListButton.ShowDropDown();
+            combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
+            Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
+            Console.WriteLine("PASS notebook disclosure, shared page list, duplicate identity, focus, overflow, pins, combine and separate.");
+        }
+    }
+
     private static void DragCaption(NotebookTabLabel from, NotebookTabLabel to, bool hold)
     {
         var start = new Point(from.Width / 2, from.Height / 2);

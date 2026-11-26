@@ -36,6 +36,9 @@ internal sealed class GroupListButton : StripMenuButton
         ShowDropDownArrow = false;
         DisplayStyle = ToolStripItemDisplayStyle.None;
         Overflow = ToolStripItemOverflow.Never;
+        var menu = (ToolStripDropDownMenu)DropDown;
+        menu.ShowImageMargin = menu.ShowCheckMargin = false;
+        menu.ShowItemToolTips = true;
         DropDownItems.Add("Open tabs");
     }
 }
@@ -116,14 +119,16 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal sealed class NotebookPinButton : CheckBox
+internal sealed class NotebookCaptionButton : CheckBox
 {
+    private readonly bool disclosure;
     private Font measuredFont;
     private string measuredCaption;
     private RectangleF captionInk;
 
-    internal NotebookPinButton()
+    internal NotebookCaptionButton(bool disclosure = false)
     {
+        this.disclosure = disclosure;
         AutoSize = AutoCheck = TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
@@ -165,6 +170,14 @@ internal sealed class NotebookPinButton : CheckBox
         float centerY = lineTop + captionInk.Top + captionInk.Height / 2f;
         g.TranslateTransform(Width / 2f, centerY + (Checked ? -0.3f : 0.65f) * scale);
         g.ScaleTransform(scale, scale);
+        if (disclosure)
+        {
+            if (Checked) g.RotateTransform(-90);
+            using (var pen = new Pen(ForeColor, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                g.DrawLines(pen, new[] { new PointF(-4.8f, -2.4f), new PointF(0, 2.4f), new PointF(4.8f, -2.4f) });
+            g.Restore(saved);
+            return;
+        }
         if (!Checked) g.RotateTransform(32);
         using (var pen = new Pen(ForeColor, 1.25f) { LineJoin = LineJoin.Round, EndCap = LineCap.Round })
         using (var fill = new SolidBrush(ForeColor))
@@ -190,12 +203,13 @@ internal sealed class NotebookTabLabel : Label
     internal bool DropReady;
     internal string Representative;
     internal bool Pinned;
-    internal readonly NotebookPinButton Pin;
+    internal readonly NotebookCaptionButton Pin, Collapse;
+    internal bool Collapsed { get { return Collapse != null && Collapse.Checked; } }
     internal ToolStripSeparator Divider;
     internal Color GroupFill { get; set; }
     private int cornerRadius;
     private const TextFormatFlags Flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-    internal NotebookTabLabel(bool hasNotebookPin = false)
+    internal NotebookTabLabel(bool hasNotebookPin = false, bool canCollapse = false)
     {
         AccessibleRole = AccessibleRole.StaticText;
         AccessibleDescription = "Click to cycle all group labels through left, center, and right alignment.";
@@ -206,8 +220,13 @@ internal sealed class NotebookTabLabel : Label
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
         if (hasNotebookPin)
         {
-            Pin = new NotebookPinButton();
+            Pin = new NotebookCaptionButton();
             Controls.Add(Pin);
+        }
+        if (canCollapse)
+        {
+            Collapse = new NotebookCaptionButton(true);
+            Controls.Add(Collapse);
         }
     }
     internal void PaintBand(Graphics graphics)
@@ -256,7 +275,7 @@ internal sealed class NotebookTabLabel : Label
         }
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
         var flags = Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-        if (ListButton == null) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
+        if (ListButton == null || Collapsed) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
         else for (int i = 0; i < Books.Length; i++)
         {
             int left = i == 0 ? Padding.Left : Boundary(i) + cornerRadius / 2;
@@ -278,6 +297,11 @@ internal sealed class NotebookTabLabel : Label
             int pinWidth = HostChrome.Px(18, dpi);
             Pin.Bounds = new Rectangle(inset - HostChrome.Px(3, dpi), 0, pinWidth, height);
             inset = Pin.Right + HostChrome.Px(2, dpi);
+            if (Collapse != null)
+            {
+                Collapse.Bounds = new Rectangle(Pin.Right, 0, HostChrome.Px(15, dpi), height);
+                inset = Collapse.Right + HostChrome.Px(2, dpi);
+            }
         }
         Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
         Bounds = Rectangle.FromLTRB(bandLeft, 0, right + endPadding, height);
@@ -400,18 +424,23 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     private Color Background(ToolStripItem item)
     {
         var page = item as PageTabButton;
-        if (page != null && UsesCustomColors && !dark && !contrast)
-        {
-            var accent = SectionFill(page.SectionColor, page.SectionName);
-            if (page.Checked) return Blend(Color.White, accent, 46);
-            if (page.Pressed || page.Selected) return Blend(Color.White, accent, 15);
-            return Color.White;
-        }
-        if (page != null && page.Checked) return MutedSection(page.SectionColor, page.SectionName);
+        if (page != null) return PageFill(page.SectionColor, page.SectionName, page.Checked, item.Selected, item.Pressed);
         var button = item as ToolStripButton;
         if (item.Pressed || (button != null && button.Checked)) return Active;
         if (item.Selected) return Hover;
-        return item is PageTabButton || item is StripMenuButton || item is ToolButton ? Tab : Surface;
+        return item is StripMenuButton || item is ToolButton ? Tab : Surface;
+    }
+    internal Color PageFill(Color section, string name, bool current, bool selected, bool pressed)
+    {
+        if (UsesCustomColors && !dark && !contrast)
+        {
+            var accent = SectionFill(section, name);
+            if (current) return Blend(Color.White, accent, 46);
+            if (pressed || selected) return Blend(Color.White, accent, 15);
+            return Color.White;
+        }
+        if (current) return MutedSection(section, name);
+        return pressed ? Active : selected ? Hover : Tab;
     }
     internal Color TextColor(ToolStripItem item)
     {

@@ -109,6 +109,7 @@ internal static class AppearanceTests
                     }
                 }
                 using (var menuImage = CheckBookmarkMenu(strip, expected)) { }
+                CheckGroupListAppearance(strip, original);
             }
         TogglePin(strip, schedule, false);
         Check(labels.SequenceEqual(strip.Items.OfType<PageTabButton>().Select(t => t.Text)),
@@ -126,6 +127,36 @@ internal static class AppearanceTests
         Console.WriteLine("PASS equal native-color tab stripes, muted selected fills and angled two-color bookmark rows at 96, 120, 144 and 192 DPI.");
         Console.WriteLine("PASS rounded notebook backings, contrasting caption text and spacing at all four scales.");
         Console.WriteLine("PASS bookmark groups sort by notebook, retain page order and align section-color labels and page titles across groups.");
+    }
+
+    private static void CheckGroupListAppearance(PageStrip strip, PageTabButton active)
+    {
+        var label = active.Group;
+        var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
+        command.PerformClick();
+        var list = label.ListButton;
+        list.ShowDropDown();
+        try
+        {
+            var row = list.DropDownItems.OfType<GroupPageRow>().Single(r => r.Checked);
+            var palette = (TabRenderer)strip.Renderer;
+            Check(row.Font.Bold && (string)row.Tag == ((SavedTab)active.Tag).Key && row.Bounds.Width <= list.DropDown.Width,
+                "The page list lost the active tab's visual or accessible selection.");
+            using (var image = new Bitmap(list.DropDown.Width, list.DropDown.Height))
+            {
+                list.DropDown.DrawToBitmap(image, list.DropDown.ClientRectangle);
+                int inset = HostChrome.Px(2, palette.Dpi);
+                int y = strip.AtBottom ? row.Bounds.Bottom - inset - 3 : row.Bounds.Top + inset + 1;
+                Color stripe = palette.HighContrast ? SystemColors.HighlightText : palette.MarkerFor(active);
+                Check(image.GetPixel(row.Bounds.Left + row.Width / 2, y).ToArgb() == stripe.ToArgb(),
+                    "The menu page stripe must match the active tab and follow the dock edge at " + palette.Dpi + " DPI.");
+            }
+        }
+        finally
+        {
+            list.HideDropDown();
+            strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+        }
     }
 
     private static void CheckRibbonEdges(uint dpi, Color face)
@@ -642,7 +673,8 @@ internal static class AppearanceTests
                         label.Font.Size < first.Font.Size && box.Left + pad == group.First().Bounds.Left &&
                         (label.Pin == null ? label.Padding.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) :
                             label.Pin.Left == pad + TabRenderer.CornerRadius(chrome.Dpi) - HostChrome.Px(3, chrome.Dpi) &&
-                            label.Padding.Left == label.Pin.Right + HostChrome.Px(2, chrome.Dpi)) && box.Right - pad == group.Last().Bounds.Right &&
+                            label.Collapse.Left == label.Pin.Right &&
+                            label.Padding.Left == label.Collapse.Right + HostChrome.Px(2, chrome.Dpi)) && box.Right - pad == group.Last().Bounds.Right &&
                         box.Height == label.Font.Height + HostChrome.Px(3, chrome.Dpi) &&
                         (bottom ? group.First().Bounds.Top == 0 : group.First().Bounds.Bottom == strip.Height),
                         "The caption must center in the full space between the tab and band edges, with equal end padding.");
