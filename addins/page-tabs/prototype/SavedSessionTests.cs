@@ -57,7 +57,7 @@ internal static class SavedSessionTests
         Directory.CreateDirectory(directory);
         try
         {
-            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups" })
+            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined" })
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath, "sessiontest " + run.ToString("D") + " " + phase) {
                     UseShellExecute = false, CreateNoWindow = true
@@ -259,6 +259,11 @@ internal static class SavedSessionTests
     }
     private static void RunPhase(Guid run, string phase)
     {
+        if (phase == "combine" || phase == "reopen-combined")
+        {
+            PrototypeTests.CheckCombinedGroups(new SessionStore(Path.Combine(DirectoryFor(run), "combined.xml")), phase == "reopen-combined");
+            return;
+        }
         if (phase == "pin-groups" || phase == "reopen-groups")
         {
             PrototypeTests.CheckNotebookPins(new SessionStore(Path.Combine(DirectoryFor(run), "group-pins.xml")), phase == "reopen-groups");

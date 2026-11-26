@@ -418,6 +418,113 @@ internal static class PrototypeTests
         Check(before != pin.Checked, "The pin action did not change " + label.Text + ".");
     }
 
+    private static void DragCaption(NotebookTabLabel from, NotebookTabLabel to, bool hold)
+    {
+        var start = new Point(from.Width / 2, from.Height / 2);
+        var finish = from.PointToClient(to.PointToScreen(new Point(to.Width / 2, to.Height / 2)));
+        Func<Point, IntPtr> pack = p => (IntPtr)((p.Y << 16) | (p.X & 0xffff));
+        SendMessage(from.Handle, 0x0201, (IntPtr)1, pack(start));
+        SendMessage(from.Handle, 0x0200, (IntPtr)1, pack(finish));
+        if (hold)
+        {
+            Thread.Sleep(GroupDrag.HoldMilliseconds + 30);
+            SendMessage(from.Handle, 0x0200, (IntPtr)1, pack(finish));
+            Check(to.DropReady, "Holding over the destination did not outline the label.");
+        }
+        SendMessage(from.Handle, 0x0202, IntPtr.Zero, pack(finish));
+    }
+
+    internal static void CheckCombinedGroups(SessionStore store, bool reopen)
+    {
+        var pages = new TestPages();
+        string[] ids = { "a/1", "a/2", "b/1", "personal/quick/1" };
+        string outside = ids[3];
+        pages.Navigate(reopen ? outside : ids[1]);
+        if (!reopen)
+            store.Change(s => {
+                foreach (string id in ids)
+                    s.Tabs.Add(new SavedTab(id, new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id])));
+                return true;
+            });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(1300, 300) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 1300, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed(pages.Current);
+            Func<string, NotebookTabLabel> label = name => strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == name);
+            Func<NotebookTabLabel, PageTabButton> face = group => strip.Items.OfType<PageTabButton>().Single(t => t.Group == group && t.Available);
+            if (!reopen)
+            {
+                DragCaption(label("Workshop"), label("Atlas"), false);
+                Check(store.Read().CombinedGroups.Count == 0, "Quick drag combined notebooks.");
+                DragCaption(label("Workshop"), label("Atlas"), true);
+            }
+            var combined = label("Atlas / Workshop");
+            Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left >= face(combined).Bounds.Right &&
+                combined.ListButton.Bounds.Right <= combined.Right && !strip.MoreTabs.Available &&
+                combined.BandColors.Length == 2 && combined.BandColors[0] != combined.BandColors[1] &&
+                store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Incorrect combined band, list placement, overflow or alignment.");
+            if (reopen)
+            {
+                Check(combined.Pin.Checked && ((SavedTab)face(combined).Tag).Key == "b/1", "Restart lost the combined pin or last displayed tab.");
+                DragCaption(label("Personal"), combined, true);
+                combined = label("Atlas / Workshop / Personal");
+                Check(combined.Pin.Checked && ((SavedTab)face(combined).Tag).Key == outside, "Adding a third notebook lost the pin or active tab.");
+                combined.ListButton.ShowDropDown();
+                combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
+                Check(store.Read().CombinedGroups.Count == 0 && ids.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) &&
+                    label("Atlas").Visible && label("Personal").Visible && label("Workshop").Visible, "Separating lost a notebook or an open tab.");
+                // Verify the same command from a page when neither caption can be dragged.
+                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[1].PerformClick();
+                var context = strip.TabMenuFor(store.Read().Tabs.First());
+                var destinations = context.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Combine group with");
+                destinations.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Workshop").PerformClick();
+                var restored = label("Workshop / Atlas");
+                Check(restored.ListButton.Available && !restored.Visible && ((SavedTab)face(restored).Tag).Key != outside,
+                    "Combining with labels hidden failed to keep the list accessible.");
+                restored.ListButton.ShowDropDown();
+                restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
+                restored.ListButton.HideDropDown();
+                strip.OpenSaved(store.Read().Tabs.First(t => t.Key == "a/1").Page, newTab: true);
+                string duplicate = strip.ActiveTabKey;
+                restored.ListButton.ShowDropDown();
+                Check(duplicate != "a/1" && restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Tag is string) == 4,
+                    "Adding the same page twice lost one of the tab slots.");
+                restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
+                restored.ListButton.HideDropDown();
+                Check(strip.ActiveTabKey == "a/1", "Selecting the original same-page tab selected its duplicate.");
+                Console.WriteLine("PASS combined groups after restart, adding a third notebook, separating, hidden labels and duplicate pages.");
+                return;
+            }
+            Check(strip.ActiveTabKey == "a/2" && ((SavedTab)face(combined).Tag).Key == "a/2", "Merging changed the active page.");
+            combined.ListButton.ShowDropDown();
+            var list = combined.ListButton.DropDownItems;
+            Check(list.OfType<BookmarkHeader>().Select(i => i.Text).SequenceEqual(new[]{"Atlas","Workshop"}) &&
+                list.OfType<ToolStripMenuItem>().Where(i => i.Tag is string).Select(i => (string)i.Tag).SequenceEqual(ids.Take(3)),
+                "Combined menu lost notebook headings, order or tab identities.");
+            list.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "b/1").PerformClick();
+            combined.ListButton.HideDropDown();
+            Check(pages.Current == "b/1" && strip.ActiveTabKey == "b/1" && ((SavedTab)face(combined).Tag).Key == "b/1", "List selection failed to switch pages.");
+            ClickNotebookPin(combined);
+            strip.ClickTab(outside);
+            Check(((SavedTab)face(combined).Tag).Key == "b/1", "Leaving the combined group lost its selected tab.");
+            strip.Host.Width = 250;
+            strip.MoreTabs.ShowDropDown();
+            Check(!combined.ListButton.Available && strip.MoreTabs.DropDownItems.OfType<PageTabButton>()
+                .Select(i => ((SavedTab)i.Tag).Key).Intersect(ids.Take(3)).Count() == 3, "Overflow lost combined pages.");
+            strip.MoreTabs.HideDropDown();
+            strip.Host.Width = 1300;
+            var settings = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems;
+            settings[0].PerformClick();
+            Check(strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4, "Disabling grouping should expand every page.");
+            settings[0].PerformClick();
+            Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
+            Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
+        }
+    }
+
     internal static void CheckNotebookPins(SessionStore store, bool reopen)
     {
         var pages = new TestPages();

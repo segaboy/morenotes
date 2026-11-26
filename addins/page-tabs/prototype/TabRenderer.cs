@@ -29,7 +29,18 @@ internal sealed class BookmarkButton : StripMenuButton
     }
 }
 
-internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, NewTab }
+internal sealed class GroupListButton : StripMenuButton
+{
+    internal GroupListButton()
+    {
+        ShowDropDownArrow = false;
+        DisplayStyle = ToolStripItemDisplayStyle.None;
+        Overflow = ToolStripItemOverflow.Never;
+        DropDownItems.Add("Open tabs");
+    }
+}
+
+internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, NewTab, GroupList }
 
 internal sealed class ToolButton : ToolStripButton
 {
@@ -56,6 +67,7 @@ internal sealed class PageTabButton : ToolStripButton
 {
     internal NotebookTabLabel Group;
     internal int WidthLimit;
+    internal int CaptionWidth;
     internal Color SectionColor { get; set; }
     internal string SectionName
     {
@@ -98,6 +110,7 @@ internal sealed class PageTabButton : ToolStripButton
         // Reserve room for the theme icon before selection so titles do not shift the other tabs.
         if (palette != null && palette.UsesCustomColors) size.Width += HostChrome.Px(14, Dpi);
         size.Width = Math.Max(HostChrome.Px(70, Dpi), Math.Min(size.Width, HostChrome.Px(184, Dpi)));
+        size.Width = Math.Max(size.Width, CaptionWidth);
         if (WidthLimit > 0) size.Width = Math.Min(WidthLimit, size.Width);
         return size;
     }
@@ -170,6 +183,12 @@ internal sealed class NotebookPinButton : CheckBox
 internal sealed class NotebookTabLabel : Label
 {
     internal BookmarkNotebook Notebook;
+    internal string GroupKey;
+    internal BookmarkNotebook[] Books = new BookmarkNotebook[0];
+    internal Color[] BandColors, BandInks;
+    internal GroupListButton ListButton;
+    internal bool DropReady;
+    internal string Representative;
     internal bool Pinned;
     internal readonly NotebookPinButton Pin;
     internal ToolStripSeparator Divider;
@@ -201,8 +220,27 @@ internal sealed class NotebookTabLabel : Label
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
             graphics.FillPath(brush, shape);
+            if (BandColors != null)
+            {
+                graphics.SetClip(shape, CombineMode.Intersect);
+                PaintSegments(graphics, 0, Height);
+            }
         }
         graphics.Restore(saved);
+    }
+    private int Boundary(int index)
+    {
+        if (index == 0) return 0;
+        if (index == Books.Length) return Width;
+        int pinSpace = Pin == null ? 0 : Pin.Right;
+        return pinSpace + (Width - pinSpace) * index / Books.Length;
+    }
+    internal void PaintSegments(Graphics graphics, int y, int height)
+    {
+        if (BandColors == null) return;
+        for (int i = 0; i < Books.Length; i++)
+            using (var fill = new SolidBrush(BandColors[i]))
+                graphics.FillRectangle(fill, Boundary(i), y, Boundary(i + 1) - Boundary(i), height);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -217,8 +255,16 @@ internal sealed class NotebookTabLabel : Label
                 title.Width = centeredWidth;
         }
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
-        TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor,
-            Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        var flags = Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+        if (ListButton == null) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
+        else for (int i = 0; i < Books.Length; i++)
+        {
+            int left = i == 0 ? Padding.Left : Boundary(i) + cornerRadius / 2;
+            int right = Boundary(i + 1) - cornerRadius / 2;
+            if (right > left) TextRenderer.DrawText(e.Graphics, Books[i].Name, Font,
+                new Rectangle(left, 0, right - left, title.Height), BandInks == null ? ForeColor : BandInks[i], flags);
+        }
+        if (DropReady) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1), ForeColor, BackColor);
     }
 
     internal void Align(int left, int right, int height, uint dpi, int endPadding = 0)
@@ -537,7 +583,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         try
         {
             var strip = e.Item.Owner as PageStrip;
-            bool sharedTools = page == null && strip != null && !(e.Item is PagePicker) && e.Item != strip.MoreTabs;
+            bool sharedTools = page == null && strip != null && !(e.Item is PagePicker) && !(e.Item is GroupListButton) && e.Item != strip.MoreTabs;
             if (sharedTools)
             {
                 // The tools share an outline while retaining individual hit targets.
@@ -603,6 +649,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         PaintTab(e, null);
         var strip = e.ToolStrip as PageStrip;
         if (strip != null && e.Item == strip.MoreTabs) return;
+        if (e.Item is GroupListButton) { DrawToolIcon(e, ToolIcon.GroupList); return; }
         if (e.Item is PagePicker) { DrawToolIcon(e, ToolIcon.NewTab); return; }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
         float cy = e.Item.Height / 2f;
@@ -653,6 +700,13 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 switch (icon)
                 {
+                    case ToolIcon.GroupList:
+                        for (int y = 4; y <= 12; y += 4)
+                        {
+                            g.DrawLine(pen, 2, y, 3, y);
+                            g.DrawLine(pen, 6, y, 14, y);
+                        }
+                        break;
                     case ToolIcon.NewTab:
                         g.DrawLine(pen, 3, 8, 13, 8);
                         g.DrawLine(pen, 8, 3, 8, 13);

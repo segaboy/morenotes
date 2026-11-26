@@ -65,11 +65,25 @@ internal sealed class SavedTab
 
 internal enum MoreTabsTheme { NotebookColors, Fall, RoboCop, ALF, Christmas }
 
+internal sealed class CombinedGroup
+{
+    internal readonly string Key;
+    internal readonly List<string> Books;
+    internal string SelectedTab;
+    internal CombinedGroup(string key, IEnumerable<string> books, string selected)
+    {
+        Key = key;
+        Books = books.ToList();
+        SelectedTab = selected;
+    }
+}
+
 internal sealed class WorkingSet
 {
     internal readonly List<SavedTab> Tabs = new List<SavedTab>();
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
+    internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
     internal string Revision;
     internal readonly HashSet<string> HiddenTools = new HashSet<string>(StringComparer.Ordinal);
     internal SavedPage HomePage;
@@ -126,8 +140,64 @@ internal sealed class WorkingSet
         return position < 0 ? Int32.MaxValue : position;
     }
 
+    internal CombinedGroup GroupFor(string book)
+    {
+        return CombinedGroups.Find(group => group.Books.Contains(book));
+    }
+
+    internal bool Combine(string destination, string source, string active)
+    {
+        if (destination == source || !GroupByNotebook) return false;
+        var known = KnownNotebooks();
+        var open = new HashSet<string>(Tabs.Where(tab => !tab.Pinned)
+            .Select(tab => BookFor(tab, known).GroupKey));
+        var members = new List<string>();
+        var replaced = new List<CombinedGroup>();
+        foreach (string key in new[] { destination, source })
+        {
+            var group = CombinedGroups.Find(g => g.Key == key);
+            // A stale drag from another window must not absorb an unrelated group.
+            if (group == null && (!open.Contains(key) || GroupFor(key) != null)) return false;
+            if (group != null && !group.Books.Any(open.Contains)) return false;
+            if (group == null) members.Add(key);
+            else { members.AddRange(group.Books); replaced.Add(group); }
+        }
+        int index = Math.Min(NotebookPinOrder(destination), NotebookPinOrder(source));
+        string selected = Tabs.Any(t => !t.Pinned && t.Key == active && members.Contains(BookFor(t, known).GroupKey))
+            ? active : replaced.Select(g => g.SelectedTab).FirstOrDefault(key => key != null);
+        var combined = new CombinedGroup("group:" + Guid.NewGuid().ToString("N"), members, selected);
+        foreach (var old in replaced) CombinedGroups.Remove(old);
+        CombinedGroups.Add(combined);
+        PinnedNotebookKeys.Remove(destination);
+        PinnedNotebookKeys.Remove(source);
+        if (index != Int32.MaxValue) PinnedNotebookKeys.Insert(index, combined.Key);
+        return true;
+    }
+
+    internal bool Separate(string key)
+    {
+        var group = CombinedGroups.Find(g => g.Key == key);
+        if (group == null) return false;
+        int index = PinnedNotebookKeys.IndexOf(key);
+        if (index >= 0)
+        {
+            PinnedNotebookKeys.RemoveAt(index);
+            PinnedNotebookKeys.InsertRange(index, group.Books);
+        }
+        return CombinedGroups.Remove(group);
+    }
+
+    internal static BookmarkNotebook BookFor(SavedTab tab, ILookup<string, BookmarkNotebook> known)
+    {
+        var book = tab.Page.NotebookForMenu();
+        return book.Id.Length == 0 && known[book.Name].Count() == 1 ? known[book.Name].First() : book;
+    }
+
     internal bool SetNotebookPinned(string key, bool pinned)
     {
+        if (key.StartsWith("group:", StringComparison.Ordinal) && !CombinedGroups.Any(g => g.Key == key)) return false;
+        var combined = GroupFor(key);
+        if (combined != null) key = combined.Key;
         if (!pinned)
         {
             if (PinnedNotebookKeys.Remove(key)) return true;
@@ -150,13 +220,24 @@ internal sealed class WorkingSet
     internal void ResolveNotebookPins()
     {
         // Older tabs can supply just a notebook name until OneNote identifies the page.
-        if (!PinnedNotebookKeys.Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
+        if (!PinnedNotebookKeys.Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
         var known = KnownNotebooks();
+        foreach (var group in CombinedGroups)
+        {
+            for (int i = 0; i < group.Books.Count; i++)
+                if (group.Books[i].StartsWith("name:", StringComparison.Ordinal))
+                {
+                    string resolved = ResolveNamedPin(group.Books[i], known);
+                    // An explicit notebook ID already claimed by a group takes precedence over a legacy name.
+                    if (GroupFor(resolved) == null) group.Books[i] = resolved;
+                }
+        }
         for (int i = 0; i < PinnedNotebookKeys.Count; i++)
         {
             string key = PinnedNotebookKeys[i];
-            if (!key.StartsWith("name:", StringComparison.Ordinal)) continue;
-            PinnedNotebookKeys[i] = ResolveNamedPin(key, known);
+            if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, known);
+            var group = GroupFor(key);
+            PinnedNotebookKeys[i] = group == null ? key : group.Key;
         }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         PinnedNotebookKeys.RemoveAll(key => !seen.Add(key));
@@ -247,7 +328,17 @@ internal sealed class SessionStore
             foreach (var pin in options.Elements("pinnedNotebook"))
             {
                 string key = (string)pin.Attribute("key");
-                if (!String.IsNullOrEmpty(key)) state.SetNotebookPinned(key, true);
+                if (!String.IsNullOrEmpty(key) && !state.PinnedNotebookKeys.Contains(key)) state.PinnedNotebookKeys.Add(key);
+            }
+            var claimed = new HashSet<string>();
+            foreach (var element in options.Elements("combinedGroup"))
+            {
+                string key = (string)element.Attribute("key");
+                var books = element.Elements("book").Select(b => (string)b.Attribute("key")).ToList();
+                if (key == null || !key.StartsWith("group:", StringComparison.Ordinal) || !claimed.Add(key) ||
+                    books.Count < 2 || books.Any(book => String.IsNullOrEmpty(book) || !claimed.Add(book)))
+                    throw new InvalidDataException("Invalid combined notebook group.");
+                state.CombinedGroups.Add(new CombinedGroup(key, books, (string)element.Attribute("selected")));
             }
             foreach (var tool in options.Elements("hiddenTool"))
             {
@@ -324,6 +415,9 @@ internal sealed class SessionStore
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
                     state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
+                    state.CombinedGroups.Select(g => new XElement("combinedGroup", new XAttribute("key", g.Key),
+                        g.SelectedTab == null ? null : new XAttribute("selected", g.SelectedTab),
+                        g.Books.Select(book => new XElement("book", new XAttribute("key", book))))),
                     state.HiddenTools.OrderBy(id => id, StringComparer.Ordinal).Select(id => new XElement("hiddenTool", new XAttribute("id", id))),
                     state.HomePage == null ? null : state.HomePage.ToXml(),
                     state.NewNoteSectionId == null ? null : new XElement("newNoteSection",
