@@ -88,108 +88,60 @@ internal sealed class BookmarkLocation
     }
 }
 
-// Menu-item layout gives the heading the full width of the dropdown, including the icon column.
+// Notebook headings and page rows share their outer insets and text baseline.
 internal sealed class BookmarkHeader : ToolStripMenuItem
 {
     internal readonly BookmarkNotebook Notebook;
     private readonly Color color;
-    internal BookmarkHeader(BookmarkNotebook notebook) : this(notebook.Name, notebook.Color)
+    internal BookmarkHeader(string name, Color fill, BookmarkNotebook notebook = null)
     {
         Notebook = notebook;
-    }
-    internal BookmarkHeader(string name, Color fill)
-    {
         color = fill;
         Text = AccessibleName = name;
         AccessibleRole = AccessibleRole.StaticText;
         Enabled = false;
     }
     public override bool CanSelect { get { return false; } }
+    public override Size GetPreferredSize(Size constrainingSize)
+    {
+        var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
+        if (palette == null) return base.GetPreferredSize(constrainingSize);
+        int text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+        return new Size(text + HostChrome.Px(40, palette.Dpi), Math.Max(Font.Height + HostChrome.Px(12, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
+    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var palette = (TabRenderer)Owner.Renderer;
-        Color fill = Notebook != null && palette.UsesCustomColors ?
-            palette.NotebookCover(color, Notebook.GroupKey) : palette.NotebookFill(color);
-        Color ink = palette.NotebookInk(fill);
-        e.Graphics.Clear(fill);
-        int size = HostChrome.Px(16, palette.Dpi), x = HostChrome.Px(7, palette.Dpi), y = (Height - size) / 2;
-        if (Notebook != null) using (var pen = new Pen(ink, Math.Max(1, HostChrome.Px(1, palette.Dpi))))
+        var g = e.Graphics;
+        g.Clear(palette.Surface);
+        var face = PageMenuRow.FaceBounds(this, palette.Dpi);
+        if (face.Width < 3 || face.Height < 3) return;
+        Color fill = palette.NotebookFill(color), ink = palette.NotebookInk(fill);
+        int edge = HostChrome.Px(1, palette.Dpi), radius = TabRenderer.CornerRadius(palette.Dpi);
+        var saved = g.Save();
+        g.TranslateTransform(face.Left, face.Top);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        using (var outline = TabRenderer.TabOutline(face.Width - 1, face.Height - 1, radius, true))
+        using (var border = new SolidBrush(palette.HighContrast ? ink : palette.GroupButtonFill(fill)))
+            g.FillPath(border, outline);
+        g.TranslateTransform(edge, edge);
+        using (var interior = TabRenderer.TabOutline(face.Width - 1 - 2 * edge, face.Height - 1 - 2 * edge, radius - edge, true))
+        using (var body = new SolidBrush(fill))
+            g.FillPath(body, interior);
+        g.Restore(saved);
+        int size = HostChrome.Px(14, palette.Dpi), x = face.Left + HostChrome.Px(4, palette.Dpi), y = face.Top + (face.Height - size) / 2;
+        if (Notebook != null) using (var pen = new Pen(ink, edge))
         {
-            e.Graphics.DrawRectangle(pen, x, y, size * 3 / 4, size - 1);
-            e.Graphics.DrawLine(pen, x + size / 4, y, x + size / 4, y + size - 1);
+            g.DrawRectangle(pen, x, y, size * 3 / 4, size - 1);
+            g.DrawLine(pen, x + size / 4, y, x + size / 4, y + size - 1);
             for (int i = 1; i <= 3; i++)
-                e.Graphics.DrawLine(pen, x + size * 3 / 4, y + i * size / 5, x + size - 1, y + i * size / 5);
+                g.DrawLine(pen, x + size * 3 / 4, y + i * size / 5, x + size - 1, y + i * size / 5);
         }
-        int textLeft = Notebook == null ? x : x + size + HostChrome.Px(7, palette.Dpi);
-        TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(textLeft, 0, Math.Max(0, Width - textLeft - x), Height),
-            ink, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-    }
-}
-
-internal sealed class BookmarkRow : ToolStripMenuItem
-{
-    private const TextFormatFlags MeasureFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-    private const TextFormatFlags DrawFlags = MeasureFlags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-    internal readonly int SectionWidth;
-    internal readonly string SectionName;
-    internal Color SectionColor { get; private set; }
-    private readonly string title;
-    private readonly int padding;
-    private readonly int slant;
-
-    internal BookmarkRow(SavedPage page, BookmarkLocation location, int width, uint dpi, EventHandler click)
-        : base(page.BookmarkTitle.Replace("&", "&&"), null, click)
-    {
-        title = page.BookmarkTitle;
-        SectionName = NameOfSection(location);
-        SectionColor = location == null ? Color.Empty : location.SectionColor;
-        SectionWidth = width;
-        padding = HostChrome.Px(7, dpi);
-        slant = HostChrome.Px(9, dpi);
-        AccessibleName = title + ", " + SectionName;
-        ToolTipText = SectionName + " — " + title;
-    }
-    private static string NameOfSection(BookmarkLocation location)
-    {
-        return location == null || location.SectionName == null ? "Unknown section" : location.SectionName;
-    }
-    internal static int MeasureColumn(IEnumerable<BookmarkLocation> locations, Font font, uint dpi, int availableWidth)
-    {
-        int text = locations.Select(NameOfSection).Distinct().Max(name =>
-            TextRenderer.MeasureText(name, font, Size.Empty, MeasureFlags).Width);
-        return Math.Min(text + 2 * HostChrome.Px(7, dpi) + HostChrome.Px(9, dpi), availableWidth / 2);
-    }
-    internal int ContentWidth
-    {
-        get { return SectionWidth + 2 * padding + TextRenderer.MeasureText(title, Font, Size.Empty, MeasureFlags).Width; }
-    }
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        var palette = (TabRenderer)Owner.Renderer;
-        Color fill = palette.SectionFill(SectionColor, SectionName);
-        Color titleFill = palette.MutedSection(SectionColor, SectionName);
-        Color titleInk = palette.NotebookInk(titleFill);
-        if (palette.HighContrast && !Selected)
-        {
-            titleFill = palette.Surface;
-            titleInk = palette.Ink;
-        }
-        e.Graphics.Clear(titleFill);
-        var state = e.Graphics.Save();
-        try
-        {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(fill))
-                e.Graphics.FillPolygon(brush, new[] { Point.Empty, new Point(SectionWidth, 0),
-                    new Point(SectionWidth - slant, Height), new Point(0, Height) });
-        }
-        finally { e.Graphics.Restore(state); }
-        TextRenderer.DrawText(e.Graphics, SectionName, Font, new Rectangle(padding, 0, Math.Max(0, SectionWidth - 2 * padding - slant), Height),
-            palette.NotebookInk(fill), DrawFlags);
-        int left = SectionWidth + padding;
-        TextRenderer.DrawText(e.Graphics, title, Font, new Rectangle(left, 0, Math.Max(0, Width - left - padding), Height),
-            titleInk, DrawFlags);
-        if (Selected) ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(left - padding, 1,
-            Math.Max(1, Width - left + padding - 2), Math.Max(1, Height - 2)), titleInk, titleFill);
+        int inset = HostChrome.Px(22, palette.Dpi);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(face.Left + inset, face.Top,
+            Math.Max(0, face.Width - inset - HostChrome.Px(7, palette.Dpi)), face.Height), ink,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
     }
 }

@@ -10,6 +10,8 @@ using One = Microsoft.Office.Interop.OneNote;
 
 internal static class PrototypeTests
 {
+    internal const string LongSectionName = "Materials & specifications for upcoming workshop projects";
+
     internal static ToolStripMenuItem Option(PageStrip strip, string category, string choice = null)
     {
         var gear = (ToolStripDropDownButton)strip.Items[1];
@@ -57,7 +59,7 @@ internal static class PrototypeTests
             var personal = new BookmarkNotebook("personal", "Personal", Color.Coral);
             return ids.Distinct().ToDictionary(id => id, id => id.StartsWith("personal/") ? new BookmarkLocation(personal, "Quick Notes", SectionColor(id)) :
                 id.StartsWith("a/") ? new BookmarkLocation(a, "Route plans", SectionColor(id)) :
-                id == "b/parts" ? new BookmarkLocation(b, "Materials & tools", Color.FromArgb(183, 201, 151)) :
+                id == "b/parts" ? new BookmarkLocation(b, LongSectionName, Color.FromArgb(183, 201, 151)) :
                 new BookmarkLocation(b, "Sketches", id == "b/design" ? Color.FromArgb(171, 156, 183) : SectionColor(id)));
         }
         internal readonly Dictionary<string, string> Renamed = new Dictionary<string, string>();
@@ -569,7 +571,7 @@ internal static class PrototypeTests
                 return;
             }
             atlas.ListButton.ShowDropDown();
-            var rows = atlas.ListButton.DropDownItems.OfType<GroupPageRow>().ToArray();
+            var rows = atlas.ListButton.DropDownItems.OfType<PageMenuRow>().ToArray();
             Check(rows.Select(r => (string)r.Tag).SequenceEqual(keys.Take(3)) && rows.Single(r => r.Checked).Font.Bold &&
                 (string)rows.Single(r => r.Checked).Tag == "a/1", "The list lost the selected tab, a duplicate, or the original order.");
             rows[1].PerformClick();
@@ -649,7 +651,7 @@ internal static class PrototypeTests
                 "Pinned lost its selected page or separate list.");
             AppearanceTests.CheckListButtonFill(pinned, pinned.GroupFill);
             pinned.ListButton.ShowDropDown();
-            var rows = pinned.ListButton.DropDownItems.OfType<GroupPageRow>().ToArray();
+            var rows = pinned.ListButton.DropDownItems.OfType<PageMenuRow>().ToArray();
             Check(rows.Select(t => (string)t.Tag).SequenceEqual(new[]{"a/1","b/1","b/2"}) &&
                 pinned.ListButton.DropDownItems.OfType<BookmarkHeader>().Single().Text == "Pinned", "Pinned menu mixed notebook groups or lost page order.");
             if (reopen)
@@ -1779,7 +1781,7 @@ internal static class PrototypeTests
             Check(headings.Length == 2 && StringComparer.CurrentCultureIgnoreCase.Compare(headings[0].Text, headings[1].Text) <= 0,
                 "The two disposable notebooks were not grouped alphabetically.");
             var target = headings.Single(h => h.Notebook.Id == targetBook);
-            var bookmark = (BookmarkRow)star.DropDownItems[star.DropDownItems.IndexOf(target) + 1];
+            var bookmark = (PageMenuRow)star.DropDownItems[star.DropDownItems.IndexOf(target) + 1];
             Check(bookmark.SectionName == "Test" && bookmark.SectionColor.ToArgb() == source.SectionColor(pages[2]).ToArgb(),
                 "The bookmark row does not describe the disposable page's host section.");
             bookmark.PerformClick();

@@ -355,7 +355,7 @@ internal static class SavedSessionTests
                     var offline = dropdown.DropDownItems.OfType<BookmarkHeader>().Single();
                     Check(offline.Text == "B & C" && offline.Notebook.Color.ToArgb() == Color.Teal.ToArgb(),
                         "An unavailable bookmark lost its notebook name or color after a restart.");
-                    var offlineRow = dropdown.DropDownItems.OfType<BookmarkRow>().Single();
+                    var offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
                     Check(offlineRow.SectionName == "Projects" && offlineRow.SectionColor.ToArgb() == Color.Indigo.ToArgb(),
                         "The closed notebook lost its saved section name or color.");
                     offlineRow.PerformClick();

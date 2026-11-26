@@ -324,6 +324,8 @@ internal sealed class PageStrip : ToolStrip
         MoreTabs.DropDownItems.Add("Open tabs");
         MoreTabs.DropDownOpening += delegate { Perform(BuildOverflowMenu); };
         OverflowButton.AccessibleName = OverflowButton.ToolTipText = "More commands";
+        var bookmarkMenu = (ToolStripDropDownMenu)bookmarks.DropDown;
+        bookmarkMenu.ShowImageMargin = bookmarkMenu.ShowCheckMargin = false;
         bookmarks.DropDownItems.Add("Bookmark current page");
         bookmarks.DropDownOpening += delegate { Perform(BuildBookmarksMenu); };
         toolGroup = new ToolStripItem[] { bookmarks, options, back, forward, home, newNote };
@@ -751,13 +753,17 @@ internal sealed class PageStrip : ToolStrip
         if (metrics)
         {
             Font oldRegular = tabFont, oldSelected = selectedTabFont, oldCaption = captionFont;
+            // Bookmark rows and the removal submenu hold the old scaled fonts until rebuilt.
+            bookmarks.HideDropDown();
+            ClearMenu(bookmarks.DropDownItems);
+            bookmarks.DropDownItems.Add("Bookmark current page");
             var menuFont = SystemFonts.MenuFont;
             tabFont = new Font(menuFont.FontFamily, menuFont.SizeInPoints * chrome.Dpi / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
             selectedTabFont = new Font(tabFont, FontStyle.Bold);
             captionFont = HostChrome.CaptionFont(chrome.Dpi);
             Font = groupMenu.Font = tabMenu.Font = tabFont;
             add.DropDown.Font = chooseHome.DropDown.Font = chooseSection.DropDown.Font = tabFont;
-            MoreTabs.DropDown.Font = tabFont;
+            bookmarks.DropDown.Font = MoreTabs.DropDown.Font = tabFont;
             options.DropDown.Font = tabFont;
             foreach (var category in options.DropDownItems.OfType<SettingsCategory>())
             {
@@ -1571,8 +1577,7 @@ internal sealed class PageStrip : ToolStrip
             var tabs = state.Tabs.Where(t => !t.Pinned).ToLookup(t => WorkingSet.BookFor(t, known).GroupKey);
             foreach (var book in label.Books)
             {
-                Color fill = ShowGroupColors ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
-                menu.Add(new BookmarkHeader(book.Name, fill));
+                menu.Add(NotebookHeading(book));
                 foreach (var tab in tabs[book.GroupKey]) AddGroupPage(menu, tab);
             }
         }
@@ -1580,15 +1585,20 @@ internal sealed class PageStrip : ToolStrip
         menu.Add(new ToolStripSeparator());
         if (label.Collapsed) AddCollapseCommand(menu, label);
         else AddSeparateCommand(menu, groupKey);
-        SizePageMenu(popup, menu.Cast<ToolStripItem>().Max(row => row.GetPreferredSize(Size.Empty).Width),
-            Screen.FromControl(this).WorkingArea.Width);
+        SizePageMenu(popup);
+    }
+    private BookmarkHeader NotebookHeading(BookmarkNotebook book)
+    {
+        Color fill = state.ThemesEnabled ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
+        return new BookmarkHeader(book.Name, fill, book);
     }
     private void AddGroupPage(ToolStripItemCollection menu, SavedTab tab)
     {
         Color accent = buttons[tab.Key].SectionColor;
         if (accent.IsEmpty && tab.Page.Location != null) accent = tab.Page.Location.SectionColor;
         bool current = tab.Key == activeKey;
-        var row = new GroupPageRow(tab, accent, current, current ? selectedTabFont : tabFont, captionFont, appearance.Dpi, AtBottom);
+        var row = new PageMenuRow(tab.Page, tab.Page.Location, accent, current, current ? selectedTabFont : tabFont,
+            captionFont, appearance.Dpi, AtBottom) { Tag = tab.Key };
         row.Click += delegate { Perform(delegate {
             ApplyState(store.Read());
             var selected = state.Tabs.Find(t => t.Key == tab.Key);
@@ -1655,8 +1665,7 @@ internal sealed class PageStrip : ToolStrip
         }
         if (menu.Count > 0)
         {
-            SizePageMenu(popup, menu.Cast<ToolStripItem>().Max(item => item.GetPreferredSize(Size.Empty).Width),
-                Screen.FromControl(this).WorkingArea.Width);
+            SizePageMenu(popup);
             popup.MaximumSize = new Size(popup.MinimumSize.Width + popup.Padding.Horizontal, 0);
         }
     }
@@ -1759,6 +1768,9 @@ internal sealed class PageStrip : ToolStrip
         }
         if (state.Bookmarks.Count == 0) return;
         var remove = new ToolStripMenuItem("Remove bookmark");
+        var removalMenu = (ToolStripDropDownMenu)remove.DropDown;
+        removalMenu.ShowImageMargin = removalMenu.ShowCheckMargin = false;
+        removalMenu.Font = tabFont;
         remove.DropDown.Renderer = appearance;
         bookmarks.DropDown.ShowItemToolTips = remove.DropDown.ShowItemToolTips = true;
         var booksById = owners.Values.Select(o => o.Notebook).Concat(state.Bookmarks.Select(p => p.Notebook).Where(n => n != null))
@@ -1771,31 +1783,43 @@ internal sealed class PageStrip : ToolStrip
             if (book.Id.Length == 0 && known[book.Name].Count() == 1) book = known[book.Name].First();
             return new { Page = page, Book = book, Location = location };
         }).ToList();
-        int screenWidth = Screen.FromHandle(Handle).WorkingArea.Width;
-        int sectionWidth = BookmarkRow.MeasureColumn(entries.Select(entry => entry.Location), bookmarks.DropDown.Font,
-            appearance.Dpi, screenWidth);
+        var activeTab = state.Tabs.Find(t => t.Key == activeKey);
         var groups = entries.GroupBy(item => item.Book.GroupKey)
           .OrderBy(group => group.First().Book.Name, StringComparer.CurrentCultureIgnoreCase);
         foreach (var group in groups)
         {
             var book = group.First().Book;
-            menu.Add(new BookmarkHeader(book));
-            remove.DropDownItems.Add(new BookmarkHeader(book));
+            menu.Add(NotebookHeading(book));
+            remove.DropDownItems.Add(NotebookHeading(book));
             foreach (var entry in group)
             {
                 var page = entry.Page;
-                menu.Add(new BookmarkRow(page, entry.Location, sectionWidth, appearance.Dpi, delegate { Perform(delegate { OpenSaved(page); }); }));
-                remove.DropDownItems.Add(new BookmarkRow(page, entry.Location, sectionWidth, appearance.Dpi, delegate { Perform(delegate { RemoveBookmark(page); }); }));
+                bool current = activeTab != null && page.Matches(activeTab.Page);
+                Color accent = entry.Location == null ? Color.Empty : entry.Location.SectionColor;
+                var font = current ? selectedTabFont : tabFont;
+                var row = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom);
+                row.Click += delegate { Perform(delegate { OpenSaved(page); }); };
+                menu.Add(row);
+                var removal = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom);
+                removal.Click += delegate { Perform(delegate { RemoveBookmark(page); }); };
+                remove.DropDownItems.Add(removal);
             }
         }
         menu.Add(new ToolStripSeparator());
         menu.Add(remove);
-        int width = menu.OfType<BookmarkRow>().Max(row => row.ContentWidth);
-        SizePageMenu(bookmarks.DropDown, width, screenWidth);
-        SizePageMenu(remove.DropDown, width, screenWidth);
+        SizePageMenu(bookmarks.DropDown);
+        SizePageMenu(removalMenu);
     }
-    private static void SizePageMenu(ToolStripDropDown menu, int contentWidth, int screenWidth)
+    private void SizePageMenu(ToolStripDropDown menu)
     {
+        int screenWidth = Screen.FromControl(this).WorkingArea.Width;
+        var rows = menu.Items.OfType<PageMenuRow>().ToArray();
+        if (rows.Length > 0)
+        {
+            int column = Math.Min(rows.Max(row => row.MeasuredSectionWidth), Math.Max(0, screenWidth - HostChrome.Px(90, appearance.Dpi)));
+            foreach (var row in rows) row.SectionWidth = column;
+        }
+        int contentWidth = menu.Items.Cast<ToolStripItem>().Max(item => item.GetPreferredSize(Size.Empty).Width);
         // The native menu measures only standard text and icon columns. Widen both the popup and its hit targets.
         int border = 2 * SystemInformation.BorderSize.Width;
         int width = Math.Min(screenWidth - border, Math.Max(contentWidth, menu.GetPreferredSize(Size.Empty).Width - border));

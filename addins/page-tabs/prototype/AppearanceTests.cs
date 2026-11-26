@@ -125,7 +125,7 @@ internal static class AppearanceTests
         strip.Attach(slot, layout);
         CheckOptions(strip, layout);
         Console.WriteLine("PASS long regular and bold titles leave clear space around the close icon at all four scales.");
-        Console.WriteLine("PASS equal native-color tab stripes, muted selected fills and angled two-color bookmark rows at 96, 120, 144 and 192 DPI.");
+        Console.WriteLine("PASS equal native-color tab stripes, muted selected fills and uniform right-hand section cells at 96, 120, 144 and 192 DPI.");
         Console.WriteLine("PASS rounded notebook backings, contrasting caption text and spacing at all four scales.");
         Console.WriteLine("PASS bookmark groups sort by notebook, retain page order and align section-color labels and page titles across groups.");
     }
@@ -144,13 +144,14 @@ internal static class AppearanceTests
         list.ShowDropDown();
         try
         {
-            var row = list.DropDownItems.OfType<GroupPageRow>().Single(r => r.Checked);
+            var row = list.DropDownItems.OfType<PageMenuRow>().Single(r => r.Checked);
             var palette = (TabRenderer)strip.Renderer;
             Check(row.Font.Bold && (string)row.Tag == ((SavedTab)active.Tag).Key && row.Bounds.Width <= list.DropDown.Width,
                 "The page list lost the active tab's visual or accessible selection.");
             using (var image = new Bitmap(list.DropDown.Width, list.DropDown.Height))
             {
                 list.DropDown.DrawToBitmap(image, list.DropDown.ClientRectangle);
+                CheckPageMenuLayout(list.DropDown, image);
                 int inset = HostChrome.Px(2, palette.Dpi);
                 int y = strip.AtBottom ? row.Bounds.Bottom - inset - 3 : row.Bounds.Top + inset + 1;
                 Color stripe = palette.HighContrast ? SystemColors.HighlightText : palette.MarkerFor(active);
@@ -499,65 +500,18 @@ internal static class AppearanceTests
             var menu = star.DropDown;
             var labels = menu.Items.Cast<ToolStripItem>().Select(i => i.Text).ToArray();
             Check(labels.SequenceEqual(new[] { "Bookmark current page", "Atlas", "Maps / Summer", "Workshop", "Design notes", "Parts list", "", "Remove bookmark" }),
-                "Bookmark group order, page order or titles were incorrect.");
+                "Bookmark group order, page order or titles were incorrect: " + String.Join(" | ", labels));
             var image = new Bitmap(menu.Width, menu.Height);
             try
             {
                 menu.DrawToBitmap(image, menu.ClientRectangle);
-                var rows = menu.Items.OfType<BookmarkRow>().ToArray();
-                var palette = (TabRenderer)menu.Renderer;
-                Check(rows.Select(r => r.SectionName).SequenceEqual(new[] { "Route plans", "Sketches", "Materials & tools" }) &&
-                    rows.Select(r => r.Bounds.Left + r.SectionWidth).Distinct().Count() == 1,
-                    "Bookmark page titles are not aligned across notebook groups.");
+                var rows = menu.Items.OfType<PageMenuRow>().ToArray();
+                Check(rows.Select(r => r.SectionName).SequenceEqual(new[] { "Route plans", "Sketches", PrototypeTests.LongSectionName }),
+                    "Bookmarks lost their host section names.");
+                CheckPageMenuLayout(menu, image);
                 var remove = (ToolStripMenuItem)menu.Items[menu.Items.Count - 1];
-                Check(remove.DropDownItems.OfType<BookmarkRow>().All(r => r.SectionWidth == rows[0].SectionWidth),
-                    "The removal menu does not use the same section column.");
-                foreach (var row in rows)
-                {
-                    int x = row.Bounds.Left + row.SectionWidth, y = row.Bounds.Top + 1;
-                    int index = Array.IndexOf(rows, row);
-                    int native = chrome.DarkSections ? new[] { 0x006168, 0x653A98, 0x2A7931 }[index] :
-                        new[] { 0x8EE4EA, 0xD6BEF2, 0x8FE497 }[index];
-                    var fill = chrome.HighContrast ? SystemColors.Highlight : Color.FromArgb(255, Color.FromArgb(native));
-                    var titleFill = chrome.HighContrast ? (row.Selected ? SystemColors.Highlight : SystemColors.Window) : row.SectionColor;
-                    if (palette.UsesCustomColors && !chrome.HighContrast)
-                    {
-                        fill = palette.SectionFill(Color.Empty, row.SectionName);
-                        titleFill = palette.MutedSection(Color.Empty, row.SectionName);
-                    }
-                    int cut = x - HostChrome.Px(4, chrome.Dpi);
-                    Check(image.GetPixel(row.Bounds.Left + 2, y).ToArgb() == fill.ToArgb() &&
-                        image.GetPixel(cut, y).ToArgb() == fill.ToArgb() &&
-                        image.GetPixel(cut, row.Bounds.Bottom - 2).ToArgb() == titleFill.ToArgb() &&
-                        image.GetPixel(x + 3, y + 1).ToArgb() == titleFill.ToArgb(),
-                        "The bookmark must have a native section color, a forward-slanted edge and a muted page fill.");
-                    int titleWidth = TextRenderer.MeasureText(row.Text, row.Font, Size.Empty,
-                        TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
-                    int visibleWidth = Rectangle.Intersect(menu.ClientRectangle, row.Bounds).Width;
-                    Check(visibleWidth >= row.SectionWidth + 2 * HostChrome.Px(7, chrome.Dpi) + titleWidth,
-                        "Bookmark at " + chrome.Dpi + " DPI needs " + row.ContentWidth + " pixels. Item " + row.Bounds +
-                        ", menu " + menu.ClientSize + ", minimum " + menu.MinimumSize + ".");
-                }
-                foreach (var header in menu.Items.OfType<BookmarkHeader>())
-                {
-                    var bounds = header.Bounds;
-                    Color fill = chrome.HighContrast ? SystemColors.Highlight : header.Notebook.Color;
-                    if (palette.UsesCustomColors) fill = palette.NotebookCover(Color.Empty, header.Notebook.GroupKey);
-                    int y = bounds.Top + bounds.Height / 2;
-                    Check(!header.CanSelect && header.AccessibleName == header.Text &&
-                        image.GetPixel(2, y).ToArgb() == fill.ToArgb() && image.GetPixel(menu.Width - 3, y).ToArgb() == fill.ToArgb(),
-                        "The notebook heading must be nonselectable and fill the menu width.");
-                    for (int part = 0; part <= 1; part++)
-                    {
-                        int left = bounds.Left + HostChrome.Px(part == 0 ? 6 : 30, chrome.Dpi);
-                        int right = part == 0 ? left + HostChrome.Px(18, chrome.Dpi) : bounds.Right - 3;
-                        bool ink = false;
-                        for (int x = left; x < right && !ink; x++)
-                            for (int py = bounds.Top + 2; py < bounds.Bottom - 2 && !ink; py++)
-                                ink = image.GetPixel(x, py).ToArgb() != fill.ToArgb();
-                        Check(ink, part == 0 ? "Notebook heading icon missing." : "Notebook heading text missing.");
-                    }
-                }
+                Check(remove.DropDownItems.OfType<PageMenuRow>().All(r => r.SectionWidth == rows[0].SectionWidth),
+                    "Removing a bookmark changed the section width.");
                 return image;
             }
             catch { image.Dispose(); throw; }
@@ -566,6 +520,45 @@ internal static class AppearanceTests
         {
             star.HideDropDown();
             foreach (var page in pages) strip.RemoveBookmark(page);
+        }
+    }
+
+    private static void CheckPageMenuLayout(ToolStripDropDown menu, Bitmap image)
+    {
+        var palette = (TabRenderer)menu.Renderer;
+        var rows = menu.Items.OfType<PageMenuRow>().ToArray();
+        int column = rows.Max(r => r.MeasuredSectionWidth), edge = HostChrome.Px(1, palette.Dpi);
+        var first = PageMenuRow.FaceBounds(rows[0], palette.Dpi);
+        first.Offset(rows[0].Bounds.Location);
+        foreach (var row in rows)
+        {
+            var face = PageMenuRow.FaceBounds(row, palette.Dpi);
+            face.Offset(row.Bounds.Location);
+            int cell = face.Right - row.SectionWidth, y = face.Top + face.Height / 2;
+            var color = palette.SectionFill(row.SectionColor, row.SectionName);
+            Check(row.SectionWidth == column && face.Left == first.Left && face.Right == first.Right &&
+                image.GetPixel(cell + 2 * edge, y).ToArgb() == color.ToArgb() &&
+                image.GetPixel(face.Right - 3 * edge, y).ToArgb() == color.ToArgb(),
+                "Each page needs its full section color across the shared right column.");
+            int textLeft = cell + HostChrome.Px(7, palette.Dpi);
+            bool startsAtInset = Enumerable.Range(textLeft, HostChrome.Px(5, palette.Dpi)).Any(x =>
+                Enumerable.Range(y - face.Height / 4, face.Height / 2).Any(py => image.GetPixel(x, py).ToArgb() != color.ToArgb()));
+            Check(startsAtInset, "Section text must begin at the shared left inset, including short names beside a long one.");
+        }
+        foreach (var header in menu.Items.OfType<BookmarkHeader>())
+        {
+            var face = PageMenuRow.FaceBounds(header, palette.Dpi);
+            face.Offset(header.Bounds.Location);
+            int y = face.Top + face.Height / 2;
+            Color fill = header.Notebook == null ? image.GetPixel(face.Right - 5 * edge, y) :
+                palette.NotebookFill(palette.NotebookCover(header.Notebook.Color, header.Notebook.GroupKey));
+            Color border = palette.HighContrast ? palette.NotebookInk(fill) : palette.GroupButtonFill(fill);
+            Check(!header.CanSelect && header.AccessibleName == header.Text && face.Left == first.Left && face.Right == first.Right &&
+                image.GetPixel(face.Left, face.Top).ToArgb() == palette.Surface.ToArgb() &&
+                image.GetPixel(face.Right - 1, face.Top).ToArgb() == palette.Surface.ToArgb() &&
+                image.GetPixel(face.Left, y).ToArgb() == border.ToArgb() &&
+                image.GetPixel(face.Right - 5 * edge, y).ToArgb() == fill.ToArgb(),
+                "The notebook header must have matching insets, rounded top corners and a shaded border at " + palette.Dpi + " DPI.");
         }
     }
 
