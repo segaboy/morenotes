@@ -51,25 +51,40 @@ MoreTabs uses OneNote's notebook navigation background in both tab views. In hor
 
 The first rounded tab is labeled **Tools**. From left to right it holds Bookmarks, Settings, Back, Forward, Home, and New note. Back and Forward use OneNote's own page history in the associated window. With colored notebook labels on, a small gap separates Tools, Pinned, each notebook group, and the **+** page picker. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
 
-Open **Settings → Visible tool buttons** to show or hide Bookmarks, Back, Forward, Home, and New note individually. All five start enabled. Changes take effect immediately and carry over to the next session. The Settings gear always stays on the strip.
+### MoreTabs settings
 
-Choose **Settings → Home page** to pick a page from any open notebook. Clicking Home before setup opens that picker and takes you to the page you select. Changing Home through Settings saves the destination for your next visit.
+Click the gear in **Tools**. Each category shows a summary of your current settings. Changes take effect immediately and carry over to your next session.
+
+| Category | What you can change |
+| --- | --- |
+| **Appearance** | Choose a theme and control whether colors blend across a combined notebook group. |
+| **Tab layout** | Group tabs by notebook and show or hide the group labels. |
+| **Toolbar buttons** | Show or hide Bookmarks, Back, Forward, Home, and New note individually. All five start visible. The gear stays available. |
+| **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
+
+![The MoreTabs gear menu showing all four categories and their current settings, with Appearance open to the themes and gradient option](media/settings-menu.png)
+
+#### Home and new notes
+
+Choose **Page destinations → Home page** to pick a page from any open notebook. Clicking Home before setup opens that picker and takes you to the page you select. Changing Home through Settings saves the destination for your next visit.
 
 ![The notebook picker in the dark theme, with colored notebook covers, aligned names, and Quick Note commands below](media/notebook-picker.png)
 
 ![The picker shows colored section markers and two indentation levels beneath the Bench build page](media/section-picker.png)
 
-**New note** creates a page and opens it in a new focused tab. It uses the user's OneNote Quick Notes section by default. Choose **Settings → New note location** and select a section to change it, or **Use default Quick Notes** to reset it. The **+ → New Quick Note** command always uses Quick Notes.
+**New note** creates a page and opens it in a new focused tab. It uses the user's OneNote Quick Notes section by default. Choose **Page destinations → New note location** and select a section to change it, or **Use default Quick Notes** to reset it. The **+ → New Quick Note** command always uses Quick Notes.
 
-Grouping and notebook labels start enabled. Changes apply immediately. MoreTabs remembers your label and theme preferences across windows and restarts.
+#### Tab layout and appearance
+
+Grouping and notebook labels start enabled. Blending is available when themes, grouping, and labels are on and Windows is showing group colors.
 
 | Option | When turned off |
 | --- | --- |
-| **Group tabs by notebook** | Unpinned tabs return to saved tab order. The label option is grayed out and OneNote gets the caption row back. |
-| **Show notebook labels** | Tabs stay grouped. All captions, including **Pinned**, disappear and OneNote gets the whole row back. |
-| **Themes → Enable themes** | Notebook bands use plain labels. Tabs and menus return to their standard OneNote colors. Enabling themes again restores your last choice. |
+| **Tab layout → Group tabs by notebook** | Unpinned tabs return to saved tab order. The label option is grayed out and OneNote gets the caption row back. |
+| **Tab layout → Show notebook labels** | Tabs stay grouped. All captions, including **Pinned**, disappear and OneNote gets the whole row back. |
+| **Appearance → Enable themes** | Notebook bands use plain labels. Tabs and menus return to their standard OneNote colors. Enabling themes again restores your last choice. |
 
-Open **Settings → Themes** to choose an appearance. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf marks the active tab when the title has room, and three falling leaves appear beside **+** when that space is free. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
+Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf marks the active tab when the title has room, and three falling leaves appear beside **+** when that space is free. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
 
 ![Fall in dark and light OneNote appearances](fall-appearance.png)
 
@@ -103,7 +118,7 @@ Click the **stacked tabs** icon beside a notebook's pin or at the left of **Pinn
 
 ![A collapsed Open Studio notebook with its page list open beside the expanded Workshop notebook](media/collapsed-notebook.png)
 
-To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Settings → Blend combined group colors** for solid segments. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
+To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
 ![Collapsed Pinned group beside Open Studio and Workshop, whose blended notebook band sits below the page tab and open list button](media/combined-notebooks.png)
 

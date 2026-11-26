@@ -243,7 +243,9 @@ internal sealed class PageStrip : ToolStrip
     };
     private readonly ToolButton back = new ToolButton("Back", ToolIcon.Back), forward = new ToolButton("Forward", ToolIcon.Forward);
     private readonly ToolButton home = new ToolButton("Home", ToolIcon.Home), newNote = new ToolButton("New note", ToolIcon.NewNote);
-    private readonly ToolStripMenuItem toolVisibility = new ToolStripMenuItem("Visible tool buttons");
+    private readonly SettingsCategory toolVisibility = new SettingsCategory("Toolbar buttons", SettingsIcon.Toolbar);
+    private readonly SettingsCategory destinations = new SettingsCategory("Page destinations", SettingsIcon.Destinations);
+    private readonly SettingsCategory layoutSettings = new SettingsCategory("Tab layout", SettingsIcon.Tabs);
     private readonly ToolStripItem[] toolGroup;
     private readonly ToolStripMenuItem chooseHome = new ToolStripMenuItem("Home page");
     private readonly ToolStripMenuItem chooseSection = new ToolStripMenuItem("New note location");
@@ -261,7 +263,7 @@ internal sealed class PageStrip : ToolStrip
             return bounds;
         }
     }
-    private readonly ToolStripMenuItem themes = new ToolStripMenuItem("Themes");
+    private readonly SettingsCategory themeSettings = new SettingsCategory("Appearance", SettingsIcon.Appearance);
     private readonly ToolStripMenuItem enableThemes = new ToolStripMenuItem("Enable themes");
     private readonly ToolStripMenuItem showLabels = new ToolStripMenuItem("Show notebook labels");
     private readonly ToolStripMenuItem groupTabs = new ToolStripMenuItem("Group tabs by notebook");
@@ -318,36 +320,8 @@ internal sealed class PageStrip : ToolStrip
         OverflowButton.AccessibleName = OverflowButton.ToolTipText = "More commands";
         bookmarks.DropDownItems.Add("Bookmark current page");
         bookmarks.DropDownOpening += delegate { Perform(BuildBookmarksMenu); };
-        foreach (MoreTabsTheme theme in Enum.GetValues(typeof(MoreTabsTheme)))
-        {
-            string label = theme == MoreTabsTheme.NotebookColors ? "Notebook Colors" : theme.ToString();
-            var choice = new ToolStripMenuItem(label) { Tag = theme };
-            choice.Click += delegate { Perform(delegate { ChangeOption(choice); }); };
-            themes.DropDownItems.Add(choice);
-        }
-        themes.DropDownItems.AddRange(new ToolStripItem[] { new ToolStripSeparator(), enableThemes });
-        options.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels, themes, gradient });
-        options.DropDownOpening += delegate { openHomeAfterPicking = false; Perform(delegate { ApplyState(this.store.Read()); }); };
-        foreach (var item in new[] { groupTabs, showLabels, enableThemes, gradient })
-        {
-            var setting = item;
-            setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
-        }
         toolGroup = new ToolStripItem[] { bookmarks, options, back, forward, home, newNote };
-        foreach (var tool in toolGroup.Where(t => t != options))
-        {
-            var toggle = new ToolStripMenuItem(tool.AccessibleName) { Tag = tool };
-            toggle.Click += delegate { Perform(delegate { ChangeOption(toggle); }); };
-            toolVisibility.DropDownItems.Add(toggle);
-        }
-        options.DropDownItems.AddRange(new ToolStripItem[] { new ToolStripSeparator(), toolVisibility, chooseHome, chooseSection });
-        useQuickNotes.Click += delegate { Perform(delegate { SaveNoteSection(null, null); }); };
-        HierarchyPicker.Attach(chooseSection, pages, null, (id, name) => Perform(delegate { SaveNoteSection(id, name); }),
-            new ToolStripSeparator(), useQuickNotes);
-        HierarchyPicker.Attach(chooseHome, pages, page => Perform(delegate {
-            ApplyState(this.store.Change(s => { s.HomePage = page; return true; }));
-            if (openHomeAfterPicking) GoHome();
-        }), null);
+        BuildSettings();
         BindTool(back, delegate { NavigateHistory(false); });
         BindTool(forward, delegate { NavigateHistory(true); });
         BindTool(home, GoHome);
@@ -371,6 +345,45 @@ internal sealed class PageStrip : ToolStrip
         defaultChrome.Update(IntPtr.Zero, 96);
         ApplyAppearance(defaultChrome);
         ApplyState(this.store.Read());
+    }
+    private static string ThemeTitle(MoreTabsTheme theme)
+    {
+        return theme == MoreTabsTheme.NotebookColors ? "Notebook Colors" : theme.ToString();
+    }
+    private void BuildSettings()
+    {
+        var menu = (ToolStripDropDownMenu)options.DropDown;
+        menu.ShowImageMargin = menu.ShowCheckMargin = false;
+        options.DropDownItems.AddRange(new ToolStripItem[] { themeSettings, layoutSettings, toolVisibility, destinations });
+        themeSettings.DropDownItems.AddRange(new ToolStripItem[] { enableThemes, new ToolStripSeparator() });
+        foreach (MoreTabsTheme theme in Enum.GetValues(typeof(MoreTabsTheme)))
+        {
+            var choice = new ToolStripMenuItem(ThemeTitle(theme)) { Tag = theme };
+            choice.Click += delegate { Perform(delegate { ChangeOption(choice); }); };
+            themeSettings.DropDownItems.Add(choice);
+        }
+        themeSettings.DropDownItems.AddRange(new ToolStripItem[] { new ToolStripSeparator(), gradient });
+        layoutSettings.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels });
+        options.DropDownOpening += delegate { openHomeAfterPicking = false; Perform(delegate { ApplyState(this.store.Read()); }); };
+        foreach (var item in new[] { groupTabs, showLabels, enableThemes, gradient })
+        {
+            var setting = item;
+            setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
+        }
+        foreach (var tool in toolGroup.Where(t => t != options))
+        {
+            var toggle = new ToolStripMenuItem(tool.AccessibleName) { Tag = tool };
+            toggle.Click += delegate { Perform(delegate { ChangeOption(toggle); }); };
+            toolVisibility.DropDownItems.Add(toggle);
+        }
+        destinations.DropDownItems.AddRange(new ToolStripItem[] { chooseHome, chooseSection });
+        useQuickNotes.Click += delegate { Perform(delegate { SaveNoteSection(null, null); }); };
+        HierarchyPicker.Attach(chooseSection, pages, null, (id, name) => Perform(delegate { SaveNoteSection(id, name); }),
+            new ToolStripSeparator(), useQuickNotes);
+        HierarchyPicker.Attach(chooseHome, pages, page => Perform(delegate {
+            ApplyState(this.store.Change(s => { s.HomePage = page; return true; }));
+            if (openHomeAfterPicking) GoHome();
+        }), null);
     }
     private void Perform(Action action)
     {
@@ -660,7 +673,7 @@ internal sealed class PageStrip : ToolStrip
             highContrast = chrome.HighContrast;
             appearance = new TabRenderer(chrome.Surface, chrome.Dpi, highContrast, chrome.DarkSections, theme);
             Renderer = appearance;
-            themes.DropDown.Renderer = toolVisibility.DropDown.Renderer = appearance;
+            foreach (var category in options.DropDownItems.OfType<SettingsCategory>()) category.DropDown.Renderer = appearance;
             tabMenu.Renderer = bookmarks.DropDown.Renderer = options.DropDown.Renderer = MoreTabs.DropDown.Renderer = OverflowButton.DropDown.Renderer = appearance;
             add.DropDown.Renderer = chooseHome.DropDown.Renderer = chooseSection.DropDown.Renderer = appearance.NotebookMenu;
             BackColor = appearance.Surface;
@@ -693,6 +706,12 @@ internal sealed class PageStrip : ToolStrip
             add.DropDown.Font = chooseHome.DropDown.Font = chooseSection.DropDown.Font = tabFont;
             MoreTabs.DropDown.Font = tabFont;
             options.DropDown.Font = tabFont;
+            foreach (var category in options.DropDownItems.OfType<SettingsCategory>())
+            {
+                category.SetFonts(selectedTabFont, captionFont, chrome.Dpi);
+                category.DropDown.Font = tabFont;
+            }
+            options.DropDown.MinimumSize = new Size(themeSettings.Width + options.DropDown.Padding.Horizontal, 0);
             toolsLabel.Font = captionFont;
             foreach (var tool in Items.OfType<ToolButton>())
             {
@@ -796,8 +815,9 @@ internal sealed class PageStrip : ToolStrip
         showLabels.Checked = WantsCaptionRow;
         gradient.Checked = state.GradientGroupColors;
         gradient.Enabled = ShowGroupColors;
-        themes.Checked = enableThemes.Checked = state.ThemesEnabled;
-        foreach (var option in themes.DropDownItems.OfType<ToolStripMenuItem>().Where(item => item.Tag is MoreTabsTheme))
+        enableThemes.Checked = state.ThemesEnabled;
+        var choices = themeSettings.DropDownItems.OfType<ToolStripMenuItem>().Where(item => item.Tag is MoreTabsTheme);
+        foreach (var option in choices)
         {
             option.Enabled = state.ThemesEnabled;
             option.Checked = state.ThemesEnabled && (MoreTabsTheme)option.Tag == state.Theme;
@@ -805,6 +825,14 @@ internal sealed class PageStrip : ToolStrip
         useQuickNotes.Checked = state.NewNoteSectionId == null;
         chooseSection.Text = "New note location (" + (state.NewNoteSectionName ?? "Quick Notes").Replace("&", "&&") + ")";
         chooseHome.Text = "Home page (" + (state.HomePage == null ? "Choose a page" : state.HomePage.Caption.Replace("&", "&&")) + ")";
+        string appearanceSummary = state.ThemesEnabled ? ThemeTitle(state.Theme) : "Themes off";
+        if (ShowGroupColors) appearanceSummary += state.GradientGroupColors ? " · Gradients on" : " · Gradients off";
+        themeSettings.SetSummary(highContrast ? "Windows high contrast" : appearanceSummary);
+        layoutSettings.SetSummary(state.GroupByNotebook ? (WantsCaptionRow ? "By notebook · Labels on" : "By notebook · Labels off") : "Notebook grouping off");
+        var tools = toolVisibility.DropDownItems.OfType<ToolStripMenuItem>();
+        toolVisibility.SetSummary(tools.Count(t => t.Checked) + " of " + tools.Count() + " visible");
+        destinations.SetSummary((state.HomePage == null ? "Home unset" : "Home set") +
+            (state.NewNoteSectionId == null ? " · Quick Notes" : " · Custom section"));
     }
     private void SaveNoteSection(string id, string name)
     {
@@ -817,6 +845,8 @@ internal sealed class PageStrip : ToolStrip
         {
             options.ShowDropDown();
             openHomeAfterPicking = true;
+            destinations.Select();
+            destinations.ShowDropDown();
             chooseHome.Select();
             chooseHome.ShowDropDown();
             return;
@@ -857,7 +887,8 @@ internal sealed class PageStrip : ToolStrip
                 if (item != groupTabs && !s.GroupByNotebook) return false;
                 if (item == gradient) s.GradientGroupColors = enable;
                 else if (item == showLabels) s.ShowNotebookLabels = enable;
-                else s.GroupByNotebook = enable;
+                else if (item == groupTabs) s.GroupByNotebook = enable;
+                else return false;
                 return true;
             }));
         }

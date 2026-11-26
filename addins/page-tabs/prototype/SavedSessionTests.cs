@@ -309,10 +309,9 @@ internal static class SavedSessionTests
                     strip.CloseTab(store.Read().Tabs.Single(t => t.Page.Matches(b)));
                     Check(strip.TabCount == 2 && source.Current == "b1", "Closing a tab navigated or changed the wrong tab.");
                     PrototypeTests.ClickCaption(strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned));
-                    ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[0].PerformClick();
-                    ((ToolStripMenuItem)((ToolStripDropDownButton)strip.Items[1]).DropDownItems[2]).DropDownItems[1].PerformClick();
-                    var tools = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Visible tool buttons");
-                    tools.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Forward").PerformClick();
+                    PrototypeTests.Option(strip, "Tab layout", "Group tabs by notebook").PerformClick();
+                    PrototypeTests.Option(strip, "Appearance", "Fall").PerformClick();
+                    PrototypeTests.Option(strip, "Toolbar buttons", "Forward").PerformClick();
                     break;
                 case "restore":
                     var stored = store.Read();
@@ -324,12 +323,19 @@ internal static class SavedSessionTests
                         "A fresh process did not restore individual tool visibility.");
                     Check(stored.HomePage.Matches(stored.Bookmarks.Single()) && stored.NewNoteSectionId == "section-b" &&
                         stored.NewNoteSectionName == "B & C / Projects", "A restart lost the Tools destinations.");
-                    var settings = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems.Cast<ToolStripItem>().Take(3).Cast<ToolStripMenuItem>().ToArray();
                     Check(stored.ThemesEnabled && stored.Theme == MoreTabsTheme.Fall && ((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Fall &&
                         stored.ShowNotebookLabels && !stored.GroupByNotebook && !strip.WantsCaptionRow &&
-                        !settings[0].Checked && !settings[1].Enabled && settings[2].Enabled && settings[2].Checked &&
-                        ((ToolStripMenuItem)settings[2].DropDownItems[1]).Checked,
+                        !PrototypeTests.Option(strip, "Tab layout", "Group tabs by notebook").Checked &&
+                        !PrototypeTests.Option(strip, "Tab layout", "Show notebook labels").Enabled &&
+                        PrototypeTests.Option(strip, "Appearance", "Enable themes").Checked &&
+                        PrototypeTests.Option(strip, "Appearance", "Fall").Checked,
                         "A restart lost the dependent preferences or showed them as active with grouping off.");
+                    var themeSummary = ((TabRenderer)strip.Renderer).HighContrast ? "Windows high contrast" : "Fall";
+                    Check(PrototypeTests.Option(strip, "Appearance").AccessibleDescription == themeSummary &&
+                        PrototypeTests.Option(strip, "Tab layout").AccessibleDescription == "Notebook grouping off" &&
+                        PrototypeTests.Option(strip, "Toolbar buttons").AccessibleDescription == "4 of 5 visible" &&
+                        PrototypeTests.Option(strip, "Page destinations").AccessibleDescription == "Home set · Custom section",
+                        "The four category summaries must reflect the settings from the prior process.");
                     var pinned = strip.Items.OfType<PageTabButton>().First();
                     Check(((SavedTab)pinned.Tag).Pinned && ((SavedTab)pinned.Tag).Page.Id == "a2", "Pinned group did not survive restart.");
                     AppearanceTests.CheckGroupDividers(strip, 2);
@@ -364,19 +370,19 @@ internal static class SavedSessionTests
                     strip.RemoveBookmark(saved);
                     Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0, "Removing a bookmark closed a tab.");
                     foreach (var tab in store.Read().Tabs) strip.CloseTab(tab);
-                    ((ToolStripMenuItem)settings[2].DropDownItems[2]).PerformClick();
+                    PrototypeTests.Option(strip, "Appearance", "RoboCop").PerformClick();
                     break;
                 case "empty":
                     Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.RoboCop,
                         "A fresh process did not restore the RoboCop theme.");
                     Check(strip.TabCount == 0 && store.Read().Bookmarks.Count == 0, "An intentionally empty session was reseeded.");
                     AppearanceTests.CheckGroupDividers(strip, 0);
-                    ((ToolStripMenuItem)((ToolStripDropDownButton)strip.Items[1]).DropDownItems[2]).DropDownItems[3].PerformClick();
+                    PrototypeTests.Option(strip, "Appearance", "ALF").PerformClick();
                     break;
                 case "alf-restart":
                     Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.ALF && strip.TabCount == 0,
                         "The ALF theme did not survive a restart.");
-                    ((ToolStripMenuItem)((ToolStripDropDownButton)strip.Items[1]).DropDownItems[2]).DropDownItems[4].PerformClick();
+                    PrototypeTests.Option(strip, "Appearance", "Christmas").PerformClick();
                     break;
                 case "christmas-restart":
                     Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Christmas && strip.TabCount == 0,

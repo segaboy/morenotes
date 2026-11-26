@@ -221,16 +221,18 @@ internal static class AppearanceTests
             strip.GetItemAt(gear.Bounds.Left, gear.Bounds.Top + gear.Height / 2) == gear,
             "The halves of the menu tab must touch and provide separate click targets.");
         gear.ShowDropDown();
-        var group = (ToolStripMenuItem)gear.DropDownItems[0];
-        var labels = (ToolStripMenuItem)gear.DropDownItems[1];
-        var themes = (ToolStripMenuItem)gear.DropDownItems[2];
-        var notebook = (ToolStripMenuItem)themes.DropDownItems[0];
-        var fall = (ToolStripMenuItem)themes.DropDownItems[1];
-        var roboCop = (ToolStripMenuItem)themes.DropDownItems[2];
-        var alf = (ToolStripMenuItem)themes.DropDownItems[3];
-        var christmas = (ToolStripMenuItem)themes.DropDownItems[4];
-        var colors = themes.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Enable themes");
-        Check(group.Checked && labels.Checked && themes.Text == "Themes" && notebook.Text == "Notebook Colors" && fall.Text == "Fall" && roboCop.Text == "RoboCop" &&
+        var group = PrototypeTests.Option(strip, "Tab layout", "Group tabs by notebook");
+        var labels = PrototypeTests.Option(strip, "Tab layout", "Show notebook labels");
+        var themes = PrototypeTests.Option(strip, "Appearance");
+        var notebook = PrototypeTests.Option(strip, "Appearance", "Notebook Colors");
+        var fall = PrototypeTests.Option(strip, "Appearance", "Fall");
+        var roboCop = PrototypeTests.Option(strip, "Appearance", "RoboCop");
+        var alf = PrototypeTests.Option(strip, "Appearance", "ALF");
+        var christmas = PrototypeTests.Option(strip, "Appearance", "Christmas");
+        var colors = PrototypeTests.Option(strip, "Appearance", "Enable themes");
+        Check(gear.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text).SequenceEqual(new[] { "Appearance", "Tab layout", "Toolbar buttons", "Page destinations" }) &&
+            gear.DropDownItems.OfType<SettingsCategory>().All(i => !String.IsNullOrEmpty(i.AccessibleDescription)) &&
+            group.Checked && labels.Checked && notebook.Text == "Notebook Colors" && fall.Text == "Fall" && roboCop.Text == "RoboCop" &&
             christmas.Text == "Christmas" && notebook.Checked && !fall.Checked && colors.Checked,
             "The Themes submenu must open with Notebook Colors selected.");
         gear.HideDropDown();
@@ -238,7 +240,7 @@ internal static class AppearanceTests
         var grouped = strip.Items.OfType<PageTabButton>().ToArray();
         var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
         colors.PerformClick();
-        Check(!notebook.Enabled && !fall.Enabled && !roboCop.Enabled && !alf.Enabled && !christmas.Enabled && !themes.Checked,
+        Check(!notebook.Enabled && !fall.Enabled && !roboCop.Enabled && !alf.Enabled && !christmas.Enabled && !colors.Checked,
             "Themes off must disable all palette choices.");
         CheckGroupDividers(strip, 2);
         foreach (var surface in new[] { Color.White, Color.FromArgb(18,18,18) })
@@ -517,8 +519,7 @@ internal static class AppearanceTests
         var groups = items.OfType<PageTabButton>().Select(t => t.Group).Distinct().ToArray();
         Check(items.LastOrDefault() is PagePicker && (!expectedGroups.HasValue || groups.Length == expectedGroups.Value),
             "The visible tab groups must precede the page picker.");
-        var options = (ToolStripDropDownButton)strip.Items[1];
-        if (((ToolStripMenuItem)options.DropDownItems[2]).Checked && strip.WantsCaptionRow && !((TabRenderer)strip.Renderer).HighContrast)
+        if (PrototypeTests.Option(strip, "Appearance", "Enable themes").Checked && strip.WantsCaptionRow && !((TabRenderer)strip.Renderer).HighContrast)
         {
             Check(!strip.Items.OfType<ToolStripSeparator>().Any(s => s.Available), "Colored bands must replace every strip divider.");
             var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");

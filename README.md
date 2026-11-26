@@ -34,7 +34,7 @@ The gold star opens your bookmarks. Notebooks appear in alphabetical order, and 
 
 ![The bookmarks menu in the light theme groups four pages under Open Studio and Workshop, with section labels beside each page title.](addins/page-tabs/media/bookmarks.png)
 
-The gear lets you choose your Home page, set the destination for new notes, and show or hide individual Tools buttons. [MoreTabs controls and settings](addins/page-tabs/README.md#saved-tabs-and-bookmarks)
+The gear shows your current theme, tab layout, visible buttons, and page destinations. Open a category to change it. [MoreTabs settings](addins/page-tabs/README.md#moretabs-settings)
 
 ## About the collection
 

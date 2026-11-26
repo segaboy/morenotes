@@ -10,6 +10,12 @@ using One = Microsoft.Office.Interop.OneNote;
 
 internal static class PrototypeTests
 {
+    internal static ToolStripMenuItem Option(PageStrip strip, string category, string choice = null)
+    {
+        var gear = (ToolStripDropDownButton)strip.Items[1];
+        var parent = gear.DropDownItems.OfType<SettingsCategory>().Single(i => i.Text == category);
+        return choice == null ? parent : parent.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == choice);
+    }
     private static void Check(bool condition, string failure)
     {
         if (!condition) throw new InvalidOperationException(failure);
@@ -469,7 +475,7 @@ internal static class PrototypeTests
                 Check(((SavedTab)face().Tag).Key == "a/1" && atlas.ListButton.Available && strip.ActiveTabKey == "b/1",
                     "Closing the remembered tab must promote a remaining notebook tab without switching pages.");
                 // Hidden captions remove the disclosure, so expanding from the list must work too.
-                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[1].PerformClick();
+                Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
                 atlas.ListButton.ShowDropDown();
                 var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
@@ -553,12 +559,12 @@ internal static class PrototypeTests
                 pinned.ListButton.HideDropDown();
                 strip.ClickTab("a/2");
                 Check(((SavedTab)face().Tag).Key == "b/2", "Leaving Pinned changed the remembered page.");
-                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[0].PerformClick();
+                Option(strip, "Tab layout", "Group tabs by notebook").PerformClick();
                 strip.TabMenuFor(store.Read().Tabs.First()).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand pinned tabs").PerformClick();
                 strip.TabMenuFor(store.Read().Tabs.First()).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse pinned tabs").PerformClick();
                 Check(!pinned.Visible && pinned.ListButton.Available && ((SavedTab)face().Tag).Key == "b/2",
                     "Pinned collapse requires visible notebook labels.");
-                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[0].PerformClick();
+                Option(strip, "Tab layout", "Group tabs by notebook").PerformClick();
             }
             Console.WriteLine("PASS Pinned stack, multi-notebook list, selection, saved order and hidden labels.");
         }
@@ -608,7 +614,7 @@ internal static class PrototypeTests
                 DragCaption(label("Workshop"), label("Atlas"), true);
             }
             var combined = label("Atlas / Workshop");
-            var blend = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Blend combined group colors");
+            var blend = Option(strip, "Appearance", "Blend combined group colors");
             Check(blend.Enabled && blend.Checked == !reopen, "The gradient default or saved preference was lost.");
             CheckBandColors(combined, blend.Checked);
             blend.PerformClick();
@@ -629,7 +635,7 @@ internal static class PrototypeTests
                 Check(store.Read().CombinedGroups.Count == 0 && ids.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) &&
                     label("Atlas").Visible && label("Personal").Visible && label("Workshop").Visible, "Separating lost a notebook or an open tab.");
                 // Verify the same command from a page when neither caption can be dragged.
-                ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[1].PerformClick();
+                Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 var context = strip.TabMenuFor(store.Read().Tabs.First());
                 var destinations = context.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Combine group with");
                 destinations.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Workshop").PerformClick();
@@ -668,11 +674,11 @@ internal static class PrototypeTests
                 .Select(i => ((SavedTab)i.Tag).Key).Intersect(ids.Take(3)).Count() == 3, "Overflow lost combined pages.");
             strip.MoreTabs.HideDropDown();
             strip.Host.Width = 1300;
-            var settings = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems;
-            settings[0].PerformClick();
+            var grouping = Option(strip, "Tab layout", "Group tabs by notebook");
+            grouping.PerformClick();
             Check(!blend.Enabled && !blend.Checked && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4,
                 "Turning grouping off should suspend the gradient control and expand every page.");
-            settings[0].PerformClick();
+            grouping.PerformClick();
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
         }
@@ -754,13 +760,14 @@ internal static class PrototypeTests
             checkOrder("Tools|Pinned|Workshop|Atlas|Personal");
             Check(!label("Personal").Pin.Checked && label("Workshop").Pin.Checked && store.Read().LabelAlignment == ContentAlignment.MiddleLeft,
                 "Clicking the pin changed label alignment or failed to update its state.");
-            var settings = ((ToolStripDropDownButton)strip.Items[1]).DropDownItems;
-            settings[1].PerformClick();
+            var showLabels = Option(strip, "Tab layout", "Show notebook labels");
+            var grouping = Option(strip, "Tab layout", "Group tabs by notebook");
+            showLabels.PerformClick();
             var menu = strip.TabMenuFor(store.Read().Tabs.Single(t => t.Key == "personal/quick/1"));
             menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "Pin notebook group").PerformClick();
-            settings[1].PerformClick();
-            settings[0].PerformClick();
-            settings[0].PerformClick();
+            showLabels.PerformClick();
+            grouping.PerformClick();
+            grouping.PerformClick();
             checkOrder("Tools|Pinned|Workshop|Personal|Atlas");
             ClickCaption(label("Workshop"));
             Check(label("Workshop").Pin.Checked && store.Read().LabelAlignment == ContentAlignment.MiddleCenter,
@@ -973,7 +980,7 @@ internal static class PrototypeTests
     private static void CheckToolVisibility(PageStrip strip)
     {
         var gear = (StripMenuButton)strip.Items[1];
-        var menu = gear.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Visible tool buttons");
+        var menu = Option(strip, "Toolbar buttons");
         var toggles = menu.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
         Check(toggles.Select(i => i.Text).SequenceEqual(new[] { "Bookmarks", "Back", "Forward", "Home", "New note" }) &&
             toggles.All(i => i.Checked), "Settings must offer exactly the five optional Tools buttons, all initially visible.");
@@ -1017,8 +1024,9 @@ internal static class PrototypeTests
         Check(tools.Select(t => t.AccessibleName).SequenceEqual(new[] { "Back", "Forward", "Home", "New note" }),
             "The Tools commands must follow bookmarks and settings.");
         var gear = (StripMenuButton)strip.Items[1];
-        var homePicker = gear.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("Home page"));
-        var sectionPicker = gear.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("New note location"));
+        var destinations = Option(strip, "Page destinations");
+        var homePicker = destinations.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("Home page"));
+        var sectionPicker = destinations.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("New note location"));
         var home = tools[2];
         var note = tools[3];
         string before = source.Current, key = strip.ActiveTabKey;
@@ -1034,6 +1042,7 @@ internal static class PrototypeTests
         Check(source.Current == "b/grand" && strip.ActiveTabKey == key && strip.TabCount == count,
             "Setting Home on first use must open that page in the current tab.");
         LeftClickItem(gear);
+        destinations.ShowDropDown();
         homePicker.ShowDropDown();
         section = ExpandPickerItem(ExpandPickerItem(homePicker, "a"), "as");
         LeftClickItem(PickerItem(section, "a/1"));
@@ -1046,6 +1055,7 @@ internal static class PrototypeTests
             ", section " + (source.LastNoteSection ?? "(default)") + ", active " + strip.IsSelected(source.Current) +
             ", focus " + strip.ContainsFocus + ", selected item " + String.Join(", ", strip.Items.Cast<ToolStripItem>().Where(i => i.Selected).Select(i => i.AccessibleName)) + ".");
         LeftClickItem(gear);
+        destinations.ShowDropDown();
         sectionPicker.ShowDropDown();
         Check(PickerItem(sectionPicker, "b") is PickerRow, "New note location must use the same notebook list as +.");
         var group = ExpandPickerItem(ExpandPickerItem(sectionPicker, "b"), "g");
@@ -1067,6 +1077,7 @@ internal static class PrototypeTests
         LeftClickItem(ClickPicker(strip).QuickNote);
         Check(source.LastNoteSection == null && source.NotesCreated == notes + 3, "The explicit Quick Note command lost its destination.");
         LeftClickItem(gear);
+        destinations.ShowDropDown();
         sectionPicker.ShowDropDown();
         LeftClickItem(sectionPicker.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Use default Quick Notes"));
         LeftClickItem(note);
