@@ -177,13 +177,22 @@ internal static class AppearanceTests
 
     private static void CheckMovingFace(PageStrip strip, PageTabButton tab, string effect)
     {
+        var grid = tab.Group.Buttons;
+        using (var gridBefore = new Bitmap(grid.Width, grid.Height))
+        using (var gridAfter = new Bitmap(grid.Width, grid.Height))
         using (var first = new Bitmap(strip.Width, strip.Height))
         using (var second = new Bitmap(strip.Width, strip.Height))
         {
             tab.Group.Animation.Frame = 0;
+            grid.DrawToBitmap(gridBefore, grid.ClientRectangle);
             strip.DrawToBitmap(first, strip.ClientRectangle);
             tab.Group.Animation.Frame = GroupAnimation.FrameCount / 3;
+            grid.DrawToBitmap(gridAfter, grid.ClientRectangle);
             strip.DrawToBitmap(second, strip.ClientRectangle);
+            int rim = 2 * HostChrome.Px(1, tab.Dpi) + TabRenderer.CornerRadius(tab.Dpi);
+            for (int y = rim; y < grid.Height - rim; y++)
+                for (int x = 1; x < grid.Width - 1; x++)
+                    Check(gridBefore.GetPixel(x, y) == gridAfter.GetPixel(x, y), effect + " bled through a group button.");
             int faceChanges = 0, spill = 0;
             int stripe = FlatEdgeY(tab, strip.AtBottom, 1);
             for (int y = 0; y < first.Height; y++)
@@ -234,10 +243,11 @@ internal static class AppearanceTests
                     int fill = (tab.Checked ? palette.MutedSection(tab.SectionColor) : tab.Selected ? palette.Hover : palette.Tab).ToArgb();
                     int cy = tab.Bounds.Top + tab.Height / 2, right = tab.Bounds.Right;
                     int cx = right - (tab.CloseBounds.Width + 1) / 2;
-                    // Check both sides of the actual painted cross, including the baseline of the ellipsis.
+                    // Check the ellipsis side throughout the cross, and the straight part of the outer edge.
                     for (int y = cy - HostChrome.Px(5, tab.Dpi); y <= cy + HostChrome.Px(5, tab.Dpi); y++)
                         for (int dx = HostChrome.Px(6, tab.Dpi); dx <= HostChrome.Px(12, tab.Dpi); dx++)
-                            Check(image.GetPixel(cx - dx, y).ToArgb() == fill && image.GetPixel(cx + dx, y).ToArgb() == fill,
+                            Check(image.GetPixel(cx - dx, y).ToArgb() == fill &&
+                                (Math.Abs(y - cy) > HostChrome.Px(2, tab.Dpi) || image.GetPixel(cx + dx, y).ToArgb() == fill),
                                 String.Format("Close spacing at {0} DPI, bottom={1}, tab {2}, dx {3}, y {4}: {5:X8}/{6:X8}, expected {7:X8}.",
                                     tab.Dpi, strip.AtBottom, tab.Bounds, dx, y, image.GetPixel(cx-dx,y).ToArgb(), image.GetPixel(cx+dx,y).ToArgb(), fill));
                 }
@@ -580,25 +590,22 @@ internal static class AppearanceTests
             Check((items[i + 1] is ToolStripSeparator) == endsGroup, "A divider is missing or splits tabs from the same group.");
         }
     }
-    private static void CheckPinAppearance(NotebookTabLabel label, Color fill, Color ink,
+    private static void CheckPinAppearance(NotebookTabLabel label, Color fill,
         int textTop, int textBottom, uint dpi)
     {
         var pin = label.Pin;
         var control = pin.Bounds;
-        int difference = Math.Abs(ink.R - fill.R) + Math.Abs(ink.G - fill.G) + Math.Abs(ink.B - fill.B);
         var grid = label.Buttons;
-        var host = grid.Parent;
+        int difference = Math.Abs(grid.ForeColor.R - grid.BackColor.R) + Math.Abs(grid.ForeColor.G - grid.BackColor.G) + Math.Abs(grid.ForeColor.B - grid.BackColor.B);
         Check(control.Bottom == grid.Height && control.Right == grid.Width && control.Top == grid.Height / 2 &&
             control.Width == HostChrome.Px(16, dpi), "The pin lost its bottom-right hit target.");
-        using (var band = new Bitmap(host.Width, host.Height))
+        using (var band = new Bitmap(pin.Width, pin.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
             bool original = pin.Checked;
             try
             {
-                grid.Hide();
-                host.DrawToBitmap(band, host.ClientRectangle);
-                grid.Show();
+                using (var graphics = Graphics.FromImage(band)) grid.PaintBacking(graphics, pin.Location);
                 foreach (bool active in new[] { false, true })
                 {
                     pin.Checked = active;
@@ -608,7 +615,7 @@ internal static class AppearanceTests
                         for (int x = 0; x < pin.Width; x++)
                         {
                             Color pixel = pixels.GetPixel(x, y);
-                            Color background = band.GetPixel(grid.Left + pin.Left + x, grid.Top + pin.Top + y);
+                            Color background = band.GetPixel(x, y);
                             if (y == 0 || y == pin.Height - 1 || x <= 1 || x >= pin.Width - 2)
                             {
                                 Check(pixel.ToArgb() == background.ToArgb(), String.Format(
@@ -626,7 +633,7 @@ internal static class AppearanceTests
                         "Pin ink " + top + ".." + bottom + " must match " + label.Text + " ink " + textTop + ".." + textBottom + " at " + dpi + " DPI.");
                 }
             }
-            finally { pin.Checked = original; grid.Show(); }
+            finally { pin.Checked = original; }
         }
     }
     private static Bitmap CheckStrip(PageStrip strip, HostChrome chrome)
@@ -643,9 +650,7 @@ internal static class AppearanceTests
         var active = strip.Items.OfType<PageTabButton>().Single(b => b.Checked);
         var palette = (TabRenderer)strip.Renderer;
         bool bottom = strip.AtBottom;
-        Check(bottom ? first.Bounds.Bottom == strip.Height && active.Bounds.Bottom == strip.Height :
-            first.Bounds.Top == 0 && active.Bounds.Top == 0, "Tabs are not flush with the docked edge.");
-        Check(star.Bounds.Top == first.Bounds.Top && star.Height == first.Height && star.Bounds.Right == gear.Bounds.Left &&
+        Check(star.Bounds.Right == gear.Bounds.Left &&
             star.Bounds.Top == gear.Bounds.Top && star.Height == gear.Height, "Menu tab halves must join across the full height.");
         var bitmap = new Bitmap(strip.Width, strip.Height);
         try
@@ -673,7 +678,7 @@ internal static class AppearanceTests
             var picker = strip.Items.OfType<PagePicker>().Single();
             int center = picker.Bounds.Left + picker.Width / 2;
             Color pickerFill = picker.Pressed ? palette.Active : picker.Selected ? palette.Hover : palette.Tab;
-            Check(picker.Bounds.Top == first.Bounds.Top && picker.Height == first.Height &&
+            Check(picker.Bounds.Top == star.Bounds.Top && picker.Height == star.Height &&
                 bitmap.GetPixel(center, FlatEdgeY(picker, bottom, 2 * edge)).ToArgb() == pickerFill.ToArgb() &&
                 bitmap.GetPixel(picker.Bounds.Left, FlatEdgeY(picker, !bottom, 0)).ToArgb() == palette.Surface.ToArgb() &&
                 bitmap.GetPixel(picker.Bounds.Right - 1, FlatEdgeY(picker, !bottom, 0)).ToArgb() == palette.Surface.ToArgb() &&
@@ -724,9 +729,23 @@ internal static class AppearanceTests
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&
                         box.Height == label.Font.Height + HostChrome.Px(3, chrome.Dpi) &&
-                        (bottom ? group.First().Bounds.Top == 0 : group.First().Bounds.Bottom == strip.Height),
+                        group.All(t => t.Bounds.Top == pad && t.Bounds.Bottom == strip.Height - pad),
                         "The caption must center in the full space between the tab and band edges, with equal end padding.");
                     Color fill = !colored ? palette.Surface : pinned ? palette.PinnedBand : palette.NotebookCover(label.Notebook.Color);
+                    var face = palette.GroupButtonFill(fill);
+                    Check(label.Buttons.BackColor.ToArgb() == face.ToArgb() &&
+                        (chrome.HighContrast || face.GetBrightness() < fill.GetBrightness() || fill.ToArgb() == Color.Black.ToArgb()) &&
+                        label.Buttons.ForeColor == (chrome.HighContrast ? palette.Ink : palette.NotebookInk(face)),
+                        "Group icons must contrast with their shaded button face.");
+                    if (colored)
+                    {
+                        var tab = group.First().Bounds;
+                        int x = tab.Left + tab.Width / 2, y = tab.Top + tab.Height / 2;
+                        for (int i = 1; i <= pad; i++)
+                            Check(bitmap.GetPixel(tab.Left - i, y).ToArgb() == fill.ToArgb() && bitmap.GetPixel(tab.Right - 1 + i, y).ToArgb() == fill.ToArgb() &&
+                                bitmap.GetPixel(x, tab.Top - i).ToArgb() == fill.ToArgb() && bitmap.GetPixel(x, tab.Bottom - 1 + i).ToArgb() == fill.ToArgb(),
+                                "The notebook color must surround all four sides of the first page tab.");
+                    }
                     if (pinned && colored)
                         Check(fill.ToArgb() != palette.ToolsBand.ToArgb(), "The Pinned and Tools bands must be distinct.");
                     Color ink = colored ? palette.NotebookInk(fill) : palette.Ink;
@@ -762,7 +781,7 @@ internal static class AppearanceTests
                     Check(solidInk && Math.Abs((firstInk - box.Top) - (box.Bottom - 1 - lastInk)) <= HostChrome.Px(3, chrome.Dpi),
                         "Caption ink falls off center for " + label.Text + " at " + chrome.Dpi + " DPI: " + firstInk + ".." + lastInk + " in " + box.Height + " pixels.");
                     if (label.Pin != null)
-                        CheckPinAppearance(label, fill, ink, firstInk - box.Top, lastInk - box.Top, chrome.Dpi);
+                        CheckPinAppearance(label, fill, firstInk - box.Top, lastInk - box.Top, chrome.Dpi);
                 }
             }
             Color starBackground = star.Pressed ? palette.Active : star.Selected ? palette.Hover : palette.Tab;

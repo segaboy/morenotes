@@ -796,6 +796,14 @@ internal static class PrototypeTests
             group.PaintSegments(g, 0, group.Height);
             var pixels = Enumerable.Range(0, group.Width).Select(x => image.GetPixel(x, group.Height / 2).ToArgb()).ToArray();
             var covers = group.BandColors.Select(c => c.ToArgb()).ToArray();
+            var left = group.BandColors[0];
+            var expected = Color.FromArgb(left.R * 84 / 100, left.G * 84 / 100, left.B * 84 / 100);
+            using (var tile = new Bitmap(group.Buttons.Width, group.Buttons.Height))
+            {
+                group.Buttons.DrawToBitmap(tile, group.Buttons.ClientRectangle);
+                Check(tile.GetPixel(tile.Width / 2, tile.Height / 2).ToArgb() == expected.ToArgb(),
+                    "Combined group buttons must use a solid shade of their leftmost notebook, including with gradients enabled.");
+            }
             int previous = -1;
             foreach (int color in covers)
             {

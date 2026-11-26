@@ -144,13 +144,25 @@ internal sealed class GroupButtonGrid : Panel
         if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, cell, height - mid);
     }
 
-    // Continue the group's fill and effects through both buttons and unused cells.
+    // All four cells share one face. Only the exposed rim shows the animated notebook band.
     internal void PaintBacking(Graphics graphics, Point offset)
     {
         graphics.Clear(Group.BackColor);
         var state = graphics.Save();
         graphics.TranslateTransform(Group.Parent.Left + Group.Left - Left - offset.X, -offset.Y);
         Group.PaintBand(graphics, Height, 0);
+        graphics.Restore(state);
+
+        int rim = 2 * HostChrome.Px(1, Group.Dpi);
+        int faceHeight = Height - 2 * rim;
+        if (faceHeight <= 0) return;
+        state = graphics.Save();
+        graphics.TranslateTransform(-offset.X, rim - offset.Y);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
+        using (var face = TabRenderer.TabOutline(Width, faceHeight, TabRenderer.CornerRadius(Group.Dpi), Group.Parent.Dock == DockStyle.Top))
+        using (var brush = new SolidBrush(BackColor))
+            graphics.FillPath(brush, face);
         graphics.Restore(state);
     }
 
@@ -549,6 +561,10 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     internal Color NotebookInk(Color fill)
     {
         return contrast ? SystemColors.HighlightText : Luminance(fill) > 0.179 ? Color.Black : Color.White;
+    }
+    internal Color GroupButtonFill(Color band)
+    {
+        return contrast ? Surface : Blend(band.IsEmpty ? Surface : band, Color.Black, 16);
     }
     internal Color SectionFill(Color stored, string name = null)
     {

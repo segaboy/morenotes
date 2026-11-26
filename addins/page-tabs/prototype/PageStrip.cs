@@ -839,11 +839,6 @@ internal sealed class PageStrip : ToolStrip
             if (fill.IsEmpty && label.ListButton != null && !label.Collapsed) fill = appearance.Surface;
         }
         label.ForeColor = fill.IsEmpty ? appearance.Ink : appearance.NotebookInk(fill);
-        if (label.Buttons != null)
-        {
-            label.Buttons.ForeColor = label.ForeColor;
-            label.Buttons.Invalidate(true);
-        }
         if (label.ListButton != null)
         {
             label.BandColors = fill.IsEmpty || label.Collapsed ? null : label.Books.Select(book => {
@@ -856,6 +851,14 @@ internal sealed class PageStrip : ToolStrip
             label.ListButton.DropDown.Renderer = appearance;
             label.Invalidate(true);
             Invalidate();
+        }
+        if (label.Buttons != null)
+        {
+            var leftBand = label.ListButton != null && label.BandColors != null ? label.BandColors[0] : fill;
+            var face = appearance.GroupButtonFill(leftBand);
+            label.Buttons.BackColor = face;
+            label.Buttons.ForeColor = highContrast ? appearance.Ink : appearance.NotebookInk(face);
+            label.Buttons.Invalidate(true);
         }
         if (label.GroupFill != fill)
         {
@@ -1536,12 +1539,12 @@ internal sealed class PageStrip : ToolStrip
             if (list != null)
             {
                 list.Available = first != null;
-                list.Margin = new Padding(margin.Left, margin.Top, margin.Right + pad, margin.Bottom);
+                list.Margin = new Padding(margin.Left, margin.Top + pad, margin.Right + pad, margin.Bottom + pad);
             }
             foreach (var tab in group)
             {
-                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupButtonSpace(group.Key) : 0), margin.Top,
-                    margin.Right + (tab == last && list == null ? pad : 0), margin.Bottom);
+                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupButtonSpace(group.Key) : 0), margin.Top + pad,
+                    margin.Right + (tab == last && list == null ? pad : 0), margin.Bottom + pad);
                 tab.Overflow = ToolStripItemOverflow.Never;
                 tab.Available = visible.Contains(tab);
             }
