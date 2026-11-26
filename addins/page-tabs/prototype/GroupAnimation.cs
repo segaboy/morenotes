@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp }
+internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor }
 
 // Groups using the same effect share its tiles. The caption, tab faces and gaps
 // sample the same coordinates so the artwork continues across their boundaries.
@@ -21,6 +21,7 @@ internal sealed class GroupAnimation : IDisposable
     {
         if (kind == GroupEffect.FallingLeaves) return "Falling Leaves";
         if (kind == GroupEffect.LavaLamp) return "Lava Lamp";
+        if (kind == GroupEffect.RoboCopVisor) return "RoboCop Visor";
         return kind.ToString();
     }
 
@@ -58,6 +59,7 @@ internal sealed class GroupAnimation : IDisposable
                     DrawLayer(g, phase, 4, 8, Color.FromArgb(58, 255, 214, 110));
                 }
                 else if (Kind == GroupEffect.LavaLamp) GroupEffectArt.DrawLava(g, progress);
+                else if (Kind == GroupEffect.RoboCopVisor) GroupEffectArt.DrawVisor(g, progress);
                 else GroupEffectArt.DrawFalling(g, progress, Kind == GroupEffect.FallingLeaves);
             }
             return new TextureBrush(bitmap, WrapMode.Tile);

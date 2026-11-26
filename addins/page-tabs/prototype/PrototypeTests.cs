@@ -594,7 +594,16 @@ internal static class PrototypeTests
             strip.Attach(new Rectangle(0, 0, 1100, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed(pages.Current);
             var pinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned);
-            if (!reopen) ClickDisclosure(pinned);
+            if (!reopen)
+            {
+                Option(strip, "Appearance", "RoboCop").PerformClick();
+                Check(pinned.Animation == null, "Choosing the RoboCop theme must leave group effects off.");
+                PickGroupEffect(pinned, "RoboCop Visor");
+                ClickDisclosure(pinned);
+            }
+            var saved = store.Read();
+            Check(saved.Theme == MoreTabsTheme.RoboCop && saved.EffectFor(WorkingSet.PinnedGroupKey) == GroupEffect.RoboCopVisor &&
+                saved.GroupEffects.Count == 1, "The RoboCop theme and the Pinned group's visor must persist independently.");
             Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == pinned && t.Available);
             Check(pinned.Pin == null && pinned.Collapsed && pinned.ListButton.Available &&
                 ((SavedTab)face().Tag).Key == (reopen ? "b/2" : "a/1") && face().Bounds.Right <= pinned.ListButton.Bounds.Left,

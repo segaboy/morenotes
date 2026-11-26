@@ -92,6 +92,10 @@ Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the d
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
+To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then open the gear on a single tab group and choose **Apply effect → RoboCop Visor**. A red optical scan sweeps behind that group's titles, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
+
+![The Tools gear applies the RoboCop theme to both groups, then the Metro Archive gear applies RoboCop Visor to that group. A magnified view shows the moving scan.](media/robocop-visor-demo.gif)
+
 **ALF** pairs Gordon Shumway's copper fur with seafoam, dusty rose, and amber. His pixel-art profile marks the active tab. A ringed planet and a tiny saucer appear beside **+** when there is room. Bookmarks and pickers use the same palette. Windows high contrast uses system colors and omits both sprites.
 
 ![ALF in dark and light appearances, with Gordon on the active tab and a saucer beside the page picker](alf-appearance.png)

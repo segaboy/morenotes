@@ -65,6 +65,45 @@ internal static class GroupEffectArt
         g.Restore(state);
     }
 
+    internal static void DrawVisor(Graphics g, double progress)
+    {
+        // Smoothly track back and forth. The readout stays visible in the still frame.
+        double phase = progress * 2 * Math.PI;
+        float x = Width / 2f - 57 * (float)Math.Cos(phase);
+        const float y = 14;
+        using (var scanline = new Pen(Color.FromArgb(31, 111, 184, 207), .55f))
+        using (var steel = new Pen(Color.FromArgb(140, 131, 209, 230), 1))
+        using (var shadow = new Pen(Color.FromArgb(95, 25, 47, 62), 2))
+        using (var glow = new LinearGradientBrush(new RectangleF(x - 23, y - 2, 46, 4),
+            Color.Transparent, Color.Transparent, LinearGradientMode.Horizontal))
+        {
+            for (int row = 4; row < 40; row += 5) g.DrawLine(scanline, 0, row, Width, row);
+            // Slim red optical slit and the four clipped corners of the visor readout.
+            glow.InterpolationColors = new ColorBlend {
+                Positions = new[] { 0f, .32f, .5f, .68f, 1f },
+                Colors = new[] { Color.FromArgb(0, 230, 42, 51), Color.FromArgb(127, 224, 38, 47),
+                    Color.FromArgb(226, 255, 120, 103), Color.FromArgb(127, 224, 38, 47), Color.FromArgb(0, 230, 42, 51) }
+            };
+            g.FillRectangle(glow, x - 23, y - 1.6f, 46, 3.2f);
+            using (var core = new Pen(Color.FromArgb(218, 255, 192, 153), .85f))
+                g.DrawLine(core, x - 5, y, x + 5, y);
+            foreach (int dx in new[] { -1, 1 })
+                foreach (int dy in new[] { -1, 1 })
+                {
+                    var corner = new[] { new PointF(x + dx * 16, y + dy * 2.5f), new PointF(x + dx * 16, y + dy * 5),
+                        new PointF(x + dx * 13, y + dy * 8), new PointF(x + dx * 8, y + dy * 8) };
+                    g.DrawLines(shadow, corner);
+                    g.DrawLines(steel, corner);
+                }
+            // The small illuminated divisions follow the optic across the lower rail.
+            for (int tick = 4; tick < Width; tick += 8)
+            {
+                float height = (tick - 4) % 32 == 0 ? 3.5f : 1.8f;
+                g.DrawLine(Math.Abs(tick - x) < 14 ? steel : scanline, tick, 38 - height, tick, 38);
+            }
+        }
+    }
+
     private static readonly Color[] lava = { Color.Turquoise, Color.Orchid, Color.Coral, Color.DeepSkyBlue, Color.HotPink };
     internal static void DrawLava(Graphics g, double progress)
     {
