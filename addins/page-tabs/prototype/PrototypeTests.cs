@@ -1491,7 +1491,7 @@ internal static class PrototypeTests
             {
                 int pad = group.Key.GroupFill.IsEmpty ? 0 : 2 * HostChrome.Px(1, layout.Dpi);
                 Check(group.First().Bounds.Left + strip.Left - group.Key.Buttons.Right == 2 * HostChrome.Px(1, layout.Dpi) &&
-                    group.Key.Buttons.Left - strip.Left - group.Key.Left == pad && group.Key.Right - group.Last().Bounds.Right == pad,
+                    group.Key.Buttons.Left == strip.Left + group.Key.Left && group.Key.Right - group.Last().Bounds.Right == pad,
                     "A partially visible group must keep its padding around the tabs still on the strip.");
             }
             frame.ClientSize = new Size(frame.ClientSize.Width + 32, frame.ClientSize.Height + 48);

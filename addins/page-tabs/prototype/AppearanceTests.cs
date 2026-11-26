@@ -304,9 +304,9 @@ internal static class AppearanceTests
             int gap = grouped[1].Bounds.Left - firstTab.Bounds.Right;
             Check(firstTab.Group == grouped[1].Group && gap > 0 &&
                 firstTab.Bounds.Left + strip.Left - firstTab.Group.Buttons.Right == gap &&
-                firstTab.Group.Buttons.Left - strip.Left - firstTab.Group.Left == gap && firstTab.Group.Right - grouped[1].Bounds.Right == gap &&
+                firstTab.Group.Buttons.Left == strip.Left + firstTab.Group.Left && firstTab.Group.Right - grouped[1].Bounds.Right == gap &&
                 image.GetPixel(firstTab.Bounds.Right, strip.Height / 2).ToArgb() == Color.FromArgb(0, 136, 240).ToArgb(),
-                "The colored band must leave exactly one inter-tab gap at each end of a two-tab group.");
+                "The toolbox starts the band and leaves one inter-tab gap before the first tab.");
         }
         TogglePin(strip, grouped[2], true);
         int fullDocument = layout.DocumentBounds.Height;
@@ -598,7 +598,7 @@ internal static class AppearanceTests
         var grid = label.Buttons;
         int difference = Math.Abs(grid.ForeColor.R - grid.BackColor.R) + Math.Abs(grid.ForeColor.G - grid.BackColor.G) + Math.Abs(grid.ForeColor.B - grid.BackColor.B);
         Check(control.Bottom == grid.Height && control.Right == grid.Width && control.Top == grid.Height / 2 &&
-            control.Width == HostChrome.Px(16, dpi), "The pin lost its bottom-right hit target.");
+            control.Width == grid.Width - grid.Width / 2 && control.Width >= HostChrome.Px(16, dpi), "The pin lost its bottom-right hit target.");
         using (var band = new Bitmap(pin.Width, pin.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
@@ -718,7 +718,7 @@ internal static class AppearanceTests
                     bool colored = !chrome.HighContrast && (pinned || label.Notebook != null && !label.Notebook.Color.IsEmpty);
                     int pad = colored ? 2 * edge : 0;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
-                        label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left + pad &&
+                        label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left &&
                         label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
                         label.Settings.Location == Point.Empty && label.NewTab.Top == 0 && label.NewTab.Left == label.Settings.Right &&
@@ -739,6 +739,18 @@ internal static class AppearanceTests
                         "Group icons must contrast with their shaded button face.");
                     if (colored)
                     {
+                        var grid = label.Buttons;
+                        using (var buttons = new Bitmap(grid.Width, grid.Height))
+                        {
+                            grid.DrawToBitmap(buttons, grid.ClientRectangle);
+                            int outerY = bottom ? 0 : grid.Height - 1;
+                            Check(buttons.GetPixel(grid.Width / 2, 0).ToArgb() == face.ToArgb() &&
+                                buttons.GetPixel(grid.Width / 2, grid.Height - 1).ToArgb() == face.ToArgb() &&
+                                buttons.GetPixel(0, grid.Height / 2).ToArgb() == face.ToArgb() &&
+                                buttons.GetPixel(0, outerY).ToArgb() == palette.Surface.ToArgb() &&
+                                buttons.GetPixel(grid.Width - 1, outerY).ToArgb() == fill.ToArgb(),
+                                "The shaded toolbox must meet all three outside edges and follow the group's rounded corner.");
+                        }
                         var tab = group.First().Bounds;
                         int x = tab.Left + tab.Width / 2, y = tab.Top + tab.Height / 2;
                         for (int i = 1; i <= pad; i++)
@@ -762,9 +774,8 @@ internal static class AppearanceTests
                             bitmap.GetPixel(box.Right - 1, bottom ? 0 : strip.Height - 1).ToArgb(), palette.Surface.ToArgb(), fill.ToArgb()));
                     if (colored)
                         for (int i = 0; i < pad; i++)
-                            Check(bitmap.GetPixel(box.Left + i, strip.Height / 2).ToArgb() == fill.ToArgb() &&
-                                bitmap.GetPixel(box.Right - 1 - i, strip.Height / 2).ToArgb() == fill.ToArgb(),
-                                "The notebook fill must be visible at both ends of its tab row.");
+                            Check(bitmap.GetPixel(box.Right - 1 - i, strip.Height / 2).ToArgb() == fill.ToArgb(),
+                                "The notebook fill must be visible after the last tab.");
                     int firstInk = box.Bottom, lastInk = -1;
                     bool solidInk = false;
                     int inkDistance = Math.Abs(ink.R-fill.R) + Math.Abs(ink.G-fill.G) + Math.Abs(ink.B-fill.B);

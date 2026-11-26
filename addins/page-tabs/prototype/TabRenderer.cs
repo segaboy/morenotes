@@ -133,34 +133,31 @@ internal sealed class GroupButtonGrid : Panel
     }
     internal static int GridWidth(uint dpi) { return 2 * HostChrome.Px(16, dpi); }
 
-    internal void Place(int x, int y, int height, uint dpi)
+    internal void Place(Rectangle bounds)
     {
-        int width = GridWidth(dpi);
-        Bounds = new Rectangle(x, y, width, height);
-        int cell = width / 2, mid = height / 2;
+        Bounds = bounds;
+        int cell = Width / 2, height = Height, mid = height / 2;
         Group.Settings.Bounds = new Rectangle(0, 0, cell, mid);
-        Group.NewTab.Bounds = new Rectangle(cell, 0, cell, mid);
+        Group.NewTab.Bounds = new Rectangle(cell, 0, Width - cell, mid);
         if (Group.Collapse != null) Group.Collapse.Bounds = new Rectangle(0, mid, cell, height - mid);
-        if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, cell, height - mid);
+        if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
     }
 
-    // All four cells share one face. Only the exposed rim shows the animated notebook band.
+    // The outer left corner belongs to the host. Only the inner right corner reveals the band.
     internal void PaintBacking(Graphics graphics, Point offset)
     {
         graphics.Clear(Group.BackColor);
         var state = graphics.Save();
-        graphics.TranslateTransform(Group.Parent.Left + Group.Left - Left - offset.X, -offset.Y);
+        graphics.TranslateTransform(-offset.X, -offset.Y);
+        int radius = TabRenderer.CornerRadius(Group.Dpi);
+        bool bottomDock = Group.Parent.Dock == DockStyle.Top;
+        var corner = graphics.Save();
+        graphics.SetClip(new Rectangle(Width - radius, bottomDock ? 0 : Height - radius, radius, radius), CombineMode.Intersect);
         Group.PaintBand(graphics, Height, 0);
-        graphics.Restore(state);
-
-        int rim = 2 * HostChrome.Px(1, Group.Dpi);
-        int faceHeight = Height - 2 * rim;
-        if (faceHeight <= 0) return;
-        state = graphics.Save();
-        graphics.TranslateTransform(-offset.X, rim - offset.Y);
+        graphics.Restore(corner);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        using (var face = TabRenderer.TabOutline(Width, faceHeight, TabRenderer.CornerRadius(Group.Dpi), Group.Parent.Dock == DockStyle.Top))
+        using (var face = TabRenderer.TabOutline(Width, Height, radius, bottomDock))
         using (var brush = new SolidBrush(BackColor))
             graphics.FillPath(brush, face);
         graphics.Restore(state);

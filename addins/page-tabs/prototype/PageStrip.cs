@@ -1386,7 +1386,9 @@ internal sealed class PageStrip : ToolStrip
             label.Show();
             if (label.Buttons != null)
             {
-                label.Buttons.Place(Left + left + pad, Host.Padding.Top, label.EffectBounds.Height, appearance.Dpi);
+                // Extend the grid into the leading inset, keeping its right edge and the first tab in place.
+                label.Buttons.Place(new Rectangle(Left + left, Host.Padding.Top,
+                    GroupButtonGrid.GridWidth(appearance.Dpi) + pad, label.EffectBounds.Height));
                 label.Buttons.Show();
             }
         }
