@@ -143,7 +143,7 @@ internal sealed class GroupButtonGrid : Panel
         if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
     }
 
-    // The outer left corner belongs to the host. Only the inner right corner reveals the band.
+    // Extend the outline past the grid's clip so only its outside left corner is rounded.
     internal void PaintBacking(Graphics graphics, Point offset)
     {
         graphics.Clear(Group.BackColor);
@@ -151,13 +151,9 @@ internal sealed class GroupButtonGrid : Panel
         graphics.TranslateTransform(-offset.X, -offset.Y);
         int radius = TabRenderer.CornerRadius(Group.Dpi);
         bool bottomDock = Group.Parent.Dock == DockStyle.Top;
-        var corner = graphics.Save();
-        graphics.SetClip(new Rectangle(Width - radius, bottomDock ? 0 : Height - radius, radius, radius), CombineMode.Intersect);
-        Group.PaintBand(graphics, Height, 0);
-        graphics.Restore(corner);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        using (var face = TabRenderer.TabOutline(Width, Height, radius, bottomDock))
+        using (var face = TabRenderer.TabOutline(Width + radius, Height, radius, bottomDock))
         using (var brush = new SolidBrush(BackColor))
             graphics.FillPath(brush, face);
         graphics.Restore(state);
@@ -505,6 +501,14 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     {
         var page = item as PageTabButton;
         if (page != null) return PageFill(page.SectionColor, page.SectionName, page.Checked, item.Selected, item.Pressed);
+        var group = item.Tag as NotebookTabLabel;
+        if (!contrast && item is GroupListButton && group != null)
+        {
+            var bands = group.BandColors;
+            var band = bands == null ? group.GroupFill : bands[bands.Length - 1];
+            var face = GroupButtonFill(band);
+            return item.Pressed ? Blend(face, Color.Black, 12) : item.Selected ? Blend(face, Color.White, 10) : face;
+        }
         var button = item as ToolStripButton;
         if (item.Pressed || (button != null && button.Checked)) return Active;
         if (item.Selected) return Hover;
@@ -724,7 +728,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     e.Graphics.Restore(saved);
                 }
                 else e.Graphics.FillPath(fill, shape);
-                var group = page == null ? e.Item.Tag as NotebookTabLabel : page.Group;
+                var group = page == null ? null : page.Group;
                 if (group != null && group.Animation != null && e.ToolStrip is PageStrip)
                 {
                     var saved = e.Graphics.Save();

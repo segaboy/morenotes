@@ -647,6 +647,7 @@ internal static class PrototypeTests
             Check(pinned.Pin == null && pinned.Collapsed && pinned.ListButton.Available &&
                 ((SavedTab)face().Tag).Key == (reopen ? "b/2" : "a/1") && face().Bounds.Right <= pinned.ListButton.Bounds.Left,
                 "Pinned lost its selected page or separate list.");
+            AppearanceTests.CheckListButtonFill(pinned, pinned.GroupFill);
             pinned.ListButton.ShowDropDown();
             var rows = pinned.ListButton.DropDownItems.OfType<GroupPageRow>().ToArray();
             Check(rows.Select(t => (string)t.Tag).SequenceEqual(new[]{"a/1","b/1","b/2"}) &&
@@ -796,6 +797,7 @@ internal static class PrototypeTests
             group.PaintSegments(g, 0, group.Height);
             var pixels = Enumerable.Range(0, group.Width).Select(x => image.GetPixel(x, group.Height / 2).ToArgb()).ToArray();
             var covers = group.BandColors.Select(c => c.ToArgb()).ToArray();
+            AppearanceTests.CheckListButtonFill(group, group.BandColors.Last());
             var left = group.BandColors[0];
             var expected = Color.FromArgb(left.R * 84 / 100, left.G * 84 / 100, left.B * 84 / 100);
             using (var tile = new Bitmap(group.Buttons.Width, group.Buttons.Height))

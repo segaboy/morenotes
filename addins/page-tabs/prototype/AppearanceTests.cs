@@ -136,10 +136,11 @@ internal static class AppearanceTests
         var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
         command.PerformClick();
         var list = label.ListButton;
-        Check(active.Available && active.Width > 0 && list.Available && list.Bounds.Top == active.Bounds.Top &&
+        Check(active.Available && active.Width > 0 && list.Available && active.Bounds.Top == 0 && list.Bounds.Top == 0 &&
             list.Height == active.Height && list.Width == HostChrome.Px(30, ((TabRenderer)strip.Renderer).Dpi) &&
             list.Bounds.Left == active.Bounds.Right + active.Margin.Right + list.Margin.Left,
             "A collapsed group must show the active page and a separate list tab immediately to its right.");
+        CheckListButtonFill(label, label.GroupFill);
         list.ShowDropDown();
         try
         {
@@ -161,6 +162,21 @@ internal static class AppearanceTests
         {
             list.HideDropDown();
             strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+        }
+    }
+
+    internal static void CheckListButtonFill(NotebookTabLabel group, Color expectedBand)
+    {
+        var list = group.ListButton;
+        var strip = (PageStrip)list.Owner;
+        var palette = (TabRenderer)strip.Renderer;
+        if (palette.HighContrast) return;
+        using (var image = new Bitmap(strip.Width, strip.Height))
+        {
+            strip.DrawToBitmap(image, strip.ClientRectangle);
+            var pixel = image.GetPixel(list.Bounds.Left + HostChrome.Px(2, palette.Dpi), list.Bounds.Top + list.Height / 2);
+            Check(list.Bounds.Top == 0 && pixel.ToArgb() == palette.GroupButtonFill(expectedBand).ToArgb(),
+                "The list tab must meet the top of the row and show a shade of the rightmost group color.");
         }
     }
 
@@ -729,7 +745,7 @@ internal static class AppearanceTests
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&
                         box.Height == label.Font.Height + HostChrome.Px(3, chrome.Dpi) &&
-                        group.All(t => t.Bounds.Top == pad && t.Bounds.Bottom == strip.Height - pad),
+                        group.All(t => t.Bounds.Top == 0 && t.Bounds.Bottom == strip.Height - pad),
                         "The caption must center in the full space between the tab and band edges, with equal end padding.");
                     Color fill = !colored ? palette.Surface : pinned ? palette.PinnedBand : palette.NotebookCover(label.Notebook.Color);
                     var face = palette.GroupButtonFill(fill);
@@ -748,15 +764,15 @@ internal static class AppearanceTests
                                 buttons.GetPixel(grid.Width / 2, grid.Height - 1).ToArgb() == face.ToArgb() &&
                                 buttons.GetPixel(0, grid.Height / 2).ToArgb() == face.ToArgb() &&
                                 buttons.GetPixel(0, outerY).ToArgb() == palette.Surface.ToArgb() &&
-                                buttons.GetPixel(grid.Width - 1, outerY).ToArgb() == fill.ToArgb(),
-                                "The shaded toolbox must meet all three outside edges and follow the group's rounded corner.");
+                                buttons.GetPixel(grid.Width - 1, outerY).ToArgb() == face.ToArgb(),
+                                "The toolbox must follow the outside left corner and have a straight right edge.");
                         }
                         var tab = group.First().Bounds;
                         int x = tab.Left + tab.Width / 2, y = tab.Top + tab.Height / 2;
                         for (int i = 1; i <= pad; i++)
                             Check(bitmap.GetPixel(tab.Left - i, y).ToArgb() == fill.ToArgb() && bitmap.GetPixel(tab.Right - 1 + i, y).ToArgb() == fill.ToArgb() &&
-                                bitmap.GetPixel(x, tab.Top - i).ToArgb() == fill.ToArgb() && bitmap.GetPixel(x, tab.Bottom - 1 + i).ToArgb() == fill.ToArgb(),
-                                "The notebook color must surround all four sides of the first page tab.");
+                                bitmap.GetPixel(x, tab.Bottom - 1 + i).ToArgb() == fill.ToArgb(),
+                                "The notebook color must frame the sides and bottom of the first page tab.");
                     }
                     if (pinned && colored)
                         Check(fill.ToArgb() != palette.ToolsBand.ToArgb(), "The Pinned and Tools bands must be distinct.");

@@ -1541,11 +1541,11 @@ internal sealed class PageStrip : ToolStrip
             if (list != null)
             {
                 list.Available = first != null;
-                list.Margin = new Padding(margin.Left, margin.Top + pad, margin.Right + pad, margin.Bottom + pad);
+                list.Margin = new Padding(margin.Left, 0, margin.Right + pad, margin.Bottom + pad);
             }
             foreach (var tab in group)
             {
-                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupButtonSpace(group.Key) : 0), margin.Top + pad,
+                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupButtonSpace(group.Key) : 0), 0,
                     margin.Right + (tab == last && list == null ? pad : 0), margin.Bottom + pad);
                 tab.Overflow = ToolStripItemOverflow.Never;
                 tab.Available = visible.Contains(tab);
