@@ -324,8 +324,10 @@ internal sealed class PageStrip : ToolStrip
         MoreTabs.DropDownItems.Add("Open tabs");
         MoreTabs.DropDownOpening += delegate { Perform(BuildOverflowMenu); };
         OverflowButton.AccessibleName = OverflowButton.ToolTipText = "More commands";
-        var bookmarkMenu = (ToolStripDropDownMenu)bookmarks.DropDown;
+        var bookmarkMenu = (BookmarkMenu)bookmarks.DropDown;
         bookmarkMenu.ShowImageMargin = bookmarkMenu.ShowCheckMargin = false;
+        bookmarkMenu.ShowItemToolTips = true;
+        bookmarkMenu.RemoveRequested += page => Perform(delegate { RemoveBookmark(page); });
         bookmarks.DropDownItems.Add("Bookmark current page");
         bookmarks.DropDownOpening += delegate { Perform(BuildBookmarksMenu); };
         toolGroup = new ToolStripItem[] { bookmarks, options, back, forward, home, newNote };
@@ -753,7 +755,7 @@ internal sealed class PageStrip : ToolStrip
         if (metrics)
         {
             Font oldRegular = tabFont, oldSelected = selectedTabFont, oldCaption = captionFont;
-            // Bookmark rows and the removal submenu hold the old scaled fonts until rebuilt.
+            // Rebuild bookmark rows before releasing their old scaled fonts.
             bookmarks.HideDropDown();
             ClearMenu(bookmarks.DropDownItems);
             bookmarks.DropDownItems.Add("Bookmark current page");
@@ -1767,12 +1769,6 @@ internal sealed class PageStrip : ToolStrip
             catch (UnauthorizedAccessException) { }
         }
         if (state.Bookmarks.Count == 0) return;
-        var remove = new ToolStripMenuItem("Remove bookmark");
-        var removalMenu = (ToolStripDropDownMenu)remove.DropDown;
-        removalMenu.ShowImageMargin = removalMenu.ShowCheckMargin = false;
-        removalMenu.Font = tabFont;
-        remove.DropDown.Renderer = appearance;
-        bookmarks.DropDown.ShowItemToolTips = remove.DropDown.ShowItemToolTips = true;
         var booksById = owners.Values.Select(o => o.Notebook).Concat(state.Bookmarks.Select(p => p.Notebook).Where(n => n != null))
             .GroupBy(n => n.Id).ToDictionary(g => g.Key, g => g.First());
         var known = booksById.Values.ToLookup(n => n.Name, StringComparer.CurrentCultureIgnoreCase);
@@ -1790,25 +1786,18 @@ internal sealed class PageStrip : ToolStrip
         {
             var book = group.First().Book;
             menu.Add(NotebookHeading(book));
-            remove.DropDownItems.Add(NotebookHeading(book));
             foreach (var entry in group)
             {
                 var page = entry.Page;
                 bool current = activeTab != null && page.Matches(activeTab.Page);
                 Color accent = entry.Location == null ? Color.Empty : entry.Location.SectionColor;
                 var font = current ? selectedTabFont : tabFont;
-                var row = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom);
+                var row = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom) { Tag = page };
                 row.Click += delegate { Perform(delegate { OpenSaved(page); }); };
                 menu.Add(row);
-                var removal = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom);
-                removal.Click += delegate { Perform(delegate { RemoveBookmark(page); }); };
-                remove.DropDownItems.Add(removal);
             }
         }
-        menu.Add(new ToolStripSeparator());
-        menu.Add(remove);
         SizePageMenu(bookmarks.DropDown);
-        SizePageMenu(removalMenu);
     }
     private void SizePageMenu(ToolStripDropDown menu)
     {

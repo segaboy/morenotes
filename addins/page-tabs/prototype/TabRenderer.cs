@@ -17,6 +17,7 @@ internal class StripMenuButton : ToolStripDropDownButton
 
 internal sealed class BookmarkButton : StripMenuButton
 {
+    protected override ToolStripDropDown CreateDefaultDropDown() { return new BookmarkMenu { OwnerItem = this }; }
     internal BookmarkButton()
     {
         Name = "Bookmarks";

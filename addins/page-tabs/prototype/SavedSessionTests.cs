@@ -358,7 +358,20 @@ internal static class SavedSessionTests
                     var offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
                     Check(offlineRow.SectionName == "Projects" && offlineRow.SectionColor.ToArgb() == Color.Indigo.ToArgb(),
                         "The closed notebook lost its saved section name or color.");
-                    offlineRow.PerformClick();
+                    PrototypeTests.ClickMenuItem(offline, MouseButtons.Right);
+                    Check(dropdown.DropDown.Visible && !offline.HasDropDownItems, "A notebook heading offered page actions.");
+                    PrototypeTests.ClickMenuItem(offlineRow, MouseButtons.Right);
+                    Check(offlineRow.DropDown.Visible && offlineRow.DropDownItems.Count == 1 && offlineRow.DropDownItems[0].Text == "Remove bookmark" &&
+                        source.Current == "untracked" && store.Read().Bookmarks.Count == 1, "Right-click must offer removal without activating the bookmark.");
+                    offlineRow.HideDropDown();
+                    Check(dropdown.DropDown.Visible && !offlineRow.HasDropDownItems && store.Read().Bookmarks.Count == 1,
+                        "Dismissing the context menu must return to the original bookmark list.");
+                    offlineRow.Select();
+                    var menuKey = Message.Create(dropdown.DropDown.Handle, 0x0100, (IntPtr)Keys.Apps, IntPtr.Zero);
+                    Check(dropdown.DropDown.PreProcessMessage(ref menuKey) && offlineRow.DropDown.Visible,
+                        "The keyboard context-menu key should target the selected bookmark.");
+                    offlineRow.HideDropDown();
+                    PrototypeTests.ClickMenuItem(offlineRow, MouseButtons.Left);
                     dropdown.HideDropDown();
                     Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b1"), "Bookmark link did not restore the renamed ID.");
                     strip.ClickKeepCurrent();
@@ -367,13 +380,22 @@ internal static class SavedSessionTests
                     strip.SaveBookmark(gone);
                     Check(!strip.OpenSaved(gone) && strip.TabCount == 3 && store.Read().Bookmarks.Count == 2, "Failed navigation lost a bookmark.");
                     dropdown.ShowDropDown();
-                    var remove = dropdown.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Remove bookmark");
-                    Check(remove.DropDownItems.OfType<BookmarkHeader>().Any(i => i.Text == "Unknown notebook"),
-                        "An unresolvable bookmark should remain available in the removal menu.");
-                    remove.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Unavailable page").PerformClick();
+                    var missing = dropdown.DropDownItems.OfType<PageMenuRow>().Single(i => i.Text == "Unavailable page");
+                    PrototypeTests.ClickMenuItem(missing, MouseButtons.Right, true);
+                    Check(missing.DropDown.Visible, "The section-colored side of an unavailable bookmark did not open its context menu.");
+                    PrototypeTests.ClickMenuItem(missing.DropDownItems[0], MouseButtons.Left);
+                    Check(store.Read().Bookmarks.Single().Matches(saved) && source.Current == "b2" && strip.TabCount == 3,
+                        "Remove must target only the right-clicked bookmark and preserve the editor and tabs.");
                     dropdown.HideDropDown();
-                    strip.RemoveBookmark(saved);
+                    dropdown.ShowDropDown();
+                    var last = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
+                    PrototypeTests.ClickMenuItem(last, MouseButtons.Right);
+                    PrototypeTests.ClickMenuItem(last.DropDownItems[0], MouseButtons.Left);
                     Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0, "Removing a bookmark closed a tab.");
+                    dropdown.ShowDropDown();
+                    Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Text == "Bookmark current page",
+                        "Removing the last bookmark left a stale row or command in the list.");
+                    dropdown.HideDropDown();
                     foreach (var tab in store.Read().Tabs) strip.CloseTab(tab);
                     PrototypeTests.Option(strip, "Appearance", "RoboCop").PerformClick();
                     break;

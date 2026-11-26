@@ -1294,6 +1294,18 @@ internal static class PrototypeTests
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
+    internal static void ClickMenuItem(ToolStripItem item, MouseButtons button, bool atRight = false)
+    {
+        var menu = item.Owner;
+        int x = atRight ? item.Bounds.Right - 12 : item.Bounds.Left + 12, y = item.Bounds.Top + item.Height / 2;
+        Check(menu.GetItemAt(x, y) == item, "The mouse must hit the intended menu row.");
+        var point = (IntPtr)((y << 16) | x);
+        bool right = button == MouseButtons.Right;
+        SendMessage(menu.Handle, 0x0200, IntPtr.Zero, point);
+        SendMessage(menu.Handle, right ? 0x0204 : 0x0201, (IntPtr)(right ? 2 : 1), point);
+        SendMessage(menu.Handle, right ? 0x0205 : 0x0202, IntPtr.Zero, point);
+    }
+
     private static void ClickCloseTarget(PageTabButton tab, bool releaseOnIcon)
     {
         var parent = tab.GetCurrentParent();

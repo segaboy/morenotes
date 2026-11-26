@@ -499,7 +499,7 @@ internal static class AppearanceTests
             star.ShowDropDown();
             var menu = star.DropDown;
             var labels = menu.Items.Cast<ToolStripItem>().Select(i => i.Text).ToArray();
-            Check(labels.SequenceEqual(new[] { "Bookmark current page", "Atlas", "Maps / Summer", "Workshop", "Design notes", "Parts list", "", "Remove bookmark" }),
+            Check(labels.SequenceEqual(new[] { "Bookmark current page", "Atlas", "Maps / Summer", "Workshop", "Design notes", "Parts list" }),
                 "Bookmark group order, page order or titles were incorrect: " + String.Join(" | ", labels));
             var image = new Bitmap(menu.Width, menu.Height);
             try
@@ -509,9 +509,6 @@ internal static class AppearanceTests
                 Check(rows.Select(r => r.SectionName).SequenceEqual(new[] { "Route plans", "Sketches", PrototypeTests.LongSectionName }),
                     "Bookmarks lost their host section names.");
                 CheckPageMenuLayout(menu, image);
-                var remove = (ToolStripMenuItem)menu.Items[menu.Items.Count - 1];
-                Check(remove.DropDownItems.OfType<PageMenuRow>().All(r => r.SectionWidth == rows[0].SectionWidth),
-                    "Removing a bookmark changed the section width.");
                 return image;
             }
             catch { image.Dispose(); throw; }

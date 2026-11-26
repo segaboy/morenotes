@@ -7,6 +7,52 @@ using System.Linq;
 using System.Windows.Forms;
 using System.Xml.Linq;
 
+internal sealed class BookmarkMenu : ToolStripDropDownMenu
+{
+    internal event Action<SavedPage> RemoveRequested;
+    private PageMenuRow pressed;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Right) pressed = GetItemAt(e.Location) as PageMenuRow;
+        else base.OnMouseDown(e);
+    }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Right) { base.OnMouseUp(e); return; }
+        var row = pressed;
+        pressed = null;
+        if (row != null && GetItemAt(e.Location) == row) ShowActions(row);
+    }
+    protected override bool ProcessCmdKey(ref Message message, Keys keys)
+    {
+        if (keys != Keys.Apps && keys != (Keys.Shift | Keys.F10)) return base.ProcessCmdKey(ref message, keys);
+        var row = Items.OfType<PageMenuRow>().FirstOrDefault(item => item.Selected);
+        if (row != null) ShowActions(row);
+        return true;
+    }
+    private void ShowActions(PageMenuRow row)
+    {
+        var menu = (ToolStripDropDownMenu)row.DropDown;
+        if (menu.Visible) return;
+        var page = (SavedPage)row.Tag;
+        menu.Renderer = Renderer;
+        menu.Font = Font;
+        menu.ShowImageMargin = false;
+        var remove = menu.Items.Add("Remove bookmark", null, delegate { RemoveRequested(page); });
+        // A bookmark is a normal clickable leaf again as soon as its context menu closes.
+        ToolStripDropDownClosedEventHandler closed = null;
+        closed = delegate {
+            menu.Closed -= closed;
+            menu.Items.Remove(remove);
+            remove.Dispose();
+        };
+        menu.Closed += closed;
+        row.Select();
+        row.ShowDropDown();
+    }
+}
+
 internal sealed class BookmarkNotebook
 {
     internal readonly string Id, Name;
