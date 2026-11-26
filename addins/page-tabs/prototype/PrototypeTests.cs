@@ -425,17 +425,17 @@ internal static class PrototypeTests
     private static void ClickDisclosure(NotebookTabLabel label)
     {
         var button = label.Collapse;
-        Check(button != null && button.Visible && (label.Pinned || button.Top == label.Pin.Bottom), "Missing group stack button.");
+        Check(button != null && button.Visible && button.Left == 0 && button.Top == label.Settings.Bottom, "Missing bottom-left stack button.");
         ClickCaptionButton(label, button);
     }
 
     private static void ClickCaptionButton(NotebookTabLabel label, NotebookCaptionButton button)
     {
         var center = new Point(button.Width / 2, button.Height / 2);
-        var column = label.Column;
+        var grid = label.Buttons;
         var screen = button.PointToScreen(center);
-        Check(column.Parent.GetChildAtPoint(column.Parent.PointToClient(screen)) == column &&
-            column.GetChildAtPoint(column.PointToClient(screen)) == button, "A group column button lost its own hit target.");
+        Check(grid.Parent.GetChildAtPoint(grid.Parent.PointToClient(screen)) == grid &&
+            grid.GetChildAtPoint(grid.PointToClient(screen)) == button, "A group button lost its own hit target.");
         var packed = (IntPtr)((center.Y << 16) | (center.X & 0xffff));
         SendMessage(button.Handle, 0x0201, (IntPtr)1, packed);
         SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
@@ -452,6 +452,32 @@ internal static class PrototypeTests
         Check(!choice.Checked && command.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked) == 1,
             "The effect menu must identify the current choice.");
         LeftClickItem(choice);
+    }
+
+    private static void CheckGroupPickerLocation(PageStrip strip)
+    {
+        var label = strip.Items.OfType<PageTabButton>().First(t => t.Available && t.Group.NewTab != null).Group;
+        var picker = strip.Items.OfType<PagePicker>().Single();
+        var origin = strip.Host.Location;
+        var button = label.NewTab;
+        var at = button.PointToScreen(Point.Empty);
+        var work = Screen.PrimaryScreen.WorkingArea;
+        try
+        {
+            // The host stays clipped by its offscreen frame. Put the popup anchor away from screen edges.
+            strip.Host.Location = new Point(origin.X + work.Left + work.Width / 3 - at.X,
+                origin.Y + work.Top + work.Height / 2 - at.Y);
+            button.AccessibilityObject.DoDefaultAction();
+            var bounds = label.Buttons.RectangleToScreen(label.Buttons.ClientRectangle);
+            var menu = picker.DropDown;
+            Check(menu.Visible && menu.Left == button.PointToScreen(Point.Empty).X &&
+                (strip.AtBottom ? menu.Bottom == bounds.Top : menu.Top == bounds.Bottom),
+                "The shared page picker must open at the clicked group's + on the page-facing side of the strip. Dock bottom=" +
+                strip.AtBottom + ", visible " + menu.Visible + ", menu " + menu.Bounds + ", group " + bounds + ".");
+            button.AccessibilityObject.DoDefaultAction();
+            Check(!menu.Visible, "Activating the same group + again must dismiss its picker.");
+        }
+        finally { picker.HideDropDown(); strip.Host.Location = origin; }
     }
 
     internal static void CheckCollapsedNotebook(SessionStore store, bool reopen)
@@ -480,6 +506,12 @@ internal static class PrototypeTests
             if (!reopen)
             {
                 Check(label("Tools").Settings == null && atlas.Animation == null, "Groups must start without decoration.");
+                var pinned = label("Pinned");
+                ClickCaptionButton(pinned, pinned.NewTab);
+                var picker = strip.Items.OfType<PagePicker>().Single();
+                Check(pinned.Pin == null && picker.DropDown.Visible && PickerItem(picker, "b").Enabled,
+                    "Pinned must offer the full page picker and leave its pin position empty.");
+                picker.HideDropDown();
                 PickGroupEffect(label("Pinned"), "Flames");
                 Check(atlas.Animation == null && label("Pinned").Animation != null, "The Pinned gear changed another group.");
                 PickGroupEffect(label("Pinned"), "None");
@@ -524,8 +556,8 @@ internal static class PrototypeTests
                     "Closing the remembered tab must promote a remaining notebook tab without switching pages.");
                 // Hidden captions remove the disclosure, so expanding from the list must work too.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
-                Check(!atlas.Visible && !atlas.Column.Visible && atlas.ListButton.Available,
-                    "Hidden labels must release the button column and keep the collapsed pages accessible.");
+                Check(!atlas.Visible && !atlas.Buttons.Visible && atlas.ListButton.Available,
+                    "Hidden labels must release the button grid and keep the collapsed pages accessible.");
                 var effectMenu = strip.TabMenuFor((SavedTab)face().Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
@@ -565,7 +597,13 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
-            Check(combined.Settings.Top == combined.Pin.Bottom && combined.Animation.Kind == GroupEffect.FallingLeaves,
+            ClickCaptionButton(combined, combined.NewTab);
+            var combinedPicker = strip.Items.OfType<PagePicker>().Single();
+            Check(combinedPicker.DropDown.Visible && combinedPicker.QuickNote.Available && combinedPicker.KeepCurrent.Available,
+                "A combined group lost the shared new-tab commands.");
+            combinedPicker.HideDropDown();
+            Check(combined.Pin.Top == combined.NewTab.Bottom && combined.Pin.Left == combined.NewTab.Left &&
+                combined.Settings.Right == combined.NewTab.Left && combined.Animation.Kind == GroupEffect.FallingLeaves,
                 "Combining differently decorated notebooks must keep the destination's effect and gear.");
             PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
@@ -1002,7 +1040,13 @@ internal static class PrototypeTests
             source.DuringNavigation = strip.RefreshActive;
             foreach (int expected in new[] { 2, 3 })
             {
-                picker = ClickPicker(strip);
+                if (expected == 2)
+                {
+                    ClickCaptionButton(original.Group, original.Group.NewTab);
+                    Check(picker.DropDown.Visible && PickerItem(picker, "b").Text == "Workshop",
+                        "The group + must open the same all-notebooks picker as the right-hand +.");
+                }
+                else picker = ClickPicker(strip);
                 section = ExpandPickerItem(ExpandPickerItem(ExpandPickerItem(picker, "b"), "g"), "bs");
                 var rows = section.DropDownItems.OfType<PickerRow>().ToArray();
                 Check(rows.Select(row => row.PageDepth).SequenceEqual(new[] { 0, 1, 2, 1, 0, 1 }) &&
@@ -1028,9 +1072,10 @@ internal static class PrototypeTests
             LeftClickItem(ClickPicker(strip).KeepCurrent);
             Check(strip.TabCount == 3 && source.Current == "a/1" && source.NotesCreated == 0,
                 "Keeping the current page from the picker changed its existing tab.");
-            LeftClickItem(ClickPicker(strip).QuickNote);
+            ClickCaptionButton(original.Group, original.Group.NewTab);
+            LeftClickItem(picker.QuickNote);
             Check(strip.TabCount == 4 && source.NotesCreated == 1 && strip.HasTabFocus(source.Current),
-                "Selecting New Quick Note from the picker did not create and focus exactly one new note.");
+                "Selecting New Quick Note from a group's picker did not create and focus exactly one new note.");
             Console.WriteLine("PASS picker navigation, both levels of subpages, duplicate titles, selecting parents and opening a subpage with Enter.");
             CheckTools(strip, source);
             CheckToolVisibility(strip);
@@ -1390,9 +1435,11 @@ internal static class PrototypeTests
             arrow.PerformClick();
             Check(!strip.AtBottom && layout.StillReserved(top), "Bottom docking would have covered a pane beside the document.");
             pane.Hide();
+            CheckGroupPickerLocation(strip);
             arrow.PerformClick();
             Check(strip.AtBottom && strip.Host.Right == layout.RibbonBounds.Right && layout.DocumentBounds.Right == top.Right,
                 "A ribbon wider than the document lost its free right edge.");
+            CheckGroupPickerLocation(strip);
             arrow.PerformClick();
             Check(strip.Host.Bounds == top, "Returning to the top changed the document-width strip.");
         }
@@ -1435,8 +1482,8 @@ internal static class PrototypeTests
             foreach (var group in visible.GroupBy(t => t.Group))
             {
                 int pad = group.Key.GroupFill.IsEmpty ? 0 : 2 * HostChrome.Px(1, layout.Dpi);
-                Check(group.First().Bounds.Left + strip.Left - group.Key.Column.Right == 2 * HostChrome.Px(1, layout.Dpi) &&
-                    group.Key.Column.Left - strip.Left - group.Key.Left == pad && group.Key.Right - group.Last().Bounds.Right == pad,
+                Check(group.First().Bounds.Left + strip.Left - group.Key.Buttons.Right == 2 * HostChrome.Px(1, layout.Dpi) &&
+                    group.Key.Buttons.Left - strip.Left - group.Key.Left == pad && group.Key.Right - group.Last().Bounds.Right == pad,
                     "A partially visible group must keep its padding around the tabs still on the strip.");
             }
             frame.ClientSize = new Size(frame.ClientSize.Width + 32, frame.ClientSize.Height + 48);

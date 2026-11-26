@@ -10,6 +10,46 @@ using System.Xml.Linq;
 internal sealed class PagePicker : StripMenuButton
 {
     internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
+    private Rectangle? groupAnchor;
+    private bool openAbove;
+
+    internal void ShowFrom(Control button, bool above)
+    {
+        if (!Enabled) return;
+        var group = button.Parent;
+        var bounds = group.RectangleToScreen(new Rectangle(button.Left, 0, button.Width, group.Height));
+        if (DropDown.Visible)
+        {
+            bool sameButton = groupAnchor == bounds;
+            HideDropDown();
+            if (sameButton) return;
+        }
+        openAbove = above;
+        groupAnchor = bounds;
+        try { ShowDropDown(); }
+        finally { if (!DropDown.Visible) groupAnchor = null; }
+    }
+
+    protected override Point DropDownLocation
+    {
+        get
+        {
+            if (!groupAnchor.HasValue) return base.DropDownLocation;
+            var anchor = groupAnchor.Value;
+            var work = Screen.FromPoint(anchor.Location).WorkingArea;
+            var size = DropDown.GetPreferredSize(Size.Empty);
+            int below = work.Bottom - anchor.Bottom, above = anchor.Top - work.Top;
+            bool up = openAbove ? above >= size.Height || above >= below : below < size.Height && above > below;
+            return new Point(Math.Max(work.Left, Math.Min(anchor.Left, work.Right - size.Width)),
+                Math.Max(work.Top, Math.Min(up ? anchor.Top - size.Height : anchor.Bottom, work.Bottom - size.Height)));
+        }
+    }
+
+    protected override void OnDropDownClosed(EventArgs e)
+    {
+        groupAnchor = null;
+        base.OnDropDownClosed(e);
+    }
 
     internal PagePicker(IPages pages, Action<SavedPage> open, Action quickNote, Action keepCurrent)
     {

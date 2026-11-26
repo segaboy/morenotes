@@ -343,10 +343,10 @@ internal sealed class PageStrip : ToolStrip
         Host = new StripHost(frame, this);
         groupMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
             var control = groupMenu.SourceControl;
-            var column = control == null ? null : control.Parent as GroupButtonColumn;
+            var grid = control == null ? null : control.Parent as GroupButtonGrid;
             ClearMenu(groupMenu.Items);
-            args.Cancel = column == null || !Host.Enabled;
-            if (!args.Cancel) groupMenu.Items.Add(EffectMenu(column.Group.GroupKey));
+            args.Cancel = grid == null || !Host.Enabled;
+            if (!args.Cancel) groupMenu.Items.Add(EffectMenu(grid.Group.GroupKey));
         };
         effectTimer.Tick += delegate {
             if (NativeLayout.IsIconic(frame)) return;
@@ -357,7 +357,7 @@ internal sealed class PageStrip : ToolStrip
                 if (group.Visible)
                 {
                     group.Invalidate();
-                    group.Column.Invalidate(true);
+                    group.Buttons.Invalidate(true);
                 }
             }
         };
@@ -430,6 +430,10 @@ internal sealed class PageStrip : ToolStrip
             label.Collapse.Click += delegate { Perform(delegate { SetGroupCollapsed(label, !label.Collapsed); }); };
         if (label.Settings != null)
         {
+            label.NewTab.Enabled = add.Enabled;
+            label.NewTab.AccessibleName = add.AccessibleName;
+            notice.SetToolTip(label.NewTab, add.ToolTipText);
+            label.NewTab.Click += delegate { Perform(delegate { add.ShowFrom(label.NewTab, AtBottom); }); };
             label.Settings.ContextMenuStrip = groupMenu;
             label.Settings.Click += delegate { Perform(delegate {
                 groupMenu.Show(label.Settings, new Point(0, AtBottom ? 0 : label.Settings.Height),
@@ -437,17 +441,17 @@ internal sealed class PageStrip : ToolStrip
             }); };
         }
         Host.Captions.Controls.Add(label);
-        if (label.Column != null)
+        if (label.Buttons != null)
         {
-            Host.Controls.Add(label.Column);
-            label.Column.BringToFront();
+            Host.Controls.Add(label.Buttons);
+            label.Buttons.BringToFront();
         }
     }
     private NotebookTabLabel GroupAt(Point screen)
     {
         if (!WantsCaptionRow) return null;
-        var column = Host.GetChildAtPoint(Host.PointToClient(screen), GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) as GroupButtonColumn;
-        if (column != null) return column.Group.Pin == null ? null : column.Group;
+        var grid = Host.GetChildAtPoint(Host.PointToClient(screen), GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) as GroupButtonGrid;
+        if (grid != null) return grid.Group.Pin == null ? null : grid.Group;
         var point = Host.Captions.PointToClient(screen);
         var label = Host.Captions.GetChildAtPoint(point, GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) as NotebookTabLabel;
         if (label != null) return label.Pin == null ? null : label;
@@ -835,10 +839,10 @@ internal sealed class PageStrip : ToolStrip
             if (fill.IsEmpty && label.ListButton != null && !label.Collapsed) fill = appearance.Surface;
         }
         label.ForeColor = fill.IsEmpty ? appearance.Ink : appearance.NotebookInk(fill);
-        if (label.Column != null)
+        if (label.Buttons != null)
         {
-            label.Column.ForeColor = label.ForeColor;
-            label.Column.Invalidate(true);
+            label.Buttons.ForeColor = label.ForeColor;
+            label.Buttons.Invalidate(true);
         }
         if (label.ListButton != null)
         {
@@ -1364,23 +1368,23 @@ internal sealed class PageStrip : ToolStrip
         {
             var tabs = visible[label];
             var first = tabs.FirstOrDefault();
-            if (label.Column != null && (first == null || !WantsCaptionRow)) label.Column.Hide();
+            if (label.Buttons != null && (first == null || !WantsCaptionRow)) label.Buttons.Hide();
             if (first == null) { label.Hide(); continue; }
             int right = label.ListButton != null ? label.ListButton.Bounds.Right : tabs.Last().Bounds.Right;
             int pad = GroupEndPadding(label);
             int captionHeight = WantsCaptionRow ? Host.Captions.Height : 0;
-            int columnSpace = GroupColumnSpace(label);
-            int left = Math.Max(0, first.Bounds.Left - pad - columnSpace);
+            int buttonSpace = GroupButtonSpace(label);
+            int left = Math.Max(0, first.Bounds.Left - pad - buttonSpace);
             label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right + pad - left, Height + captionHeight);
             label.Dpi = appearance.Dpi;
             if (label.Animation != null) animatedGroups.Add(label);
             if (!WantsCaptionRow) { label.Hide(); continue; }
-            label.Align(first.Bounds.Left, right, captionHeight, appearance.Dpi, pad, columnSpace);
+            label.Align(first.Bounds.Left, right, captionHeight, appearance.Dpi, pad, buttonSpace);
             label.Show();
-            if (label.Column != null)
+            if (label.Buttons != null)
             {
-                label.Column.Place(Left + left + pad, Host.Padding.Top, label.EffectBounds.Height, appearance.Dpi);
-                label.Column.Show();
+                label.Buttons.Place(Left + left + pad, Host.Padding.Top, label.EffectBounds.Height, appearance.Dpi);
+                label.Buttons.Show();
             }
         }
         UpdateEffectTimer();
@@ -1398,9 +1402,9 @@ internal sealed class PageStrip : ToolStrip
     {
         return WantsCaptionRow && !label.GroupFill.IsEmpty ? TabMargin(appearance.Dpi).Horizontal : 0;
     }
-    private int GroupColumnSpace(NotebookTabLabel label)
+    private int GroupButtonSpace(NotebookTabLabel label)
     {
-        return WantsCaptionRow && label.Column != null ? GroupButtonColumn.ButtonWidth(appearance.Dpi) + TabMargin(appearance.Dpi).Horizontal : 0;
+        return WantsCaptionRow && label.Buttons != null ? GroupButtonGrid.GridWidth(appearance.Dpi) + TabMargin(appearance.Dpi).Horizontal : 0;
     }
     private void FitNotebookGroups()
     {
@@ -1444,7 +1448,7 @@ internal sealed class PageStrip : ToolStrip
         int space = DisplayRectangle.Width - options.TabWidth - toolsEndMargin - dividerWidth - ItemWidth(add) - commandWidth;
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
-        var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) + GroupColumnSpace(g.Key) +
+        var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) + GroupButtonSpace(g.Key) +
             (g.Key.ListButton == null ? 0 : g.Key.ListButton.TabWidth + margin.Horizontal));
         var tools = toolGroup.OfType<ToolButton>().Where(t => t.Available).ToArray();
         int toolsWidth = tools.Sum(tool => tool.TabWidth);
@@ -1470,8 +1474,9 @@ internal sealed class PageStrip : ToolStrip
         {
             if (compact)
             {
-                countWidth = TextRenderer.MeasureText(digits, Font).Width + HostChrome.Px(12, appearance.Dpi);
-                int pickerWidth = HostChrome.Px(24, appearance.Dpi);
+                // Compact mode shows only the count, with three logical pixels on either side.
+                countWidth = TextRenderer.MeasureText(digits, Font, Size.Empty, TextFormatFlags.NoPadding).Width + 2 * HostChrome.Px(3, appearance.Dpi);
+                int pickerWidth = HostChrome.Px(20, appearance.Dpi);
                 space += add.TabWidth - pickerWidth;
                 add.TabWidth = pickerWidth;
             }
@@ -1516,6 +1521,7 @@ internal sealed class PageStrip : ToolStrip
             .SequenceEqual(hiddenTabs.Select(t => ((SavedTab)t.Tag).Key))) MoreTabs.HideDropDown();
         if (hidden > 0)
         {
+            MoreTabs.ShowDropDownArrow = !compact;
             MoreTabs.TabWidth = countWidth;
             MoreTabs.Text = compact ? hidden.ToString() : hidden + " more";
             MoreTabs.AccessibleName = MoreTabs.ToolTipText = hidden + (hidden == 1 ? " more open tab" : " more open tabs");
@@ -1534,7 +1540,7 @@ internal sealed class PageStrip : ToolStrip
             }
             foreach (var tab in group)
             {
-                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupColumnSpace(group.Key) : 0), margin.Top,
+                tab.Margin = new Padding(margin.Left + (tab == first ? pad + GroupButtonSpace(group.Key) : 0), margin.Top,
                     margin.Right + (tab == last && list == null ? pad : 0), margin.Bottom);
                 tab.Overflow = ToolStripItemOverflow.Never;
                 tab.Available = visible.Contains(tab);

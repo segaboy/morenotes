@@ -119,29 +119,44 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal enum CaptionIcon { Pin, Collapse, Settings }
+internal enum CaptionIcon { Pin, Collapse, Settings, NewTab }
 
 // A sibling of the strip and caption row so all buttons have a single, uninterrupted hit target.
-internal sealed class GroupButtonColumn : Panel
+internal sealed class GroupButtonGrid : Panel
 {
     internal readonly NotebookTabLabel Group;
-    internal GroupButtonColumn(NotebookTabLabel group)
+    internal GroupButtonGrid(NotebookTabLabel group)
     {
         Group = group;
         TabStop = false;
         Visible = false;
     }
-    internal static int ButtonWidth(uint dpi) { return HostChrome.Px(18, dpi); }
+    internal static int GridWidth(uint dpi) { return 2 * HostChrome.Px(16, dpi); }
 
     internal void Place(int x, int y, int height, uint dpi)
     {
-        int width = ButtonWidth(dpi);
+        int width = GridWidth(dpi);
         Bounds = new Rectangle(x, y, width, height);
-        for (int i = 0; i < Controls.Count; i++)
-        {
-            int top = height * i / Controls.Count;
-            Controls[i].Bounds = new Rectangle(0, top, width, height * (i + 1) / Controls.Count - top);
-        }
+        int cell = width / 2, mid = height / 2;
+        Group.Settings.Bounds = new Rectangle(0, 0, cell, mid);
+        Group.NewTab.Bounds = new Rectangle(cell, 0, cell, mid);
+        if (Group.Collapse != null) Group.Collapse.Bounds = new Rectangle(0, mid, cell, height - mid);
+        if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, cell, height - mid);
+    }
+
+    // Continue the group's fill and effects through both buttons and unused cells.
+    internal void PaintBacking(Graphics graphics, Point offset)
+    {
+        graphics.Clear(Group.BackColor);
+        var state = graphics.Save();
+        graphics.TranslateTransform(Group.Parent.Left + Group.Left - Left - offset.X, -offset.Y);
+        Group.PaintBand(graphics, Height, 0);
+        graphics.Restore(state);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        PaintBacking(e.Graphics, Point.Empty);
     }
 }
 
@@ -159,19 +174,15 @@ internal sealed class NotebookCaptionButton : CheckBox
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         Cursor = Cursors.Hand;
-        AccessibleRole = icon == CaptionIcon.Settings ? AccessibleRole.ButtonMenu : AccessibleRole.CheckButton;
+        AccessibleRole = icon == CaptionIcon.Settings || icon == CaptionIcon.NewTab ? AccessibleRole.ButtonMenu : AccessibleRole.CheckButton;
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var column = (GroupButtonColumn)Parent;
-        var label = column.Group;
+        var grid = (GroupButtonGrid)Parent;
+        var label = grid.Group;
         var g = e.Graphics;
-        g.Clear(label.BackColor);
-        var saved = g.Save();
-        g.TranslateTransform(label.Parent.Left + label.Left - column.Left, -Top);
-        label.PaintBand(g, column.Height, 0);
-        g.Restore(saved);
+        grid.PaintBacking(g, Location);
 
         // Measure the letters once per caption/font. The line box also contains space
         // above the capitals and below the baseline that the pin should not fill.
@@ -191,10 +202,17 @@ internal sealed class NotebookCaptionButton : CheckBox
         }
         float scale = Math.Min((Width - 2) / 11f, Math.Min(Height - 3, captionInk.Height) / 13f);
         if (scale <= 0) return;
-        saved = g.Save();
+        var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform((Width - 1) / 2f, (Height - 1) / 2f);
         g.ScaleTransform(scale, scale);
+        if (icon == CaptionIcon.NewTab)
+        {
+            g.TranslateTransform(-8, -8);
+            using (var pen = new Pen(ForeColor, 1.6f)) TabRenderer.DrawPlus(g, pen);
+            g.Restore(saved);
+            return;
+        }
         if (icon == CaptionIcon.Settings)
         {
             g.TranslateTransform(-6, -6);
@@ -243,8 +261,8 @@ internal sealed class NotebookTabLabel : Label
     internal bool DropReady;
     internal string Representative;
     internal bool Pinned;
-    internal readonly NotebookCaptionButton Pin, Collapse, Settings;
-    internal readonly GroupButtonColumn Column;
+    internal readonly NotebookCaptionButton Pin, Collapse, Settings, NewTab;
+    internal readonly GroupButtonGrid Buttons;
     internal GroupAnimation Animation;
     // The group rectangle in strip coordinates includes the separate caption window.
     internal Rectangle EffectBounds { get; set; }
@@ -264,26 +282,28 @@ internal sealed class NotebookTabLabel : Label
         UseMnemonic = false;
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
         DoubleBuffered = true;
-        if (hasNotebookPin || canCollapse) Column = new GroupButtonColumn(this);
+        if (hasNotebookPin || canCollapse) Buttons = new GroupButtonGrid(this);
         if (hasNotebookPin)
         {
             Pin = new NotebookCaptionButton(CaptionIcon.Pin);
-            Column.Controls.Add(Pin);
+            Buttons.Controls.Add(Pin);
         }
         if (canCollapse)
         {
             Collapse = new NotebookCaptionButton(CaptionIcon.Collapse);
-            Column.Controls.Add(Collapse);
+            Buttons.Controls.Add(Collapse);
         }
         if (canCollapse || hasNotebookPin)
         {
             Settings = new NotebookCaptionButton(CaptionIcon.Settings);
-            Column.Controls.Add(Settings);
+            Buttons.Controls.Add(Settings);
+            NewTab = new NotebookCaptionButton(CaptionIcon.NewTab);
+            Buttons.Controls.Add(NewTab);
         }
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing && Column != null) Column.Dispose();
+        if (disposing && Buttons != null) Buttons.Dispose();
         base.Dispose(disposing);
     }
     internal void PaintBand(Graphics graphics, int height, int patternTop)
@@ -348,10 +368,10 @@ internal sealed class NotebookTabLabel : Label
         if (DropReady) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1), ForeColor, BackColor);
     }
 
-    internal void Align(int left, int right, int height, uint dpi, int endPadding = 0, int columnSpace = 0)
+    internal void Align(int left, int right, int height, uint dpi, int endPadding = 0, int buttonSpace = 0)
     {
         cornerRadius = TabRenderer.CornerRadius(dpi);
-        int bandLeft = Math.Max(0, left - endPadding - columnSpace);
+        int bandLeft = Math.Max(0, left - endPadding - buttonSpace);
         // The menu font leaves more space above its visible glyphs than below them.
         int inset = cornerRadius + left - bandLeft;
         Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
@@ -798,8 +818,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                         }
                         break;
                     case ToolIcon.NewTab:
-                        g.DrawLine(pen, 3, 8, 13, 8);
-                        g.DrawLine(pen, 8, 3, 8, 13);
+                        DrawPlus(g, pen);
                         break;
                     case ToolIcon.Back:
                     case ToolIcon.Forward:
@@ -832,6 +851,12 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         DrawFocus(e, ink);
     }
     private static readonly PointF[] GearOutline = MakeGearOutline();
+    internal static void DrawPlus(Graphics g, Pen pen)
+    {
+        g.DrawLine(pen, 3, 8, 13, 8);
+        g.DrawLine(pen, 8, 3, 8, 13);
+    }
+
     internal static void DrawGear(Graphics g, Pen pen)
     {
         g.DrawPolygon(pen, GearOutline);

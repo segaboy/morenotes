@@ -293,8 +293,8 @@ internal static class AppearanceTests
             var firstTab = grouped[0];
             int gap = grouped[1].Bounds.Left - firstTab.Bounds.Right;
             Check(firstTab.Group == grouped[1].Group && gap > 0 &&
-                firstTab.Bounds.Left + strip.Left - firstTab.Group.Column.Right == gap &&
-                firstTab.Group.Column.Left - strip.Left - firstTab.Group.Left == gap && firstTab.Group.Right - grouped[1].Bounds.Right == gap &&
+                firstTab.Bounds.Left + strip.Left - firstTab.Group.Buttons.Right == gap &&
+                firstTab.Group.Buttons.Left - strip.Left - firstTab.Group.Left == gap && firstTab.Group.Right - grouped[1].Bounds.Right == gap &&
                 image.GetPixel(firstTab.Bounds.Right, strip.Height / 2).ToArgb() == Color.FromArgb(0, 136, 240).ToArgb(),
                 "The colored band must leave exactly one inter-tab gap at each end of a two-tab group.");
         }
@@ -586,19 +586,19 @@ internal static class AppearanceTests
         var pin = label.Pin;
         var control = pin.Bounds;
         int difference = Math.Abs(ink.R - fill.R) + Math.Abs(ink.G - fill.G) + Math.Abs(ink.B - fill.B);
-        var column = label.Column;
-        var host = column.Parent;
-        Check(control.Top == 0 && control.Height == column.Height / column.Controls.Count && control.Width == HostChrome.Px(18, dpi),
-            "The pin lost its hit target at the top of the column.");
+        var grid = label.Buttons;
+        var host = grid.Parent;
+        Check(control.Bottom == grid.Height && control.Right == grid.Width && control.Top == grid.Height / 2 &&
+            control.Width == HostChrome.Px(16, dpi), "The pin lost its bottom-right hit target.");
         using (var band = new Bitmap(host.Width, host.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
             bool original = pin.Checked;
             try
             {
-                column.Hide();
+                grid.Hide();
                 host.DrawToBitmap(band, host.ClientRectangle);
-                column.Show();
+                grid.Show();
                 foreach (bool active in new[] { false, true })
                 {
                     pin.Checked = active;
@@ -608,7 +608,7 @@ internal static class AppearanceTests
                         for (int x = 0; x < pin.Width; x++)
                         {
                             Color pixel = pixels.GetPixel(x, y);
-                            Color background = band.GetPixel(column.Left + x, column.Top + y);
+                            Color background = band.GetPixel(grid.Left + pin.Left + x, grid.Top + pin.Top + y);
                             if (y == 0 || y == pin.Height - 1 || x <= 1 || x >= pin.Width - 2)
                             {
                                 Check(pixel.ToArgb() == background.ToArgb(), String.Format(
@@ -626,7 +626,7 @@ internal static class AppearanceTests
                         "Pin ink " + top + ".." + bottom + " must match " + label.Text + " ink " + textTop + ".." + textBottom + " at " + dpi + " DPI.");
                 }
             }
-            finally { pin.Checked = original; column.Show(); }
+            finally { pin.Checked = original; grid.Show(); }
         }
     }
     private static Bitmap CheckStrip(PageStrip strip, HostChrome chrome)
@@ -713,11 +713,13 @@ internal static class AppearanceTests
                     bool colored = !chrome.HighContrast && (pinned || label.Notebook != null && !label.Notebook.Color.IsEmpty);
                     int pad = colored ? 2 * edge : 0;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
-                        label.Font.Size < first.Font.Size && label.Column.Left == strip.Left + box.Left + pad &&
-                        label.Column.Top == strip.Host.Padding.Top && label.Column.Height == strip.Height + box.Height &&
-                        group.First().Bounds.Left + strip.Left - label.Column.Right == 2 * edge &&
-                        (label.Pin == null ? label.Collapse.Top == 0 : label.Pin.Top == 0 && label.Collapse.Top == label.Pin.Bottom) &&
-                        label.Settings.Top == label.Collapse.Bottom && label.Settings.Bottom == label.Column.Height &&
+                        label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left + pad &&
+                        label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
+                        group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
+                        label.Settings.Location == Point.Empty && label.NewTab.Top == 0 && label.NewTab.Left == label.Settings.Right &&
+                        label.Collapse.Left == 0 && label.Collapse.Top == label.Settings.Bottom && label.Collapse.Bottom == label.Buttons.Height &&
+                        (pinned ? label.Pin == null && label.Buttons.GetChildAtPoint(new Point(label.NewTab.Left + 1, label.Collapse.Top + 1)) == null :
+                         label.Pin.Left == label.NewTab.Left && label.Pin.Top == label.Collapse.Top && label.Pin.Bottom == label.Buttons.Height) &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&
