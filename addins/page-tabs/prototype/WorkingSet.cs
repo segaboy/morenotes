@@ -84,7 +84,8 @@ internal sealed class WorkingSet
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
-    internal readonly HashSet<string> CollapsedNotebooks = new HashSet<string>(StringComparer.Ordinal);
+    // A null tab key is valid for a notebook collapsed by an earlier version.
+    internal readonly Dictionary<string, string> CollapsedNotebooks = new Dictionary<string, string>(StringComparer.Ordinal);
     internal string Revision;
     internal readonly HashSet<string> HiddenTools = new HashSet<string>(StringComparer.Ordinal);
     internal SavedPage HomePage;
@@ -146,11 +147,31 @@ internal sealed class WorkingSet
         return CombinedGroups.Find(group => group.Books.Contains(book));
     }
 
-    internal bool SetNotebookCollapsed(string key, bool collapsed)
+    internal bool SetNotebookCollapsed(string key, bool collapsed, string selected = null)
     {
         if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, KnownNotebooks());
         if (!GroupByNotebook || GroupFor(key) != null) return false;
-        return collapsed ? CollapsedNotebooks.Add(key) : CollapsedNotebooks.Remove(key);
+        if (!collapsed) return CollapsedNotebooks.Remove(key);
+        if (CollapsedNotebooks.ContainsKey(key)) return false;
+        CollapsedNotebooks.Add(key, selected);
+        return true;
+    }
+
+    internal bool RememberGroupSelection(string tabKey)
+    {
+        var tab = Tabs.Find(t => t.Key == tabKey);
+        if (!GroupByNotebook || tab == null || tab.Pinned) return false;
+        string book = BookFor(tab, KnownNotebooks()).GroupKey;
+        var combined = GroupFor(book);
+        bool changed = combined != null && combined.SelectedTab != tabKey;
+        if (changed) combined.SelectedTab = tabKey;
+        string previous;
+        if (CollapsedNotebooks.TryGetValue(book, out previous) && previous != tabKey)
+        {
+            CollapsedNotebooks[book] = tabKey;
+            changed = true;
+        }
+        return changed;
     }
 
     internal bool Combine(string destination, string source, string active)
@@ -228,12 +249,14 @@ internal sealed class WorkingSet
     internal void ResolveNotebookPins()
     {
         // Older tabs can supply just a notebook name until OneNote identifies the page.
-        if (!PinnedNotebookKeys.Concat(CollapsedNotebooks).Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
+        if (!PinnedNotebookKeys.Concat(CollapsedNotebooks.Keys).Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
         var known = KnownNotebooks();
-        foreach (string key in CollapsedNotebooks.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
+        foreach (string key in CollapsedNotebooks.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
         {
+            string resolved = ResolveNamedPin(key, known);
+            if (key == resolved) continue;
+            if (!CollapsedNotebooks.ContainsKey(resolved)) CollapsedNotebooks[resolved] = CollapsedNotebooks[key];
             CollapsedNotebooks.Remove(key);
-            CollapsedNotebooks.Add(ResolveNamedPin(key, known));
         }
         foreach (var group in CombinedGroups)
         {
@@ -347,7 +370,7 @@ internal sealed class SessionStore
             foreach (var element in options.Elements("collapsedNotebook"))
             {
                 string key = (string)element.Attribute("key");
-                if (!String.IsNullOrEmpty(key)) state.CollapsedNotebooks.Add(key);
+                if (!String.IsNullOrEmpty(key)) state.CollapsedNotebooks[key] = (string)element.Attribute("selected");
             }
             foreach (var element in options.Elements("combinedGroup"))
             {
@@ -433,8 +456,9 @@ internal sealed class SessionStore
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
                     state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
-                    state.CollapsedNotebooks.OrderBy(key => key, StringComparer.Ordinal)
-                        .Select(key => new XElement("collapsedNotebook", new XAttribute("key", key))),
+                    state.CollapsedNotebooks.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                        .Select(pair => new XElement("collapsedNotebook", new XAttribute("key", pair.Key),
+                            pair.Value == null ? null : new XAttribute("selected", pair.Value))),
                     state.CombinedGroups.Select(g => new XElement("combinedGroup", new XAttribute("key", g.Key),
                         g.SelectedTab == null ? null : new XAttribute("selected", g.SelectedTab),
                         g.Books.Select(book => new XElement("book", new XAttribute("key", book))))),

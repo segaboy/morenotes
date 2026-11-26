@@ -99,7 +99,7 @@ Click the outlined pushpin at the left of a notebook label to pin the entire gro
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. If labels are hidden or a group is in the overflow menu, right-click one of its regular tabs and choose **Pin notebook group** or **Unpin notebook group**. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 
-Click the small chevron beside an individual notebook's pin to collapse its page tabs into one list button. Click the chevron again to expand them in their original order. The list shows each page beside its section name, with the same colored edge as its tab. A checkmark and bold title identify the current page. Picking a page keeps the notebook collapsed. When labels are hidden, choose **Expand notebook tabs** from the list. MoreTabs remembers which notebooks are collapsed across restarts.
+Click the small chevron beside an individual notebook's pin to show just its selected page tab and a separate list button immediately to the right. The list shows each page beside its section name, with the same colored edge as its tab. A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the notebook collapsed. MoreTabs remembers that tab when you switch notebooks or restart. Click the chevron again to expand the tabs in their original order. When labels are hidden, choose **Expand notebook tabs** from the list.
 
 ![A collapsed Open Studio notebook with its page list open beside the expanded Workshop notebook](media/collapsed-notebook.png)
 

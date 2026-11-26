@@ -135,6 +135,10 @@ internal static class AppearanceTests
         var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
         command.PerformClick();
         var list = label.ListButton;
+        Check(active.Available && active.Width > 0 && list.Available && list.Bounds.Top == active.Bounds.Top &&
+            list.Height == active.Height && list.Width == HostChrome.Px(30, ((TabRenderer)strip.Renderer).Dpi) &&
+            list.Bounds.Left == active.Bounds.Right + active.Margin.Right + list.Margin.Left,
+            "A collapsed group must show the active page and a separate list tab immediately to its right.");
         list.ShowDropDown();
         try
         {

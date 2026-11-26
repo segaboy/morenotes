@@ -433,7 +433,7 @@ internal static class PrototypeTests
     internal static void CheckCollapsedNotebook(SessionStore store, bool reopen)
     {
         var pages = new TestPages();
-        pages.Navigate("a/1");
+        pages.Navigate(reopen ? "b/1" : "a/1");
         string[] keys = { "a/1", "duplicate", "a/2", "b/1", "pinned" };
         if (!reopen)
             store.Change(s => {
@@ -450,16 +450,24 @@ internal static class PrototypeTests
         {
             frame.Show();
             strip.Attach(new Rectangle(0, 0, 1200, HostChrome.StripHeight(96)));
-            strip.RestoreOrSeed("a/1");
+            strip.RestoreOrSeed(pages.Current);
             Func<string, NotebookTabLabel> label = name => strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == name);
             var atlas = label("Atlas");
             if (!reopen) ClickDisclosure(atlas);
+            Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == atlas && t.Available);
+            string expected = reopen ? "duplicate" : "a/1";
+            var visible = strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key);
             Check(atlas.Collapsed && atlas.ListButton.Available && atlas.Visible && !strip.MoreTabs.Available &&
-                strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key).SequenceEqual(new[] {"pinned", "b/1"}) &&
-                label("Tools").Collapse == null && label("Pinned").Collapse == null && strip.ActiveTabKey == "a/1" &&
+                face().Bounds.Right + face().Margin.Right + atlas.ListButton.Margin.Left == atlas.ListButton.Bounds.Left &&
+                label("Tools").Collapse == null && label("Pinned").Collapse == null && strip.ActiveTabKey == pages.Current &&
                 store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Collapsing changed a tab, misplaced the list, or affected another group.");
+            Check(((SavedTab)face().Tag).Key == expected && visible.SequenceEqual(reopen ? new[] {"pinned", "b/1", expected} :
+                new[] {"pinned", expected, "b/1"}), "Expected notebook representative " + expected + " among visible tabs: " + String.Join(", ", visible));
             if (reopen)
             {
+                strip.CloseTab((SavedTab)face().Tag);
+                Check(((SavedTab)face().Tag).Key == "a/1" && atlas.ListButton.Available && strip.ActiveTabKey == "b/1",
+                    "Closing the remembered tab must promote a remaining notebook tab without switching pages.");
                 // Hidden captions remove the disclosure, so expanding from the list must work too.
                 ((ToolStripDropDownButton)strip.Items[1]).DropDownItems[1].PerformClick();
                 Check(!atlas.Visible && atlas.ListButton.Available, "Hiding labels hid the collapsed pages.");
@@ -476,12 +484,15 @@ internal static class PrototypeTests
                 (string)rows.Single(r => r.Checked).Tag == "a/1", "The list lost the selected tab, a duplicate, or the original order.");
             rows[1].PerformClick();
             atlas.ListButton.HideDropDown();
-            Check(strip.ActiveTabKey == "duplicate" && atlas.Collapsed, "Picking a duplicate tab changed its identity or expanded the group.");
+            Check(strip.ActiveTabKey == "duplicate" && atlas.Collapsed && ((SavedTab)face().Tag).Key == "duplicate" && face().Checked,
+                "The chosen tab must replace the visible page tab in the collapsed group.");
             strip.FocusPageTabs(IntPtr.Zero);
-            Check(atlas.ListButton.Selected, "Keyboard focus skipped the collapsed notebook list.");
+            Check(face().Selected, "Keyboard focus skipped the visible page tab.");
             ClickNotebookPin(atlas);
             Check(atlas.Pin.Checked && atlas.Collapsed, "Pinning expanded the notebook.");
             strip.ClickTab("b/1");
+            Check(((SavedTab)face().Tag).Key == "duplicate" && !face().Checked,
+                "Switching notebooks lost the collapsed group's last selected page tab.");
             strip.Host.Width = 230;
             strip.MoreTabs.ShowDropDown();
             Check(!atlas.ListButton.Available && strip.MoreTabs.DropDownItems.OfType<PageTabButton>()

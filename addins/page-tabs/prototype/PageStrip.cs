@@ -1137,7 +1137,7 @@ internal sealed class PageStrip : ToolStrip
                 string caption = pinned ? "Pinned" : label.Notebook == null ? "" : String.Join(" / ", label.Books.Select(b => b.Name));
                 if (label.Collapse != null)
                 {
-                    label.Collapse.Checked = state.CollapsedNotebooks.Contains(group.Key);
+                    label.Collapse.Checked = state.CollapsedNotebooks.ContainsKey(group.Key);
                     string action = (label.Collapsed ? "Expand " : "Collapse ") + caption + " tabs";
                     if (label.Collapse.AccessibleName != action)
                     {
@@ -1147,7 +1147,7 @@ internal sealed class PageStrip : ToolStrip
                 }
                 if (combined != null || label.Collapsed)
                 {
-                    label.Representative = combined == null ? null : combined.SelectedTab;
+                    label.Representative = combined == null ? state.CollapsedNotebooks[group.Key] : combined.SelectedTab;
                     if (label.ListButton == null)
                     {
                         label.ListButton = new GroupListButton { Tag = label };
@@ -1250,8 +1250,7 @@ internal sealed class PageStrip : ToolStrip
         foreach (var label in labels.Values)
         {
             var tabs = visible[label];
-            ToolStripItem first = label.Collapsed && label.ListButton != null && label.ListButton.Available &&
-                label.ListButton.Placement == ToolStripItemPlacement.Main ? (ToolStripItem)label.ListButton : tabs.FirstOrDefault();
+            var first = tabs.FirstOrDefault();
             if (first == null || !WantsCaptionRow) { label.Hide(); continue; }
             int right = label.ListButton != null ? label.ListButton.Bounds.Right : tabs.Last().Bounds.Right;
             label.Align(first.Bounds.Left, right, Host.Captions.Height, appearance.Dpi, GroupEndPadding(label));
@@ -1277,11 +1276,11 @@ internal sealed class PageStrip : ToolStrip
             if (label.ListButton == null) { tabs.AddRange(group); continue; }
             var face = group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == activeKey) ??
                 group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == label.Representative) ?? group.First();
-            if (WantsCaptionRow && !label.Collapsed)
+            if (WantsCaptionRow)
             {
                 int bookWidth = label.Books.Max(b => TextRenderer.MeasureText(b.Name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
                 face.CaptionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), label.Books.Length * (bookWidth + HostChrome.Px(8, appearance.Dpi))
-                    + HostChrome.Px(28, appearance.Dpi) - label.ListButton.TabWidth);
+                    + HostChrome.Px(label.Collapse == null ? 28 : 43, appearance.Dpi) - label.ListButton.TabWidth);
             }
             tabs.Add(face);
             foreach (var tab in group.Where(t => t != face)) tab.Available = false;
@@ -1307,12 +1306,10 @@ internal sealed class PageStrip : ToolStrip
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
         var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) +
-            (g.Key.ListButton == null || g.Key.Collapsed ? 0 : g.Key.ListButton.TabWidth + margin.Horizontal));
+            (g.Key.ListButton == null ? 0 : g.Key.ListButton.TabWidth + margin.Horizontal));
         var tools = toolGroup.OfType<ToolButton>().Where(t => t.Available).ToArray();
         int toolsWidth = tools.Sum(tool => tool.TabWidth);
-        // A collapsed notebook spends its one layout slot on the list button. Its
-        // active page still supplies the priority when the strip runs out of room.
-        var preferred = tabs.ToDictionary(t => t, t => t.Group.Collapsed ? CollapsedListWidth(t.Group) : t.StripSize(Size.Empty).Width);
+        var preferred = tabs.ToDictionary(t => t, t => t.StripSize(Size.Empty).Width);
         int readable = HostChrome.Px(104, appearance.Dpi);
         int minimumTotal = preferred.Values.Sum(w => Math.Min(w, readable) + margin.Horizontal) + groupWidths.Values.Sum();
         // Size for the largest possible count so crossing 9/10 hidden tabs never oscillates on resize.
@@ -1388,24 +1385,17 @@ internal sealed class PageStrip : ToolStrip
             if (list != null)
             {
                 list.Available = first != null;
-                if (group.Key.Collapsed && first != null) list.TabWidth = first.WidthLimit;
-                list.Margin = new Padding(margin.Left + (group.Key.Collapsed ? pad : 0), margin.Top, margin.Right + pad, margin.Bottom);
+                list.Margin = new Padding(margin.Left, margin.Top, margin.Right + pad, margin.Bottom);
             }
             foreach (var tab in group)
             {
                 tab.Margin = new Padding(margin.Left + (tab == first ? pad : 0), margin.Top,
                     margin.Right + (tab == last && list == null ? pad : 0), margin.Bottom);
                 tab.Overflow = ToolStripItemOverflow.Never;
-                tab.Available = visible.Contains(tab) && !group.Key.Collapsed;
+                tab.Available = visible.Contains(tab);
             }
         }
         foreach (var label in labels.Values) label.Divider.Available = showDividers && visibleGroups.Contains(label);
-    }
-    private int CollapsedListWidth(NotebookTabLabel label)
-    {
-        if (!WantsCaptionRow) return HostChrome.Px(30, appearance.Dpi);
-        int textWidth = TextRenderer.MeasureText(label.Text, label.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
-        return Math.Min(HostChrome.Px(184, appearance.Dpi), textWidth + HostChrome.Px(53, appearance.Dpi));
     }
     private void BuildGroupMenu(NotebookTabLabel label)
     {
@@ -1449,7 +1439,11 @@ internal sealed class PageStrip : ToolStrip
     }
     private void SetNotebookCollapsed(string key, bool collapsed)
     {
-        ApplyState(store.Change(s => s.SetNotebookCollapsed(key, collapsed)));
+        NotebookTabLabel label;
+        string selected = labels.TryGetValue("r:" + key, out label) ? label.Representative : null;
+        PageTabButton active;
+        if (activeKey != null && buttons.TryGetValue(activeKey, out active) && active.Group == label) selected = activeKey;
+        ApplyState(store.Change(s => s.SetNotebookCollapsed(key, collapsed, selected)));
     }
     private void AddSeparateCommand(ToolStripItemCollection menu, string key)
     {
@@ -1718,24 +1712,17 @@ internal sealed class PageStrip : ToolStrip
         string selectedKey = activeTab == null ? null : activeTab.Key;
         bool selectionChanged = moved || selectedKey != activeKey;
         activeKey = selectedKey;
-        if (selectionChanged && activeTab != null && !activeTab.Pinned && state.GroupByNotebook && state.CombinedGroups.Count > 0)
-        {
-            var book = WorkingSet.BookFor(activeTab, state.KnownNotebooks());
-            var group = state.GroupFor(book.GroupKey);
-            if (group != null && group.SelectedTab != activeKey)
-                ApplyState(store.Change(s => {
-                    var current = s.Tabs.Find(t => t.Key == selectedKey && !t.Pinned);
-                    if (current == null) return false;
-                    var saved = s.GroupFor(WorkingSet.BookFor(current, s.KnownNotebooks()).GroupKey);
-                    if (saved == null || saved.SelectedTab == selectedKey) return false;
-                    saved.SelectedTab = selectedKey;
-                    return true;
-                }));
-        }
         displayedPage = visible;
         if (moved) nextCaptionCheck = DateTime.MinValue;
         if (activeTab != null) RefreshCaption(activeTab, id);
         RefreshSectionColors(id, selectionChanged);
+        PageTabButton current;
+        if (selectionChanged && selectedKey != null && buttons.TryGetValue(selectedKey, out current) && current.Group.Pin != null)
+        {
+            var group = current.Group;
+            if (group.ListButton == null) group.Representative = selectedKey;
+            else ApplyState(store.Change(s => s.RememberGroupSelection(selectedKey)));
+        }
         foreach (var entry in buttons)
         {
             bool active = entry.Key == activeKey;
