@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 
 internal class StripMenuButton : ToolStripDropDownButton
@@ -41,15 +42,33 @@ internal sealed class BookmarkButton : StripMenuButton
 
 internal sealed class GroupListButton : StripMenuButton
 {
+    internal PageTabButton[][] MenuSections = new PageTabButton[0][];
+    internal PageTabButton[] Previews { get; private set; }
+    internal int IconWidth { get; private set; }
+    internal Rectangle IconBounds { get { return new Rectangle(Bounds.Right - IconWidth, Bounds.Top, IconWidth, Height); } }
     internal PageTabButton FrontTab { get; private set; }
     private Color lastFace;
-    internal void SetFrontTab(PageTabButton page)
+    internal int FitPreviews(PageTabButton page, int iconWidth, int spareWidth)
     {
-        if (FrontTab == page) return;
-        if (FrontTab != null && !FrontTab.IsDisposed) FrontTab.Invalidate();
-        FrontTab = page;
-        if (page != null) page.Invalidate();
+        var hidden = MenuSections.SelectMany(section => section).Where(tab => tab != page).Take(2).ToArray();
+        var front = hidden.Length == 0 ? null : page;
+        int count = Math.Min(hidden.Length, Math.Max(0, spareWidth) / iconWidth);
+        if (count != hidden.Length) Array.Resize(ref hidden, count);
+        if (front != FrontTab || iconWidth != IconWidth || !hidden.SequenceEqual(Previews))
+        {
+            if (FrontTab != null && !FrontTab.IsDisposed) FrontTab.Invalidate();
+            FrontTab = front;
+            IconWidth = iconWidth;
+            Previews = hidden;
+            TabWidth = (1 + count) * iconWidth;
+            InvalidateStack();
+        }
+        return count * iconWidth;
+    }
+    internal void InvalidateStack()
+    {
         Invalidate();
+        if (FrontTab != null) FrontTab.Invalidate();
     }
     protected override Point DropDownLocation
     {
@@ -57,8 +76,9 @@ internal sealed class GroupListButton : StripMenuButton
         {
             var group = (NotebookTabLabel)Tag;
             var strip = Owner as PageStrip;
-            if (strip == null || !group.Visible) return base.DropDownLocation;
-            var anchor = new Rectangle(Bounds.Left, group.EffectBounds.Top, Width, group.EffectBounds.Height);
+            if (strip == null) return base.DropDownLocation;
+            var anchor = IconBounds;
+            if (group.Visible) { anchor.Y = group.EffectBounds.Top; anchor.Height = group.EffectBounds.Height; }
             return MenuLocation(strip.RectangleToScreen(anchor), strip.AtBottom);
         }
     }
@@ -66,17 +86,19 @@ internal sealed class GroupListButton : StripMenuButton
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
-        if (FrontTab == null || palette == null) return;
+        if (FrontTab == null || Previews.Length != 0 || Owner == null) return;
+        // In a narrow row the list icon itself can still show through the page's curved corner.
+        var palette = Owner.Renderer as TabRenderer;
+        if (palette == null) return;
         Color face = palette.Background(this);
-        if (face == lastFace) return;
+        if (lastFace == face) return;
         lastFace = face;
-        // Hover and press also change the sliver visible behind the front page's curved edge.
         FrontTab.Invalidate();
     }
 
     internal GroupListButton()
     {
+        Previews = new PageTabButton[0];
         ShowDropDownArrow = false;
         DisplayStyle = ToolStripItemDisplayStyle.None;
         Overflow = ToolStripItemOverflow.Never;
@@ -116,6 +138,14 @@ internal sealed class PageTabButton : ToolStripButton
     internal int WidthLimit;
     internal int CaptionWidth;
     internal Color SectionColor { get; set; }
+    internal Color GroupSectionColor
+    {
+        get
+        {
+            var tab = (SavedTab)Tag;
+            return SectionColor.IsEmpty && tab.Page.Location != null ? tab.Page.Location.SectionColor : SectionColor;
+        }
+    }
     internal string SectionName
     {
         get
@@ -679,8 +709,10 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (e.ToolStrip is PageStrip && e.ToolStrip.ContainsFocus && e.Item.Selected)
         {
             int inset = HostChrome.Px(3, Dpi);
+            var list = e.Item as GroupListButton;
+            int width = list == null ? e.Item.Width : list.IconWidth;
             using (var pen = new Pen(color) { DashStyle = DashStyle.Dot })
-                e.Graphics.DrawRectangle(pen, inset, inset, Math.Max(1, e.Item.Width - 2 * inset - 1), Math.Max(1, e.Item.Height - 2 * inset - 1));
+                e.Graphics.DrawRectangle(pen, e.Item.Width - width + inset, inset, Math.Max(1, width - 2 * inset - 1), Math.Max(1, e.Item.Height - 2 * inset - 1));
         }
     }
     protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
@@ -778,10 +810,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? Tab : page != null ? face : Color.Empty);
             if (page != null)
             {
-                e.Graphics.SmoothingMode = SmoothingMode.None;
-                int stripe = HostChrome.Px(3, Dpi);
-                using (var marker = new SolidBrush(MarkerFor(page)))
-                    e.Graphics.FillRectangle(marker, 0, bottom ? h - stripe : 0, w, stripe);
+                PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
                 if (ShowThemeIcon(page))
                 {
                     if (sprites != null)
@@ -824,13 +853,29 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     }
     private void PaintListTab(Graphics g, GroupListButton list, int seam, bool bottom)
     {
-        // Both items draw their own slice of this tab. Their mouse targets meet at the seam.
+        // Draw back to front so each curved corner reveals the tab immediately behind it.
+        // The page and list items each paint the slice inside their own mouse target.
         int overlap = list.FrontTab == null ? 0 : CornerRadius(Dpi);
-        Color face = Background(list);
-        var saved = g.Save();
-        g.TranslateTransform(seam - overlap, 0);
-        PaintTabFace(g, list.Width + overlap, list.Height, bottom, false, face, face);
-        g.Restore(saved);
+        int width = list.IconWidth + overlap;
+        int back = seam == 0 ? list.Previews.Length : 0;
+        for (int i = back; i >= 0; i--)
+        {
+            var page = i < list.Previews.Length ? list.Previews[i] : null;
+            Color face = page == null ? Background(list) : PageFill(page.GroupSectionColor, page.SectionName, false, false, false);
+            var saved = g.Save();
+            g.TranslateTransform(seam + i * list.IconWidth - overlap, 0);
+            PaintTabFace(g, width, list.Height, bottom, false, face, face);
+            if (page != null)
+                PaintStripe(g, width, list.Height, bottom, contrast ? Ink : SectionFill(page.GroupSectionColor, page.SectionName));
+            g.Restore(saved);
+        }
+    }
+    private void PaintStripe(Graphics g, int width, int height, bool bottom, Color color)
+    {
+        g.SmoothingMode = SmoothingMode.None;
+        int stripe = HostChrome.Px(3, Dpi);
+        using (var marker = new SolidBrush(color))
+            g.FillRectangle(marker, 0, bottom ? height - stripe : 0, width, stripe);
     }
     private void PaintCommand(ToolStripItemRenderEventArgs e)
     {
@@ -891,6 +936,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         try
         {
             int left = (e.Item.Width - size) / 2;
+            var list = e.Item as GroupListButton;
+            if (list != null) left = list.Width - list.IconWidth + (list.IconWidth - size) / 2;
             var strip = e.ToolStrip as PageStrip;
             if (icon == ToolIcon.Settings && strip != null && e.Item.Bounds.Left == strip.MenuTabBounds.Left)
                 left = Math.Max(0, strip.LeadingToolInset - HostChrome.Px(1, Dpi));

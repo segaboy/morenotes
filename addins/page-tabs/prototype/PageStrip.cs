@@ -1251,8 +1251,9 @@ internal sealed class PageStrip : ToolStrip
                 }
                 label.TextAlign = state.LabelAlignment;
                 label.GroupKey = pinned ? WorkingSet.PinnedGroupKey : group.Key;
-                label.Books = group.GroupBy(entry => entry.Book.GroupKey).Select(g => g.First().Book)
-                    .OrderBy(book => combined == null ? 0 : combined.Books.IndexOf(book.GroupKey)).ToArray();
+                var byNotebook = group.GroupBy(entry => entry.Book.GroupKey)
+                    .OrderBy(g => combined == null ? 0 : combined.Books.IndexOf(g.Key)).ToArray();
+                label.Books = byNotebook.Select(g => g.First().Book).ToArray();
                 label.Notebook = !pinned && state.GroupByNotebook ? label.Books[0] : null;
                 string caption = pinned ? "Pinned" : label.Notebook == null ? "" : String.Join(" / ", label.Books.Select(b => b.Name));
                 if (label.Settings != null && label.Text != caption)
@@ -1278,6 +1279,9 @@ internal sealed class PageStrip : ToolStrip
                         label.ListButton = new GroupListButton { Tag = label };
                         label.ListButton.DropDownOpening += delegate { Perform(delegate { BuildGroupMenu(label); }); };
                     }
+                    // The menu and its previews use the same page slots and notebook order.
+                    label.ListButton.MenuSections = pinned ? new[] { group.Select(e => buttons[e.Tab.Key]).ToArray() } :
+                        byNotebook.Select(g => g.Select(e => buttons[e.Tab.Key]).ToArray()).ToArray();
                     label.ListButton.AccessibleName = label.ListButton.ToolTipText = "Choose a tab from " + caption;
                 }
                 else if (label.ListButton != null)
@@ -1434,22 +1438,21 @@ internal sealed class PageStrip : ToolStrip
     {
         var all = Items.OfType<PageTabButton>().Where(t => t.Group != null).ToList();
         var tabs = new List<PageTabButton>();
+        int iconWidth = HostChrome.Px(20, appearance.Dpi);
         foreach (var group in all.GroupBy(t => t.Group))
         {
             foreach (var tab in group) { tab.WidthLimit = 0; tab.CaptionWidth = 0; }
             var label = group.Key;
             if (label.ListButton == null) { tabs.AddRange(group); continue; }
-            label.ListButton.TabWidth = HostChrome.Px(20, appearance.Dpi);
             var face = group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == activeKey) ??
                 group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == label.Representative) ?? group.First();
-            label.ListButton.SetFrontTab(group.Count() > 1 ? face : null);
             if (WantsCaptionRow)
             {
                 var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
                 int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
                 int captionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
                     + TabRenderer.CornerRadius(appearance.Dpi));
-                face.CaptionWidth = Math.Max(0, captionWidth - label.ListButton.TabWidth);
+                face.CaptionWidth = Math.Max(0, captionWidth - iconWidth);
             }
             tabs.Add(face);
             foreach (var tab in group.Where(t => t != face)) tab.Available = false;
@@ -1476,7 +1479,7 @@ internal sealed class PageStrip : ToolStrip
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
         var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) + GroupButtonSpace(g.Key) +
-            (g.Key.ListButton == null ? 0 : g.Key.ListButton.TabWidth));
+            (g.Key.ListButton == null ? 0 : iconWidth));
         var tools = toolGroup.OfType<ToolButton>().Where(t => t.Available).ToArray();
         int toolsWidth = tools.Sum(tool => tool.TabWidth);
         var preferred = tabs.ToDictionary(t => t, t => t.StripSize(Size.Empty).Width);
@@ -1529,6 +1532,10 @@ internal sealed class PageStrip : ToolStrip
             space -= width + overhead;
         }
         if (needsMenu && visible.Count == tabs.Count) space += countWidth + margin.Horizontal;
+        // Preserve the readable page tabs and their menus first. Only spend spare width on previews.
+        foreach (var face in tabs.Where(t => visible.Contains(t) && t.Group.ListButton != null)
+            .OrderByDescending(t => ((SavedTab)t.Tag).Key == activeKey))
+            space -= face.Group.ListButton.FitPreviews(face, iconWidth, space);
         // Restore width evenly to the visible titles, stopping at each title's natural width.
         var growing = tabs.Where(t => visible.Contains(t) && t.WidthLimit < preferred[t]).ToList();
         while (space > 0 && growing.Count > 0)
@@ -1584,20 +1591,11 @@ internal sealed class PageStrip : ToolStrip
         popup.Font = tabFont;
         var menu = label.ListButton.DropDownItems;
         ClearMenu(menu);
-        if (label.Pinned)
+        var sections = label.ListButton.MenuSections;
+        for (int i = 0; i < sections.Length; i++)
         {
-            menu.Add(new BookmarkHeader(label.Text, label.GroupFill));
-            foreach (var tab in state.Tabs.Where(t => t.Pinned)) AddGroupPage(menu, tab);
-        }
-        else
-        {
-            var known = state.KnownNotebooks();
-            var tabs = state.Tabs.Where(t => !t.Pinned).ToLookup(t => WorkingSet.BookFor(t, known).GroupKey);
-            foreach (var book in label.Books)
-            {
-                menu.Add(NotebookHeading(book));
-                foreach (var tab in tabs[book.GroupKey]) AddGroupPage(menu, tab);
-            }
+            menu.Add(label.Pinned ? new BookmarkHeader(label.Text, label.GroupFill) : NotebookHeading(label.Books[i]));
+            foreach (var page in sections[i]) AddGroupPage(menu, page);
         }
         string groupKey = label.GroupKey;
         menu.Add(new ToolStripSeparator());
@@ -1611,12 +1609,11 @@ internal sealed class PageStrip : ToolStrip
         Color fill = state.ThemesEnabled ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
         return new BookmarkHeader(book.Name, fill, book);
     }
-    private void AddGroupPage(ToolStripItemCollection menu, SavedTab tab)
+    private void AddGroupPage(ToolStripItemCollection menu, PageTabButton button)
     {
-        Color accent = buttons[tab.Key].SectionColor;
-        if (accent.IsEmpty && tab.Page.Location != null) accent = tab.Page.Location.SectionColor;
+        var tab = (SavedTab)button.Tag;
         bool current = tab.Key == activeKey;
-        var row = new PageMenuRow(tab.Page, tab.Page.Location, accent, current, current ? selectedTabFont : tabFont,
+        var row = new PageMenuRow(tab.Page, tab.Page.Location, button.GroupSectionColor, current, current ? selectedTabFont : tabFont,
             captionFont, appearance.Dpi, AtBottom) { Tag = tab.Key };
         row.Click += delegate { Perform(delegate {
             ApplyState(store.Read());
@@ -1978,6 +1975,8 @@ internal sealed class PageStrip : ToolStrip
                 if (tab.SectionColor == color) continue;
                 tab.SectionColor = color;
                 tab.Invalidate();
+                var list = tab.Group.ListButton;
+                if (list != null && Array.IndexOf(list.Previews, tab) >= 0) list.InvalidateStack();
             }
         }
         if (owners.Count > 0)

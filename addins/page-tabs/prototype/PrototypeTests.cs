@@ -395,13 +395,14 @@ internal static class PrototypeTests
         Check(picker.DropDown.Visible, "Left-clicking the + glyph did not display the page picker.");
         return picker;
     }
-    internal static void LeftClickItem(ToolStripItem item, bool processEvents = true)
+    internal static void LeftClickItem(ToolStripItem item, bool processEvents = true, Point? point = null)
     {
         var bounds = item.Bounds;
-        var point = (IntPtr)(((bounds.Top + bounds.Height / 2) << 16) | (bounds.Left + bounds.Width / 2));
+        var target = point ?? new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+        var coordinates = (IntPtr)((target.Y << 16) | target.X);
         var handle = item.GetCurrentParent().Handle;
-        SendMessage(handle, 0x0201, (IntPtr)1, point);
-        SendMessage(handle, 0x0202, IntPtr.Zero, point);
+        SendMessage(handle, 0x0201, (IntPtr)1, coordinates);
+        SendMessage(handle, 0x0202, IntPtr.Zero, coordinates);
         if (processEvents) Application.DoEvents();
     }
 
@@ -606,6 +607,7 @@ internal static class PrototypeTests
                 Check(!strip.TabMenuFor((SavedTab)face().Tag).Items.Cast<ToolStripItem>().Any(i => i.Text == "Apply effect"),
                     "A page tab must not offer group effects when captions are hidden.");
                 atlas.ListButton.ShowDropDown();
+                AppearanceTests.CheckPreviewPages(atlas);
                 var effectMenu = atlas.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
@@ -618,6 +620,7 @@ internal static class PrototypeTests
                 return;
             }
             atlas.ListButton.ShowDropDown();
+            AppearanceTests.CheckPreviewPages(atlas);
             var rows = atlas.ListButton.DropDownItems.OfType<PageMenuRow>().ToArray();
             Check(rows.Select(r => (string)r.Tag).SequenceEqual(keys.Take(3)) && rows.Single(r => r.Checked).Font.Bold &&
                 (string)rows.Single(r => r.Checked).Tag == "a/1", "The list lost the selected tab, a duplicate, or the original order.");
@@ -698,6 +701,7 @@ internal static class PrototypeTests
                 "Pinned lost its selected page or separate list.");
             AppearanceTests.CheckListButtonFill(pinned, pinned.GroupFill);
             pinned.ListButton.ShowDropDown();
+            AppearanceTests.CheckPreviewPages(pinned);
             var rows = pinned.ListButton.DropDownItems.OfType<PageMenuRow>().ToArray();
             Check(rows.Select(t => (string)t.Tag).SequenceEqual(new[]{"a/1","b/1","b/2"}) &&
                 pinned.ListButton.DropDownItems.OfType<BookmarkHeader>().Single().Text == "Pinned", "Pinned menu mixed notebook groups or lost page order.");
@@ -804,6 +808,7 @@ internal static class PrototypeTests
                 restored.ListButton.ShowDropDown();
                 Check(duplicate != "a/1" && restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Tag is string) == 4,
                     "Adding the same page twice lost one of the tab slots.");
+                AppearanceTests.CheckPreviewPages(restored);
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
                 Check(strip.ActiveTabKey == "a/1", "Selecting the original same-page tab selected its duplicate.");
@@ -811,8 +816,35 @@ internal static class PrototypeTests
                 return;
             }
             Check(strip.ActiveTabKey == "a/2" && ((SavedTab)face(combined).Tag).Key == "a/2", "Merging changed the active page.");
+            var renderer = (TabRenderer)strip.Renderer;
+            if (!renderer.HighContrast)
+            {
+                // Workshop is the second hidden page. Recolor it without opening the menu.
+                var hiddenPage = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Key == "b/1");
+                var marker = new Point(combined.ListButton.IconBounds.Left - combined.ListButton.IconWidth / 2,
+                    combined.ListButton.Bounds.Top + HostChrome.Px(1, renderer.Dpi));
+                using (var image = new Bitmap(strip.Width, strip.Height))
+                {
+                    strip.DrawToBitmap(image, strip.ClientRectangle);
+                    var before = image.GetPixel(marker.X, marker.Y);
+                    var original = pages.BookBColor;
+                    pages.BookBColor = Color.MediumVioletRed;
+                    hiddenPage.NextColorCheck = DateTime.MinValue;
+                    strip.RefreshActive();
+                    strip.RefreshActive(); // Four saved pages can need two batches of section lookups.
+                    strip.DrawToBitmap(image, strip.ClientRectangle);
+                    var after = image.GetPixel(marker.X, marker.Y);
+                    Check(before != after && after.ToArgb() == renderer.SectionFill(pages.BookBColor, hiddenPage.SectionName).ToArgb() &&
+                        pages.Current == "a/2" && !hiddenPage.Available && !combined.ListButton.DropDown.Visible,
+                        "A hidden page's changed section color must update its preview while the current page stays open.");
+                    pages.BookBColor = original;
+                    hiddenPage.NextColorCheck = DateTime.MinValue;
+                    strip.RefreshActive();
+                }
+            }
             combined.ListButton.ShowDropDown();
             var list = combined.ListButton.DropDownItems;
+            AppearanceTests.CheckPreviewPages(combined);
             Check(list.OfType<BookmarkHeader>().Select(i => i.Text).SequenceEqual(new[]{"Atlas","Workshop"}) &&
                 list.OfType<ToolStripMenuItem>().Where(i => i.Tag is string).Select(i => (string)i.Tag).SequenceEqual(ids.Take(3)),
                 "Combined menu lost notebook headings, order or tab identities.");
@@ -822,12 +854,23 @@ internal static class PrototypeTests
             ClickNotebookPin(combined);
             strip.ClickTab(outside);
             Check(((SavedTab)face(combined).Tag).Key == "b/1", "Leaving the combined group lost its selected tab.");
+            bool reclaimedPreview = false;
+            for (int width = 900; width > 250 && !reclaimedPreview; width -= 10)
+            {
+                strip.Host.Width = width;
+                reclaimedPreview = combined.ListButton.Available && !strip.MoreTabs.Available &&
+                    combined.ListButton.Width < 3 * combined.ListButton.IconBounds.Width;
+            }
+            Check(reclaimedPreview && strip.ActiveTabKey == outside,
+                "A narrowing strip should give up decorative previews while the visible pages and list icon still fit.");
             strip.Host.Width = 250;
             strip.MoreTabs.ShowDropDown();
             Check(!combined.ListButton.Available && strip.MoreTabs.DropDownItems.OfType<PageTabButton>()
                 .Select(i => ((SavedTab)i.Tag).Key).Intersect(ids.Take(3)).Count() == 3, "Overflow lost combined pages.");
             strip.MoreTabs.HideDropDown();
             strip.Host.Width = 1300;
+            Check(combined.ListButton.Width == 3 * combined.ListButton.IconBounds.Width,
+                "Widening the strip must restore both previews without changing the selected page.");
             var grouping = Option(strip, "Tab layout", "Group tabs by notebook");
             grouping.PerformClick();
             Check(!blend.Enabled && !blend.Checked && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4,

@@ -134,15 +134,15 @@ MoreTabs remembers the notebook pin when you restart or close the notebook's las
 
 Click the **stacked tabs** icon at the bottom left of a notebook group or **Pinned** to show its selected page tab and a separate list button. The list button uses a darker shade of the group color. In a combined group, it takes the rightmost notebook's color. The front tab in the stacked-tabs icon fills in when the group is collapsed. The list shows page titles on the left and section names on the right. The section cells use their native or themed section color and share one width across all notebook headings. Their text is left-aligned. Each heading has rounded top corners, the same insets as the page rows, and a border shaded like the group list button. Windows high contrast uses system colors. A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the group collapsed. MoreTabs remembers that tab when you switch groups or restart. Click the stack again to expand the tabs in their original order. When labels are hidden, use the expand command at the bottom of the list.
 
-![A collapsed Open Studio notebook with its page list open beside the expanded Workshop notebook](media/collapsed-notebook.png)
+![Open Studio collapsed to Floor plan, with two preview stripes that match the other pages in its open list](media/collapsed-notebook.png)
 
-When the group contains multiple pages, the visible page tab overlaps the narrow list tab. Only the list tab's lower-right corner is rounded in the top dock. The shape flips when docked at the bottom. Click the icon to open the list. Click the caption beneath it to cycle the notebook name through left, center, and right alignment across the space from the toolbox to the group's right edge.
+Up to two previews sit between the visible page and the list icon, tucked behind one another. Reading left to right, they represent the first two other tabs in the list. Each preview is as wide as the list icon and has an inactive tab face with a stripe in its page's section color. When space is tight, fewer previews appear. Click a preview or the icon to open the full list. The stripes follow the dock edge. Click the caption to cycle through left, center, and right alignment across the space from the toolbox to the group's right edge.
 
-![A collapsed notebook with its list icon behind the page tab and its name aligned left, center, and right across the caption](media/collapsed-alignment.png)
+![Two narrow tab previews and the list icon behind the visible page, with the notebook name aligned left, center, and right](media/collapsed-alignment.png)
 
 To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
-![Collapsed Pinned group beside a combined Open Studio and Workshop group. The selected Workshop page overlaps the blue list tab, and its menu shows pages from both notebooks.](media/combined-notebooks.png)
+![The Pinned group with one tab preview beside a combined group with two previews. The open list shows the corresponding Open Studio and Workshop pages.](media/combined-notebooks.png)
 
 When a notebook label is hidden or its tabs are in the overflow menu, right-click a page tab and use **Combine group with** to choose the other notebook.
 

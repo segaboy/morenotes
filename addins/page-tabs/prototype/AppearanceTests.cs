@@ -115,7 +115,7 @@ internal static class AppearanceTests
                 }
                 using (var menuImage = CheckBookmarkMenu(strip, expected)) { }
                 if (dpi == 96 && !contrast) CheckEffectRendering(strip, original);
-                CheckGroupListAppearance(strip, original);
+                CheckGroupListAppearance(strip, original, schedule);
             }
         frame.ClientSize = originalFrameSize;
         TogglePin(strip, schedule, false);
@@ -133,28 +133,36 @@ internal static class AppearanceTests
         Console.WriteLine("PASS long regular and bold titles leave clear space around the close icon at all four scales.");
         Console.WriteLine("PASS equal native-color tab stripes, muted selected fills and uniform right-hand section cells at 96, 120, 144 and 192 DPI.");
         Console.WriteLine("PASS rounded notebook backings, contrasting caption text and spacing at all four scales.");
+        Console.WriteLine("PASS compact inactive page previews, section stripes, menu clicks and caption alignment at all four scales.");
         Console.WriteLine("PASS bookmark groups sort by notebook, retain page order and align section-color labels and page titles across groups.");
     }
 
-    private static void CheckGroupListAppearance(PageStrip strip, PageTabButton active)
+    private static void CheckGroupListAppearance(PageStrip strip, PageTabButton active, PageTabButton second)
     {
         var label = active.Group;
         int regularRightInset = label.Padding.Right;
         var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
         command.PerformClick();
         var list = label.ListButton;
+        Check(list.Width == list.IconBounds.Width, "A collapsed notebook with one page must show just the list icon.");
+        TogglePin(strip, second, false);
+        var icon = list.IconBounds;
         Check(active.Available && list.Available && list.Bounds.Top == active.Bounds.Top && list.Bounds.Bottom == active.Bounds.Bottom &&
-            list.Bounds.Left == active.Bounds.Right && list.Width >= HostChrome.Px(16, label.Dpi) && list.Width <= HostChrome.Px(24, label.Dpi) &&
+            list.Bounds.Left == active.Bounds.Right && icon.Width >= HostChrome.Px(16, label.Dpi) && icon.Width <= HostChrome.Px(24, label.Dpi) &&
             list.Bounds.Right <= label.Right && label.Right - list.Bounds.Right <= regularRightInset &&
-            strip.GetItemAt(new Point(list.Bounds.Left + list.Width / 2, list.Bounds.Top + list.Height / 2)) == list,
+            strip.GetItemAt(new Point(icon.Left + icon.Width / 2, icon.Top + icon.Height / 2)) == list,
             "The compact list tab must fit its icon at the trailing edge of the visible page tab.");
         CheckListButtonFill(label, label.GroupFill);
         CheckCollapsedCaptionAlignment(strip, label, regularRightInset);
         // Check the immediate result of the click before queued focus changes can dismiss the offscreen fixture's menu.
-        PrototypeTests.LeftClickItem(list, processEvents: false);
+        PrototypeTests.LeftClickItem(list, processEvents: false, point: new Point(list.Bounds.Left + icon.Width / 2, icon.Top + icon.Height / 2));
+        Check(list.DropDown.Visible && strip.ActiveTabKey == ((SavedTab)active.Tag).Key, "Clicking a preview must open the page list.");
+        list.HideDropDown();
+        PrototypeTests.LeftClickItem(list, processEvents: false, point: new Point(icon.Left + icon.Width / 2, icon.Top + icon.Height / 2));
         Check(list.DropDown.Visible, "Clicking the group-list icon must open the pages menu.");
         try
         {
+            CheckPreviewPages(label);
             var row = list.DropDownItems.OfType<PageMenuRow>().Single(r => r.Checked);
             var palette = (TabRenderer)strip.Renderer;
             Check(row.Font.Bold && (string)row.Tag == ((SavedTab)active.Tag).Key && row.Bounds.Width <= list.DropDown.Width,
@@ -174,6 +182,7 @@ internal static class AppearanceTests
         {
             list.HideDropDown();
             strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+            TogglePin(strip, second, true);
         }
     }
 
@@ -182,7 +191,7 @@ internal static class AppearanceTests
         int left = group.Buttons.Right - strip.Left - group.Left;
         int right = group.Width;
         Check((group.GroupFill.IsEmpty || group.Padding.Right == group.Padding.Left - left) && group.Padding.Right == regularRightInset &&
-            group.Padding.Right < group.ListButton.Width, "The freed caption space must use the same inset at either edge.");
+            group.Padding.Right < group.ListButton.IconBounds.Width, "The freed caption space must use the same inset at either edge.");
         for (int i = 0; i < 3; i++)
         {
             using (var caption = new Bitmap(group.Width, group.Height))
@@ -212,11 +221,47 @@ internal static class AppearanceTests
                     inset + ", ink gaps " + gapLeft + " and " + gapRight + ", span " + (right - left) + ".");
             }
             var oldAlignment = group.TextAlign;
-            PrototypeTests.ClickCaption(group, location: new Point(group.ListButton.Bounds.Left - group.Left + group.ListButton.Width / 2,
+            PrototypeTests.ClickCaption(group, location: new Point(group.ListButton.IconBounds.Left - group.Left + group.ListButton.IconBounds.Width / 2,
                 group.Height / 2));
             Check(group.TextAlign != oldAlignment && !group.ListButton.DropDown.Visible,
                 "Clicking the reclaimed caption space on " + group.Text + " at " + group.Dpi + " DPI should cycle " + oldAlignment +
                 "; observed " + group.TextAlign + ", list open=" + group.ListButton.DropDown.Visible + ", bottom=" + strip.AtBottom + ".");
+        }
+    }
+
+    // Inspect the exposed faces against the actual dropdown order, including duplicate page slots.
+    internal static void CheckPreviewPages(NotebookTabLabel group)
+    {
+        var list = group.ListButton;
+        var strip = (PageStrip)list.Owner;
+        var palette = (TabRenderer)strip.Renderer;
+        var page = strip.Items.OfType<PageTabButton>().Single(t => t.Available && t.Group == group);
+        var key = ((SavedTab)page.Tag).Key;
+        var hidden = list.DropDownItems.OfType<PageMenuRow>().Where(r => (string)r.Tag != key).Take(2).ToArray();
+        var icon = list.IconBounds;
+        Check(icon.Top == page.Bounds.Top && icon.Height == page.Height && icon.Right == list.Bounds.Right &&
+            icon.Left == page.Bounds.Right + hidden.Length * icon.Width,
+            "Each visible preview must occupy one icon width between the page tab and the list glyph.");
+        using (var bitmap = new Bitmap(strip.Width, strip.Height))
+        {
+            strip.DrawToBitmap(bitmap, strip.ClientRectangle);
+            for (int i = 0; i < hidden.Length; i++)
+            {
+                int left = page.Bounds.Right + i * icon.Width;
+                var row = hidden[i];
+                Color stripe = palette.HighContrast ? palette.Ink : palette.SectionFill(row.SectionColor, row.SectionName);
+                Color fill = palette.PageFill(row.SectionColor, row.SectionName, false, false, false);
+                int stripeY = FlatEdgeY(page, strip.AtBottom, HostChrome.Px(1, palette.Dpi));
+                int cy = page.Bounds.Top + page.Height / 2, padding = HostChrome.Px(3, palette.Dpi);
+                for (int x = left + padding; x < left + icon.Width - padding; x++)
+                {
+                    Check(bitmap.GetPixel(x, stripeY).ToArgb() == stripe.ToArgb(),
+                        "Preview " + (i + 1) + " must show the stripe for menu page " + row.Tag + " on its dock edge.");
+                    for (int y = cy - padding; y <= cy + padding; y++)
+                        Check(bitmap.GetPixel(x, y).ToArgb() == fill.ToArgb(),
+                            "The preview's body must be an unmarked inactive page face.");
+                }
+            }
         }
     }
 
@@ -232,14 +277,16 @@ internal static class AppearanceTests
             var page = strip.Items.OfType<PageTabButton>().Single(t => t.Group == group && t.Available);
             int edge = HostChrome.Px(1, palette.Dpi), radius = TabRenderer.CornerRadius(palette.Dpi);
             int face = palette.GroupButtonFill(expectedBand).ToArgb();
+            var icon = list.IconBounds;
             int y = FlatEdgeY(list, !strip.AtBottom, 2 * edge);
-            Check(image.GetPixel(list.Bounds.Left + 2 * edge, y).ToArgb() == face &&
+            Check(image.GetPixel(icon.Left + 2 * edge, y).ToArgb() == face &&
                 image.GetPixel(list.Bounds.Right - radius, y).ToArgb() == face &&
                 image.GetPixel(list.Bounds.Right - 1, FlatEdgeY(list, !strip.AtBottom, 0)).ToArgb() != face,
                 "The group-list tab must have a square leading edge and a rounded trailing corner facing the caption.");
             bool underPage = false;
+            int backing = icon.Left == page.Bounds.Right ? face : palette.PageFill(Color.Empty, null, false, false, false).ToArgb();
             for (int x = page.Bounds.Right - radius; x < page.Bounds.Right; x++)
-                if (image.GetPixel(x, y).ToArgb() == face) underPage = true;
+                if (image.GetPixel(x, y).ToArgb() == backing) underPage = true;
             bool multiplePages = strip.Items.OfType<PageTabButton>().Count(t => t.Group == group) > 1;
             Check(underPage == multiplePages && strip.GetItemAt(new Point(page.Bounds.Right - 1, y)) == page,
                 "The trailing page corner should show the list tab underneath only when the group contains more pages.");
