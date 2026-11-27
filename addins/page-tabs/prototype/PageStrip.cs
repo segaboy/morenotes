@@ -23,6 +23,7 @@ internal interface IPages
 internal interface IFloatiePages
 {
     string ReadFloatie(SavedPage page);
+    Color ReadFloatiePaper(string pageId, string lastModified, Color declared);
 }
 
 internal sealed class NotebookPages : IPages, IFloatiePages
@@ -30,6 +31,7 @@ internal sealed class NotebookPages : IPages, IFloatiePages
     internal readonly One.Window Window;
     internal readonly One.Application App;
     private readonly string quickNotesPath;
+    private readonly FloatiePaperResolver floatiePaper;
     private Dictionary<string, BookmarkLocation> sections;
     private DateTime nextHierarchyRead;
     internal NotebookPages(One.Application app, One.Window window, string quickNotesPath = null)
@@ -37,6 +39,8 @@ internal sealed class NotebookPages : IPages, IFloatiePages
         App = app;
         Window = window;
         this.quickNotesPath = quickNotesPath;
+        floatiePaper = new FloatiePaperResolver(() => Current, () => NativePaper.Read(Frame),
+            id => FloatiePaperExport.Read(App, id));
     }
 
     private static IntPtr HandleOf(One.Window window)
@@ -162,6 +166,19 @@ internal sealed class NotebookPages : IPages, IFloatiePages
         App.GetPageContent(page.Id, out xml, One.PageInfo.piBinaryData, One.XMLSchema.xs2013);
         return xml;
     }
+    public Color ReadFloatiePaper(string pageId, string lastModified, Color declared)
+    {
+        return floatiePaper.Read(pageId, lastModified, declared);
+    }
+
+    internal void ObserveFloatiePaper(string pageId)
+    {
+        // The hierarchy provides the revision without reading or copying the page body.
+        floatiePaper.Observe(pageId, delegate {
+            var page = HierarchyObject(pageId);
+            return page == null ? null : (string)page.Attribute("lastModifiedTime");
+        });
+    }
     public string LinkFor(string id)
     {
         string link;
@@ -249,6 +266,7 @@ internal sealed class PageStrip : ToolStrip
     private readonly ToolStripLabel emptyPinned = new ToolStripLabel { AutoSize = false,
         Overflow = ToolStripItemOverflow.Never, Available = false };
     private FloatieViewer floatieViewer;
+    private DateTime nextPaperObservation;
     private StickyFloatiePicker stickyPicker;
     private readonly Func<List<SavedPage>> listSticky;
     private Func<Rectangle> floatieAnchor;
@@ -2103,6 +2121,7 @@ internal sealed class PageStrip : ToolStrip
             string xml;
             BookmarkLocation sourceLocation = null;
             Action openInTab = null;
+            Func<string, Color, Color> readPaper = null;
             if (CloudStickyNotes.IsNote(page)) xml = await CloudStickyNotes.ReadAsync(page, read.Token);
             else if (StickyNotes.IsSticky(page)) xml = await StickyNotes.RunAsync(() => StickyNotes.Read(page), read.Token);
             else
@@ -2110,6 +2129,8 @@ internal sealed class PageStrip : ToolStrip
                 var source = pages as IFloatiePages;
                 if (source == null) throw new InvalidOperationException();
                 xml = source.ReadFloatie(page);
+                string sourceId = page.Id;
+                readPaper = (revision, declared) => source.ReadFloatiePaper(sourceId, revision, declared);
                 BookmarkLocation owner;
                 if (pages.PageLocations(new[] { page.Id }).TryGetValue(page.Id, out owner))
                     page = new SavedPage(page.Id, page.BookmarkTitle + " / " + owner.Notebook.Name, page.Link, owner);
@@ -2118,7 +2139,9 @@ internal sealed class PageStrip : ToolStrip
             }
             // Both Windows COM and a cloud sign-in may dispatch host/strip events while reading.
             if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) return;
-            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceLocation, openInTab);
+            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceLocation, openInTab, readPaper);
+            // The desktop color lookup, like GetPageContent, can pump a COM or strip event.
+            if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) { viewer.Dispose(); return; }
             floatieViewer = viewer;
             viewer.FormClosed += delegate {
                 if (GetAsyncKeyState(1) < 0 && anchor().Contains(Cursor.Position))
@@ -2232,6 +2255,13 @@ internal sealed class PageStrip : ToolStrip
             return;
         }
         bool moved = displayedPage == null || displayedPage.Id != id;
+        if (moved) nextPaperObservation = DateTime.UtcNow.AddMilliseconds(750);
+        else if (floatieViewer == null && floatieRead == null && DateTime.UtcNow >= nextPaperObservation)
+        {
+            nextPaperObservation = DateTime.UtcNow.AddSeconds(4);
+            var desktop = pages as NotebookPages;
+            if (desktop != null && state.Floaties.Any(p => p.Id == id)) desktop.ObserveFloatiePaper(id);
+        }
         var visible = moved ? new SavedPage(id, "", pages.LinkFor(id)) : displayedPage;
         var activeTab = state.Tabs.Find(t => t.Key == activeKey);
         if (pendingTab != null)

@@ -35,9 +35,9 @@ internal sealed class FloatieViewer : Form
     private int cornerRadius;
 
     internal FloatieViewer(string pageXml, string fallbackTitle, TabRenderer palette,
-        BookmarkLocation sourceLocation = null, Action openInTab = null)
+        BookmarkLocation sourceLocation = null, Action openInTab = null, Func<string, Color, Color> readPaper = null)
     {
-        var page = new FloatieContent(pageXml, fallbackTitle, palette);
+        var page = new FloatieContent(pageXml, fallbackTitle, palette, readPaper: readPaper);
         page.Body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
         documentSize = page.Body.DesiredSize;
         dpi = palette.Dpi;

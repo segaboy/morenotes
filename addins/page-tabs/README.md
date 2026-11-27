@@ -59,6 +59,8 @@ Use the **life ring** in the **Pinned** toolbox to pick a reference page from an
 
 The rounded frame follows the Office theme. The inset page and the pointer leading back to the Floatie icon use the page’s own paper color. Automatic paper follows the Office canvas, including OneNote’s **Switch Background** setting. The button at the top right shows the notebook, page title and section in one line. Its top stripe matches the section color. Click the outward arrow to open the page in a new active tab for editing. The Floatie stays in **Pinned**.
 
+If OneNote's page data omits the color or reports white, MoreTabs can read the exposed edges of that same page in the desktop editor. It remembers the result for that page revision while MoreTabs is running. For an inactive page whose color is missing, MoreTabs can also read the background declared in a temporary OneNote web archive. It deletes the archive after reading it and keeps your current page active.
+
 ![A pink Floatie anchored to Pinned, showing the purple Studio notebook, the Weekly plan page and the yellow Schedule section.](media/floatie-viewer.png)
 
 The viewer displays text, tables, embedded images, supported handwriting and file attachment names. Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all page text. To copy an embedded image, right-click it and choose **Copy image**.

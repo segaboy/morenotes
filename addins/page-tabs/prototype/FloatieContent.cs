@@ -29,7 +29,8 @@ internal sealed class FloatieContent
     private readonly XNamespace ns;
     private const double PointsToDip = 96.0 / 72;
 
-    internal FloatieContent(string xml, string fallbackTitle, TabRenderer palette, bool? darkCanvas = null)
+    internal FloatieContent(string xml, string fallbackTitle, TabRenderer palette, bool? darkCanvas = null,
+        Func<string, GdiColor, GdiColor> readPaper = null)
     {
         this.palette = palette;
         var page = ParseXml(xml);
@@ -37,7 +38,9 @@ internal sealed class FloatieContent
         ns = page.Name.Namespace;
         // The OneNote COM schema stores authored paper on PageSettings, independently of section and text colors.
         string paperColor = (string)page.Elements(ns + "PageSettings").Attributes("color").FirstOrDefault();
-        var paper = BookmarkNotebook.ReadColor(paperColor == null ? null : paperColor.Trim());
+        var paper = ReadPaperColor(paperColor);
+        if (readPaper != null && (paper.IsEmpty || paper.ToArgb() == GdiColor.White.ToArgb()))
+            paper = readPaper((string)page.Attribute("lastModifiedTime"), paper);
         if (!paper.IsEmpty)
         {
             Background = paper;
@@ -95,6 +98,17 @@ internal sealed class FloatieContent
         body.Children.Add(positioned);
         body.Children.Add(sequential);
         Body = body;
+    }
+
+    internal static GdiColor ReadPaperColor(string value)
+    {
+        if (String.IsNullOrWhiteSpace(value)) return GdiColor.Empty;
+        value = value.Trim();
+        if (value.Length == 4 && value[0] == '#')
+            value = String.Format("#{0}{0}{1}{1}{2}{2}", value[1], value[2], value[3]);
+        if (value[0] == '#') return BookmarkNotebook.ReadColor(value);
+        var named = GdiColor.FromName(value);
+        return named.IsKnownColor && !named.IsSystemColor && named.A == 255 ? named : GdiColor.Empty;
     }
 
     private static bool UsesDarkPaper(bool dark)

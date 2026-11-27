@@ -81,11 +81,16 @@ internal static class PrototypeTests
         internal bool PickerUnavailable;
         internal Action DuringNavigation;
         internal string FloatieXml;
+        internal Func<string, string, Color, Color> FloatiePaper;
         internal readonly List<string> FloatieReads = new List<string>();
         public string ReadFloatie(SavedPage page)
         {
             FloatieReads.Add(page.Id);
             return FloatieXml;
+        }
+        public Color ReadFloatiePaper(string pageId, string lastModified, Color declared)
+        {
+            return FloatiePaper == null ? declared : FloatiePaper(pageId, lastModified, declared);
         }
         public IEnumerable<XElement> PickerChildren(string parentId)
         {

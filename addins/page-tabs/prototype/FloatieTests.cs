@@ -19,6 +19,9 @@ internal static class FloatieTests
 
     internal static void Run()
     {
+        NativePaperTests.Run();
+        FloatiePaperExportTests.Run();
+        CheckPaperResolver();
         CheckAnchorLimits();
         CheckPageColors();
         string path = Path.Combine(Path.GetTempPath(), "MoreTabs-floaties-" + Guid.NewGuid().ToString("N") + ".xml");
@@ -33,6 +36,66 @@ internal static class FloatieTests
             File.Delete(path + ".lock");
         }
         Console.WriteLine("PASS Floaties: saved references, custom and automatic paper, inset callouts at both docks, scrolling, copying and opening a new active tab from the bookmark button.");
+    }
+
+    private static void CheckPaperResolver()
+    {
+        const string reference = "ref", other = "other";
+        string current = other, lastExport = null;
+        int samples = 0, exports = 0;
+        bool switchDuringSample = false;
+        Color canvas = Color.LimeGreen, exported = Color.SkyBlue;
+        var resolver = new FloatiePaperResolver(() => current, delegate {
+            samples++;
+            if (switchDuringSample) current = other;
+            return canvas;
+        }, id => { lastExport = id; exports++; return exported; });
+
+        resolver.Observe(reference, () => { throw new InvalidOperationException("An inactive page requested the active editor's revision."); });
+        Check(resolver.Read(reference, "r0", Color.Empty) == exported && lastExport == reference && samples == 0 && exports == 1,
+            "An inactive page must export its own paper without sampling the active page.");
+        current = reference;
+        resolver.Observe(reference, () => "r1");
+        current = other;
+        Check(resolver.Read(reference, "r1", Color.Empty) == canvas && samples == 1 && exports == 1,
+            "An inactive reference did not reuse its own observed green paper at the same revision.");
+        Check(resolver.Read(reference, "r2", Color.Empty) == exported && exports == 2 && samples == 1,
+            "A new revision reused the old observed page color.");
+
+        // Both observation paths may outlive the editor selection while OneNote processes messages.
+        current = reference;
+        switchDuringSample = true;
+        resolver.Observe(reference, () => "r3");
+        Check(resolver.Read(reference, "r3", Color.Empty) == exported && exports == 3,
+            "A page switch during observation cached another page's color.");
+        current = reference;
+        Check(resolver.Read(reference, "r4", Color.Empty) == exported && current == other && exports == 4,
+            "A page switch during a Floatie read leaked the editor color into the reference.");
+
+        current = reference;
+        switchDuringSample = false;
+        resolver.Observe(reference, () => "r5");
+        canvas = Color.White;
+        resolver.Observe(reference, () => "r5");
+        current = other;
+        Check(resolver.Read(reference, "r5", Color.Empty).IsEmpty && exports == 4,
+            "Returning the page to automatic paper retained its previous green background.");
+
+        canvas = Color.LimeGreen;
+        Check(resolver.Read(reference, "r6", Color.White) == Color.White && exports == 4,
+            "A different green editor or an export overrode an explicitly white reference.");
+        current = reference;
+        Check(resolver.Read(reference, "r6", Color.White) == canvas,
+            "An explicitly white XML projection concealed the known green canvas of the same page.");
+        current = other;
+        Check(resolver.Read(reference, "r6", Color.White) == canvas &&
+            resolver.Read(reference, "r7", Color.White) == Color.White && exports == 4,
+            "White paper must keep a matching observed color only for the same page revision, without exporting.");
+        current = reference;
+        canvas = Color.White;
+        Check(resolver.Read(reference, "r7", Color.White) == Color.White && exports == 4,
+            "An explicitly white page with a neutral editor canvas lost its authored white color.");
+        Console.WriteLine("PASS page-specific Floatie paper observations, revision changes, editor switches and return to automatic.");
     }
 
     private static void CheckPageColors()
@@ -155,7 +218,8 @@ internal static class FloatieTests
                     Check(frame.RectangleToScreen(frame.ClientRectangle).Contains(viewer.Bounds) &&
                         (bottom ? viewer.Bottom == anchor.Top : viewer.Top == anchor.Bottom) &&
                         !anchor.IntersectsWith(viewer.Bounds), "The Floatie crossed its anchor or the OneNote frame.");
-                    CheckCallout(viewer, anchor, bottom);
+                    var pink = Color.FromArgb(255, 204, 230);
+                    CheckCallout(viewer, anchor, bottom, pink);
                     viewer.Viewport.UpdateLayout();
                     var action = viewer.OpenTabButton;
                     Check(action != null, "A OneNote Floatie did not offer to open its page in a tab.");
@@ -168,9 +232,6 @@ internal static class FloatieTests
                         viewer.BackColor.ToArgb() == ((TabRenderer)strip.Renderer).Surface.ToArgb() &&
                         Math.Abs(topInset - frameInset) <= 1 && Math.Abs(rightInset - frameInset) <= 1,
                         "The neutral frame and the page-colored area must have matching insets around the tab action.");
-                    var paper = viewer.Viewport.Background as Wpf.Media.SolidColorBrush;
-                    Check(paper != null && paper.Color == Wpf.Media.Color.FromRgb(255, 204, 230),
-                        "The painted Floatie viewport ignored its page's explicit pink background.");
                     bool horizontal = viewer.Viewport.ComputedHorizontalScrollBarVisibility == Wpf.Visibility.Visible;
                     bool vertical = viewer.Viewport.ComputedVerticalScrollBarVisibility == Wpf.Visibility.Visible;
                     Check(bottom == horizontal && bottom == vertical && (bottom || viewer.Width < frame.ClientSize.Width / 2),
@@ -193,7 +254,7 @@ internal static class FloatieTests
                     var edgeIcon = new Rectangle(host.Right - anchor.Width, anchor.Y + movement.Height, anchor.Width, anchor.Height);
                     viewer.Reanchor(host, edgeIcon, bottom);
                     Check(viewer.Right == host.Right, "A right-aligned Floatie failed to stay inside the editor.");
-                    CheckCallout(viewer, edgeIcon, bottom);
+                    CheckCallout(viewer, edgeIcon, bottom, pink);
                     viewer.Close();
                 }
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&
@@ -201,6 +262,7 @@ internal static class FloatieTests
                     !File.ReadAllText(path).Contains("fixture-only reference"), "Viewing a Floatie changed pages or saved page content.");
                 if (!bottom)
                 {
+                    CheckReferencePaper(strip, source, icons[1]);
                     AppearanceTests.TogglePin(strip, current, false);
                     var labels = PrototypeTests.Option(strip, "Tab layout", "Show notebook labels");
                     labels.PerformClick();
@@ -305,7 +367,54 @@ internal static class FloatieTests
         finally { Wpf.DataObject.RemoveCopyingHandler(target, inspect); }
     }
 
-    private static void CheckCallout(FloatieViewer viewer, Rectangle anchor, bool bottom)
+    private static void CheckReferencePaper(PageStrip strip, PrototypeTests.TestPages source, FloatiePageButton icon)
+    {
+        string pageId = ((SavedPage)icon.Tag).Id;
+        string active = source.Current;
+        const string revision = "2024-06-12T16:27:30.000Z";
+        var palette = (TabRenderer)strip.Renderer;
+        var automatic = new FloatieContent(PageXml(false), "", palette).Background;
+        var green = Color.FromArgb(50, 205, 50);
+        var anchor = icon.RectangleToScreen(icon.ClientRectangle);
+        Check(active != pageId, "The paper test requires a different page in the main editor.");
+        foreach (var example in new[] {
+            new { Xml = "automatic", Declared = Color.Empty, Resolved = green, Expected = green, Reads = 1 },
+            new { Xml = (string)null, Declared = Color.Empty, Resolved = Color.Empty, Expected = automatic, Reads = 1 },
+            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = Color.White, Expected = Color.White, Reads = 1 },
+            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = green, Expected = green, Reads = 1 },
+            new { Xml = "#FFCCE6", Declared = Color.Empty, Resolved = green, Expected = Color.FromArgb(255, 204, 230), Reads = 0 }
+        })
+        {
+            int reads = 0;
+            string requestedPage = null, requestedRevision = null;
+            Color requestedColor = Color.Empty;
+            source.FloatiePaper = (id, lastModified, declared) => {
+                reads++;
+                requestedPage = id;
+                requestedRevision = lastModified;
+                requestedColor = declared;
+                return id == pageId ? example.Resolved : Color.Magenta;
+            };
+            var xml = XElement.Parse(PageXml(false, example.Xml));
+            xml.SetAttributeValue("ID", pageId);
+            xml.SetAttributeValue("lastModifiedTime", revision);
+            source.FloatieXml = xml.ToString();
+            Click(icon);
+            using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
+            {
+                Check(reads == example.Reads && (reads == 0 || requestedPage == pageId && requestedRevision == revision &&
+                    requestedColor.ToArgb() == example.Declared.ToArgb()) && source.Current == active,
+                    "The Floatie requested paper with a mismatched page, revision or declared color.");
+                Check(viewer.BackColor.ToArgb() == palette.Surface.ToArgb(), "A Floatie's page color leaked into the Office frame.");
+                CheckCallout(viewer, anchor, strip.AtBottom, example.Expected);
+                viewer.Close();
+            }
+        }
+        source.FloatiePaper = null;
+        Console.WriteLine("PASS Floatie paper on an inactive page: independent green, Office default, confirmed or contradicted white, and explicit pink.");
+    }
+
+    private static void CheckCallout(FloatieViewer viewer, Rectangle anchor, bool bottom, Color paper)
     {
         var tip = viewer.PointerTip;
         var body = viewer.CalloutBody;
@@ -322,11 +431,21 @@ internal static class FloatieTests
             viewer.DrawToBitmap(painted, viewer.ClientRectangle);
             int tailY = bottom ? (body.Bottom + tip.Y) / 2 : (tip.Y + body.Top) / 2;
             int frameX = (body.Left + viewer.PageBounds.Left) / 2;
-            int paper = Color.FromArgb(255, 204, 230).ToArgb();
-            Check(Enumerable.Range(0, body.Width).Any(x => painted.GetPixel(x, tailY).ToArgb() == paper) &&
+            Check(Enumerable.Range(0, body.Width).Any(x => region.IsVisible(x, tailY) && painted.GetPixel(x, tailY).ToArgb() == paper.ToArgb()) &&
                 painted.GetPixel(frameX, body.Top + body.Height / 2).ToArgb() == viewer.BackColor.ToArgb(),
-                "The Floatie's pointer must use the pink paper and its surrounding frame must use the Office surface.");
+                "The Floatie's pointer must use the page paper and its surrounding frame must use the Office surface.");
         }
+        // Sample the viewport's painted margin to catch a white document obscuring a correct viewport brush.
+        viewer.Viewport.UpdateLayout();
+        var visual = new Wpf.Media.DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+            drawing.DrawRectangle(new Wpf.Media.VisualBrush(viewer.Viewport), null, new Wpf.Rect(viewer.Viewport.RenderSize));
+        var preview = new Wpf.Media.Imaging.RenderTargetBitmap(5, 5, 96, 96, Wpf.Media.PixelFormats.Pbgra32);
+        preview.Render(visual);
+        var pixel = new byte[4];
+        preview.CopyPixels(new Wpf.Int32Rect(3, 3, 1, 1), pixel, 4, 0);
+        Check(Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]).ToArgb() == paper.ToArgb(),
+            "The painted Floatie page background differs from the referenced paper.");
     }
 
     private static void CheckBookmarkGlyph(FloatiePageButton icon, Color band)
