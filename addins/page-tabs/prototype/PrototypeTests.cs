@@ -833,20 +833,26 @@ internal static class PrototypeTests
         }
     }
 
+    internal static void SendCaptionDrag(NotebookTabLabel source, int message, Point screen)
+    {
+        var point = source.PointToClient(screen);
+        var coordinates = (IntPtr)((point.Y << 16) | (point.X & 0xffff));
+        SendMessage(source.Handle, message, message == 0x0202 ? IntPtr.Zero : (IntPtr)1, coordinates);
+    }
+
     private static void DragCaption(NotebookTabLabel from, NotebookTabLabel to, bool hold)
     {
-        var start = new Point(from.Width / 2, from.Height / 2);
-        var finish = from.PointToClient(to.PointToScreen(new Point(to.Width / 2, to.Height / 2)));
-        Func<Point, IntPtr> pack = p => (IntPtr)((p.Y << 16) | (p.X & 0xffff));
-        SendMessage(from.Handle, 0x0201, (IntPtr)1, pack(start));
-        SendMessage(from.Handle, 0x0200, (IntPtr)1, pack(finish));
+        var start = from.PointToScreen(new Point(from.Width / 2, from.Height / 2));
+        var finish = to.PointToScreen(new Point(to.Width / 2, to.Height / 2));
+        SendCaptionDrag(from, 0x0201, start);
+        SendCaptionDrag(from, 0x0200, finish);
         if (hold)
         {
             Thread.Sleep(GroupDrag.HoldMilliseconds + 30);
-            SendMessage(from.Handle, 0x0200, (IntPtr)1, pack(finish));
-            Check(to.DropReady, "Holding over the destination did not outline the label.");
+            SendCaptionDrag(from, 0x0200, finish);
+            Check(to.DropReady, "Holding over the destination did not arm the group drop.");
         }
-        SendMessage(from.Handle, 0x0202, IntPtr.Zero, pack(finish));
+        SendCaptionDrag(from, 0x0202, finish);
     }
 
     internal static void CheckCombinedGroups(SessionStore store, bool reopen)
@@ -880,8 +886,10 @@ internal static class PrototypeTests
             var blend = Option(strip, "Appearance", "Blend combined group colors");
             Check(blend.Enabled && blend.Checked == !reopen, "The gradient default or saved preference was lost.");
             CheckBandColors(combined, blend.Checked);
+            CheckCombinedDropColors(strip, combined, label("Personal"));
             blend.PerformClick();
             CheckBandColors(combined, blend.Checked);
+            CheckCombinedDropColors(strip, combined, label("Personal"));
             Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left == face(combined).Bounds.Right &&
                 combined.ListButton.Bounds.Right <= combined.Right && !strip.MoreTabs.Available &&
                 combined.BandColors.Length == 2 && combined.BandColors[0] != combined.BandColors[1] &&
@@ -1013,6 +1021,22 @@ internal static class PrototypeTests
             grouping.PerformClick();
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
+        }
+    }
+
+    private static void CheckCombinedDropColors(PageStrip strip, NotebookTabLabel source, NotebookTabLabel target)
+    {
+        if (((TabRenderer)strip.Renderer).HighContrast) return;
+        using (var frame = new Bitmap(target.EffectBounds.Width, target.EffectBounds.Height))
+        using (var g = Graphics.FromImage(frame))
+        {
+            new GroupDropFrame(strip, target, source) { Opacity = 255 }.Paint(g, Point.Empty);
+            int pad = TabRenderer.CornerRadius(target.Dpi);
+            var colors = Enumerable.Range(pad, frame.Width - 2 * pad).Select(x => frame.GetPixel(x, 1).ToArgb()).ToArray();
+            int first = Array.IndexOf(colors, source.BandColors.First().ToArgb());
+            int last = Array.LastIndexOf(colors, source.BandColors.Last().ToArgb());
+            Check(first >= 0 && last > first && (colors.Skip(first).Take(last - first + 1).Distinct().Count() > 3) == source.Gradient,
+                "The destination frame lost the incoming notebooks' colors, order or blend setting.");
         }
     }
 

@@ -240,6 +240,11 @@ internal sealed class GroupButtonGrid : Panel
     {
         PaintBacking(e.Graphics, Point.Empty);
     }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (Group.DropFrame != null) Group.DropFrame.Paint(e.Graphics, Point.Empty);
+    }
 }
 
 internal sealed class NotebookCaptionButton : CheckBox
@@ -261,9 +266,14 @@ internal sealed class NotebookCaptionButton : CheckBox
         var grid = (GroupButtonGrid)Parent;
         var g = e.Graphics;
         grid.PaintBacking(g, Location);
+        PaintIcon(g, grid.Group.Dpi);
+        if (grid.Group.DropFrame != null) grid.Group.DropFrame.Paint(g, new Point(-Left, -Top));
+    }
 
+    private void PaintIcon(Graphics g, uint dpi)
+    {
         // The 13-unit artwork sits in a 7.5-pixel box at 96 DPI, centered in its full hit target.
-        float scale = (7.5f / 13f) * (grid.Group.Dpi / 96f);
+        float scale = (7.5f / 13f) * (dpi / 96f);
         if (scale <= 0 || Width == 0 || Height == 0) return;
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -335,6 +345,7 @@ internal sealed class NotebookTabLabel : Label
     internal bool Gradient;
     internal GroupListButton ListButton;
     internal bool DropReady;
+    internal GroupDropFrame DropFrame;
     internal string Representative;
     internal bool Pinned;
     internal readonly NotebookCaptionButton Pin, Collapse, Settings, NewTab, Floatie;
@@ -422,11 +433,12 @@ internal sealed class NotebookTabLabel : Label
         int span = Width - Padding.Horizontal;
         return Padding.Left + Math.Max(0, span) * index / Books.Length;
     }
-    internal void PaintSegments(Graphics graphics, int y, int height)
+    internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null)
     {
-        if (BandColors == null) return;
+        colors = colors ?? BandColors;
+        if (colors == null) return;
         for (int i = 0; i < Books.Length; i++)
-            using (var fill = new SolidBrush(BandColors[i]))
+            using (var fill = new SolidBrush(colors[i]))
                 graphics.FillRectangle(fill, Boundary(i), y, Boundary(i + 1) - Boundary(i), height);
         if (!Gradient) return;
         for (int i = 1; i < Books.Length; i++)
@@ -435,7 +447,7 @@ internal sealed class NotebookTabLabel : Label
             int radius = Math.Min(seam - Boundary(i - 1), Boundary(i + 1) - seam) / 3;
             if (radius == 0) continue;
             var area = new Rectangle(seam - radius, y, 2 * radius, height);
-            using (var blend = new LinearGradientBrush(area, BandColors[i - 1], BandColors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
+            using (var blend = new LinearGradientBrush(area, colors[i - 1], colors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
                 graphics.FillRectangle(blend, area);
         }
     }
@@ -458,7 +470,7 @@ internal sealed class NotebookTabLabel : Label
             if (right > left) TextRenderer.DrawText(e.Graphics, Books[i].Name, Font,
                 new Rectangle(left, 0, right - left, title.Height), BandInks == null ? ForeColor : BandInks[i], flags);
         }
-        if (DropReady) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -1, -1), ForeColor, BackColor);
+        if (DropFrame != null) DropFrame.Paint(e.Graphics, new Point(0, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height));
     }
 
     internal void Align(int left, int right, int height, uint dpi, int endPadding = 0, int buttonSpace = 0)

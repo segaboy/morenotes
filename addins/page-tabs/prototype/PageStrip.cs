@@ -241,6 +241,7 @@ internal sealed class PageStrip : ToolStrip
     private readonly Dictionary<string, PageTabButton> buttons = new Dictionary<string, PageTabButton>();
     private readonly Dictionary<string, NotebookTabLabel> labels = new Dictionary<string, NotebookTabLabel>();
     private readonly GroupDrag groupDrag;
+    private NotebookTabLabel dropTarget;
     private readonly ToolStripButton stop;
     private readonly PagePicker add;
     private readonly FloatieShelf floaties;
@@ -398,7 +399,7 @@ internal sealed class PageStrip : ToolStrip
         };
         VisibleChanged += delegate { UpdateEffectTimer(); };
         groupDrag = new GroupDrag(GroupAt, (target, source) =>
-            Perform(delegate { ApplyState(this.store.Change(s => s.Combine(target, source, activeKey))); }));
+            Perform(delegate { ApplyState(this.store.Change(s => s.Combine(target, source, activeKey))); }), ShowDropFrame);
         AddCaption(toolsLabel);
         notice.SetToolTip(toolsLabel, toolsLabel.AccessibleDescription);
         Host.OpenPage += delegate(string id) { Perform(delegate { OpenPageInNewTab(id); }); };
@@ -491,17 +492,10 @@ internal sealed class PageStrip : ToolStrip
     }
     private NotebookTabLabel GroupAt(Point screen)
     {
-        if (!WantsCaptionRow) return null;
-        var grid = Host.GetChildAtPoint(Host.PointToClient(screen), GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) as GroupButtonGrid;
-        if (grid != null) return grid.Group.Pin == null ? null : grid.Group;
-        var point = Host.Captions.PointToClient(screen);
-        var label = Host.Captions.GetChildAtPoint(point, GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) as NotebookTabLabel;
-        if (label != null) return label.Pin == null ? null : label;
-        var item = GetItemAt(PointToClient(screen));
-        var tab = item as PageTabButton;
-        if (tab != null) return tab.Group.Pin == null ? null : tab.Group;
-        var listLabel = item is GroupListButton ? (NotebookTabLabel)item.Tag : null;
-        return listLabel != null && listLabel.Pin != null ? listLabel : null;
+        if (!WantsCaptionRow || !Host.Visible || !Host.Enabled) return null;
+        // The band spans the tab row, caption and toolbox, including the gaps between their controls.
+        var point = PointToClient(screen);
+        return labels.Values.FirstOrDefault(group => group.Visible && group.Pin != null && group.EffectBounds.Contains(point));
     }
     private void BindTool(ToolButton button, Action action)
     {
@@ -771,6 +765,7 @@ internal sealed class PageStrip : ToolStrip
     {
         currentChrome = chrome;
         Host.SetBackdrop(chrome.HighContrast ? null : chrome.Backdrop, chrome.NavigationBounds);
+        groupDrag.AllowAnimation = chrome.AllowAnimation && !chrome.HighContrast;
         if (allowAnimation != chrome.AllowAnimation)
         {
             allowAnimation = chrome.AllowAnimation;
@@ -1450,6 +1445,27 @@ internal sealed class PageStrip : ToolStrip
         // Keep effects on the background, including the gaps between tabs when captions are hidden.
         foreach (var group in animatedGroups)
             group.PaintEffect(e.Graphics, group.EffectBounds, group.EffectBounds.Location);
+    }
+    private void ShowDropFrame(NotebookTabLabel target, NotebookTabLabel source, int opacity)
+    {
+        dropTarget = source == null ? null : target;
+        if (source == null) target.DropFrame = null;
+        else
+        {
+            if (target.DropFrame == null) target.DropFrame = new GroupDropFrame(this, target, source);
+            target.DropFrame.Opacity = opacity;
+        }
+        if (IsDisposed || Disposing) return;
+        Invalidate(Rectangle.Intersect(ClientRectangle, target.EffectBounds));
+        if (target.IsDisposed) return;
+        target.Invalidate();
+        target.Buttons.Invalidate(true);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (dropTarget != null && dropTarget.Visible)
+            dropTarget.DropFrame.Paint(e.Graphics, dropTarget.EffectBounds.Location);
     }
     private void AlignNotebookCaptions()
     {

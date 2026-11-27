@@ -50,7 +50,7 @@ internal static class AppearanceTests
                 bool contrast = surface.IsSystemColor;
                 CheckRibbonEdges(dpi, surface);
                 int inset = HostChrome.Px(contrast ? 4 : surface == dark ? 25 : 18, dpi);
-                var expected = new HostChrome { Dpi = dpi, Surface = surface, Inset = inset, HighContrast = contrast };
+                var expected = new HostChrome { Dpi = dpi, Surface = surface, Inset = inset, HighContrast = contrast, AllowAnimation = !contrast };
                 using (var row = new Bitmap(HostChrome.Px(48, dpi), HostChrome.Px(43, dpi)))
                 using (var g = Graphics.FromImage(row))
                 using (var icon = new SolidBrush(contrast ? SystemColors.WindowText : Color.FromArgb(0, 155, 199)))
@@ -115,6 +115,9 @@ internal static class AppearanceTests
                     }
                 }
                 using (var menuImage = CheckBookmarkMenu(strip, expected)) { }
+                if (dpi == 96 && (surface == dark || contrast))
+                    CheckDropFrame(strip, strip.Items.OfType<PageTabButton>().Single(t => t.Group.Text == "Workshop").Group,
+                        strip.Items.OfType<PageTabButton>().Single(t => t.Group.Text == "Atlas"));
                 if (dpi == 96 && !contrast) CheckEffectRendering(strip, original);
                 CheckGroupListAppearance(strip, original, schedule);
             }
@@ -333,6 +336,63 @@ internal static class AppearanceTests
         // DrawToBitmap paints overlapping siblings in reverse order. The toolbox is frontmost on screen.
         group.Buttons.DrawToBitmap(image, group.Buttons.Bounds);
         return image;
+    }
+
+    private static void CheckDropFrame(PageStrip strip, NotebookTabLabel source, PageTabButton tab)
+    {
+        var target = tab.Group;
+        var area = target.EffectBounds;
+        var palette = (TabRenderer)strip.Renderer;
+        var bandPoint = new Point(palette.HighContrast ? tab.Bounds.Left + tab.Width / 2 : area.Right - 1, strip.Height / 2);
+        Check(palette.HighContrast || strip.GetItemAt(bandPoint) == null, "The drag fixture must hit exposed notebook color beside the last page.");
+        var band = strip.PointToScreen(bandPoint);
+        area.Offset(strip.Location);
+        int tabX = strip.Left + tab.Bounds.Left + tab.Width / 2;
+        var probe = new Point(tabX, strip.AtBottom ? area.Bottom - 2 : area.Top + 1);
+        var sourceColor = palette.HighContrast ? SystemColors.Highlight : source.GroupFill;
+        string active = strip.ActiveTabKey;
+        using (var plain = CaptureGroupLayers(strip, target))
+        {
+            PrototypeTests.SendCaptionDrag(source, 0x0201, source.PointToScreen(new Point(source.Width / 2, source.Height / 2)));
+            try
+            {
+                PrototypeTests.SendCaptionDrag(source, 0x0200, band);
+                Check(!target.DropReady, "Entering an eligible group armed the drop before the hold.");
+                using (var early = CaptureGroupLayers(strip, target))
+                {
+                    Check(early.GetPixel(probe.X, probe.Y) != plain.GetPixel(probe.X, probe.Y),
+                        "Dragging over the exposed band did not start the frame over the visible tab.");
+                    System.Threading.Thread.Sleep(GroupDrag.HoldMilliseconds / 3);
+                    PrototypeTests.SendCaptionDrag(source, 0x0200, band);
+                    using (var later = CaptureGroupLayers(strip, target))
+                        Check((later.GetPixel(probe.X, probe.Y) == early.GetPixel(probe.X, probe.Y)) == palette.HighContrast || target.DropReady,
+                            "The drop frame did not follow the Windows animation setting during the hold.");
+                }
+                // Passing over Pinned cancels the first dwell. Re-entering starts a fresh one.
+                var pinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.Pinned);
+                PrototypeTests.SendCaptionDrag(source, 0x0200, pinned.PointToScreen(new Point(pinned.Width / 2, pinned.Height / 2)));
+                using (var cleared = CaptureGroupLayers(strip, target))
+                    Check(!target.DropReady && cleared.GetPixel(probe.X, probe.Y) == plain.GetPixel(probe.X, probe.Y), "Leaving the target left its frame behind.");
+                PrototypeTests.SendCaptionDrag(source, 0x0200, band);
+                System.Threading.Thread.Sleep(GroupDrag.HoldMilliseconds + 30);
+                PrototypeTests.SendCaptionDrag(source, 0x0200, band);
+                Check(target.DropReady, "Holding over the exposed group band did not arm the drop.");
+                using (var ready = CaptureGroupLayers(strip, target))
+                {
+                    int midY = area.Top + area.Height / 2;
+                    var edges = new[] { new Point(tabX, area.Top + 1), new Point(tabX, area.Bottom - 2),
+                        new Point(area.Left + 1, midY), new Point(area.Right - 2, midY) };
+                    foreach (var point in edges)
+                        Check(ready.GetPixel(point.X, point.Y).ToArgb() == sourceColor.ToArgb(),
+                            "Drop frame lost its incoming color over the tab, caption or toolbox at " + point + " (bottom=" + strip.AtBottom + ").");
+                    Check(ready.GetPixel(tabX, midY) == plain.GetPixel(tabX, midY), "The drop frame covered the destination interior.");
+                }
+            }
+            finally { source.Capture = false; }
+            using (var canceled = CaptureGroupLayers(strip, target))
+                Check(!target.DropReady && target.Visible && strip.ActiveTabKey == active && canceled.GetPixel(probe.X, probe.Y) == plain.GetPixel(probe.X, probe.Y),
+                    "Losing mouse capture combined the notebooks or left their drop indicator visible.");
+        }
     }
 
     private static void CheckEffectLayers(PageStrip strip, PageTabButton tab, Bitmap plain, string effect)
