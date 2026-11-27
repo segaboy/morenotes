@@ -1356,6 +1356,11 @@ internal sealed class PageStrip : ToolStrip
                     label.ListButton.ShowExpandArrow = label.Collapsed;
                     label.ListButton.AccessibleName = "Choose a tab from " + caption;
                     label.ListButton.ToolTipText = label.ListButton.AccessibleName;
+                    // The shared session can change while this window's tab list is open.
+                    if (label.IsCombined && label.ListButton.DropDown.Visible &&
+                        !label.ListButton.DropDownItems.OfType<BookmarkHeader>().Select(h => h.Notebook.GroupKey)
+                            .SequenceEqual(label.Books.Select(b => b.GroupKey)))
+                        RefreshOpenGroupMenu(label);
                 }
                 else if (label.ListButton != null)
                 {
@@ -1560,7 +1565,7 @@ internal sealed class PageStrip : ToolStrip
             {
                 var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
                 int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
-                int memberActions = label.IsCombined ? captions.Length * HostChrome.Px(20, appearance.Dpi) : 0;
+                int memberActions = label.CanSeparateNotebook ? captions.Length * HostChrome.Px(20, appearance.Dpi) : 0;
                 int captionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
                     + TabRenderer.CornerRadius(appearance.Dpi)) + memberActions;
                 if (label.Pinned) captionWidth = Math.Max(captionWidth, floaties.DesiredWidth(label, appearance.Dpi));
@@ -1756,7 +1761,7 @@ internal sealed class PageStrip : ToolStrip
             {
                 var book = label.Books[i];
                 Action detach = null;
-                if (label.IsCombined)
+                if (label.CanSeparateNotebook)
                     detach = () => Perform(delegate {
                         // Separating a pair disposes the list button along with its group.
                         if (popup.Visible) popup.Close(ToolStripDropDownCloseReason.ItemClicked);
@@ -1803,12 +1808,26 @@ internal sealed class PageStrip : ToolStrip
             popup.Close();
             return;
         }
+        if (popup.Items.OfType<PageMenuRow>().Any(row => (string)row.Tag == tab.Key))
+            RefreshOpenGroupMenu(label);
+        var rows = popup.Items.OfType<PageMenuRow>().ToArray();
+        if (rows.Length > 0) rows[Math.Min(index, rows.Length - 1)].Select();
+    }
+    private void RefreshOpenGroupMenu(NotebookTabLabel label)
+    {
+        var list = label.ListButton;
+        var popup = list.DropDown;
+        var selected = popup.Items.OfType<PageMenuRow>().FirstOrDefault(row => row.Selected);
+        var selectedKey = selected == null ? null : (string)selected.Tag;
         popup.SuspendLayout();
         try { BuildGroupMenu(label); }
         finally { popup.ResumeLayout(true); }
         list.AlignOpenMenu();
-        var rows = popup.Items.OfType<PageMenuRow>().ToArray();
-        if (rows.Length > 0) rows[Math.Min(index, rows.Length - 1)].Select();
+        if (selectedKey != null)
+        {
+            var row = popup.Items.OfType<PageMenuRow>().FirstOrDefault(item => (string)item.Tag == selectedKey);
+            if (row != null) row.Select();
+        }
     }
     private void AddCollapseCommand(ToolStripItemCollection menu, NotebookTabLabel label)
     {
@@ -1902,13 +1921,13 @@ internal sealed class PageStrip : ToolStrip
                 }
                 tabMenu.Items.Add(combine);
             }
-            if (button.Group.IsCombined)
+            if (button.Group.CanSeparateNotebook)
             {
                 var book = WorkingSet.BookFor((SavedTab)button.Tag, state.KnownNotebooks());
                 tabMenu.Items.Add("Separate " + book.Name.Replace("&", "&&") + " from group", null,
                     delegate { Perform(delegate { SeparateNotebook(key, book.GroupKey); }); });
-                AddSeparateCommand(tabMenu.Items, key);
             }
+            if (button.Group.IsCombined) AddSeparateCommand(tabMenu.Items, key);
         }
         if (button != null && button.Group.CanCollapse) AddCollapseCommand(tabMenu.Items, button.Group);
         tabMenu.Items.Add("Bookmark this tab", null, delegate { Perform(delegate { SaveBookmark(tab.Page); }); });

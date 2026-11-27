@@ -275,9 +275,9 @@ internal static class AppearanceTests
             foreach (var header in menu.Items.OfType<BookmarkHeader>())
             {
                 var hit = header.DetachBounds;
-                if (!group.IsCombined)
+                if (group.Pinned || group.Books.Length < 2)
                 {
-                    Check(hit.IsEmpty && !header.CanSelect, "A single notebook or Pinned heading acquired a detach action.");
+                    Check(hit.IsEmpty && !header.CanSelect, "A lone visible notebook or Pinned heading acquired a detach action.");
                     continue;
                 }
                 int text = TextRenderer.MeasureText(header.Text, header.Font, Size.Empty,
@@ -977,6 +977,20 @@ internal static class AppearanceTests
     }
     internal static void CheckCaptionArrows(NotebookTabLabel group)
     {
+        // At rest the action uses just the foreground stroke. The hover background is transient.
+        int size = HostChrome.Px(22, group.Dpi);
+        using (var glyph = new Bitmap(size, size))
+        using (var graphics = Graphics.FromImage(glyph))
+        {
+            group.Palette.PaintGroupGlyph(graphics, new Rectangle(0, 0, size, size), GroupGlyph.Separate,
+                Color.Black, Color.White, false);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    Color pixel = glyph.GetPixel(x, y);
+                    Check(pixel.A == 0 || pixel.R == 0, "The resting detach icon acquired a filled badge.");
+                }
+        }
         using (var image = new Bitmap(group.Width, group.Height))
         using (var background = new Bitmap(group.Width, group.Height))
         {

@@ -357,6 +357,8 @@ internal sealed class NotebookTabLabel : Label
     internal string Representative;
     internal readonly bool Pinned;
     internal bool CanCollapse, Collapsed, IsCombined;
+    // Saved combinations may include notebooks with no open group tabs.
+    internal bool CanSeparateNotebook { get { return IsCombined && Books.Length > 1; } }
     internal TabRenderer Palette;
     internal event Action<string> DetachRequested;
     internal event Action<BookmarkNotebook> DetachHoverChanged;
@@ -439,7 +441,7 @@ internal sealed class NotebookTabLabel : Label
     private void MemberCaption(int index, out Rectangle name, out Rectangle button)
     {
         name = button = Rectangle.Empty;
-        if (!IsCombined || index < 0 || index >= Books.Length) return;
+        if (!CanSeparateNotebook || index < 0 || index >= Books.Length) return;
         int left = index == 0 ? Padding.Left : Boundary(index);
         int right = index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
         int width = right - left;
@@ -466,7 +468,7 @@ internal sealed class NotebookTabLabel : Label
     }
     private BookmarkNotebook BookAt(Point point)
     {
-        if (!IsCombined || !ClientRectangle.Contains(point)) return null;
+        if (!CanSeparateNotebook || !ClientRectangle.Contains(point)) return null;
         for (int i = 0; i < Books.Length; i++)
             if (point.X >= Boundary(i) && point.X < Boundary(i + 1) && DetachBounds(i).Contains(point)) return Books[i];
         return null;
@@ -556,7 +558,7 @@ internal sealed class NotebookTabLabel : Label
             horizontal = TextFormatFlags.HorizontalCenter;
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
         var flags = Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-        if (!IsCombined) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
+        if (!CanSeparateNotebook) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
         else for (int i = 0; i < Books.Length; i++)
         {
             Rectangle name, button;
@@ -1082,21 +1084,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            if (glyph == GroupGlyph.Separate)
-            {
-                int diameter = Math.Min(HostChrome.Px(17, Dpi), Math.Min(bounds.Width, bounds.Height));
-                var circle = new Rectangle(bounds.Left + (bounds.Width - diameter) / 2,
-                    bounds.Top + (bounds.Height - diameter) / 2, diameter - 1, diameter - 1);
-                if (circle.Width <= 0) return;
-                Color fill = hovered ? SystemColors.Highlight : contrast ? SystemColors.Window :
-                    Blend(face, ink.GetBrightness() < .5f ? Color.White : Color.Black, 46);
-                ink = hovered ? SystemColors.HighlightText : contrast ? SystemColors.WindowText : NotebookInk(fill);
-                using (var brush = new SolidBrush(fill)) g.FillEllipse(brush, circle);
-                using (var edge = new Pen(contrast ? ink : Blend(fill, ink, 52), HostChrome.Px(1, Dpi)))
-                    g.DrawEllipse(edge, circle);
-                size = Math.Min(size, Math.Max(1, diameter - HostChrome.Px(4, Dpi)));
-            }
-            else if (hovered)
+            if (hovered)
             {
                 int diameter = Math.Min(HostChrome.Px(17, Dpi), Math.Min(bounds.Width, bounds.Height));
                 using (var brush = new SolidBrush(contrast ? SystemColors.Highlight : Blend(face, ink, 18)))
@@ -1110,9 +1098,11 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 if (glyph == GroupGlyph.Separate)
                 {
-                    g.DrawLines(pen, new[] { grid.At(6, 2), grid.At(2, 2), grid.At(2, 14), grid.At(6, 14) });
-                    g.DrawLine(pen, grid.At(6, 8), grid.At(15, 8));
-                    g.DrawLines(pen, new[] { grid.At(11, 4), grid.At(15, 8), grid.At(11, 12) });
+                    // A tab with a diagonal arrow lifting out of its open corner.
+                    g.DrawLines(pen, new[] { grid.At(7, 4), grid.At(2, 4), grid.At(2, 12),
+                        grid.At(3, 13), grid.At(11, 13), grid.At(12, 12), grid.At(12, 9) });
+                    g.DrawLine(pen, grid.At(7, 9), grid.At(14, 2));
+                    g.DrawLines(pen, new[] { grid.At(9, 2), grid.At(14, 2), grid.At(14, 7) });
                 }
                 else PaintArrow(g, pen, grid, size, glyph == GroupGlyph.Expand);
             }

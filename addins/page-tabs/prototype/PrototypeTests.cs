@@ -970,8 +970,39 @@ internal static class PrototypeTests
                     label("Workshop").Pin.Checked && strip.ActiveTabKey == "b/1" && pages.Current == "b/1" &&
                     ((SavedTab)face(combined).Tag).Page.Notebook.Id != "b" && !afterDetach.SeparateNotebook(combination, "id:b"),
                     "Detaching the middle notebook changed unrelated tabs, the active page, order, pins, or surviving combination.");
+                AppearanceTests.CheckCaptionArrows(combined);
+
+                // Pinning Personal's only page leaves two visible notebooks in a saved three-notebook combination.
+                DragCaption(label("Workshop"), combined, true);
+                var personalPage = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Key == outside);
+                AppearanceTests.TogglePin(strip, personalPage, true);
+                combined = label("Atlas / Workshop");
+                combined.ListButton.ShowDropDown();
+                member = combined.ListButton.DropDownItems.OfType<BookmarkHeader>().Single(h => h.Text == "Workshop");
+                ClickInlineTarget(member, member.DetachBounds);
+                Application.DoEvents();
+                var lone = label("Atlas");
+                var saved = store.Read();
+                Check(saved.GroupFor("id:a").Books.SequenceEqual(new[] { "id:a", "id:personal" }) &&
+                    lone.Books.Length == 1 && lone.DetachBounds(0).IsEmpty && label("Workshop").DetachBounds(0).IsEmpty &&
+                    strip.ActiveTabKey == "b/1" && pages.Current == "b/1" && !saved.SeparateNotebook(lone.GroupKey, "id:a"),
+                    "A lone visible notebook kept a detach action, lost its saved partner, or changed the active tab.");
+                lone.ListButton.ShowDropDown();
+                AppearanceTests.CheckPreviewPages(lone);
+                lone.ListButton.HideDropDown();
+                var loneTabMenu = strip.TabMenuFor(saved.Tabs.First(t => t.Key == "a/1"));
+                Check(!loneTabMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Separate Atlas from group"),
+                    "The lone visible notebook still offers to detach itself in its page menu.");
+                AppearanceTests.TogglePin(strip, personalPage, false);
+                combined = label("Atlas / Personal");
+                AppearanceTests.CheckCaptionArrows(combined);
                 combined.ListButton.ShowDropDown();
                 var lastMenu = combined.ListButton.DropDown;
+                AppearanceTests.TogglePin(strip, personalPage, true);
+                var remainingHeader = lastMenu.Items.OfType<BookmarkHeader>().Single();
+                Check(lastMenu.Visible && remainingHeader.Text == "Atlas" && remainingHeader.DetachBounds.IsEmpty &&
+                    !remainingHeader.CanSelect, "An open tab list kept a detach button after its other notebook moved to Pinned.");
+                AppearanceTests.TogglePin(strip, personalPage, false);
                 var lastMember = lastMenu.Items.OfType<BookmarkHeader>().Single(h => h.Text == "Personal");
                 lastMember.Select();
                 var enter = Message.Create(lastMenu.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
@@ -979,6 +1010,7 @@ internal static class PrototypeTests
                 Application.DoEvents();
                 Check(store.Read().CombinedGroups.Count == 0 && ids.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) &&
                     label("Atlas").Visible && label("Personal").Visible && label("Workshop").Visible &&
+                    label("Atlas").DetachBounds(0).IsEmpty && label("Personal").DetachBounds(0).IsEmpty &&
                     pages.Current == "b/1", "Detaching from a pair lost a notebook, an open tab, or the active page.");
                 strip.ClickTab(outside);
                 // Notebook grouping remains available from a page when its caption is hidden.

@@ -259,6 +259,8 @@ internal sealed class WorkingSet
         int bookIndex = group.Books.IndexOf(bookKey);
         if (bookIndex < 0) return false;
         var tabs = Tabs.Where(t => !t.Pinned).ToLookup(t => BookFor(t, known).GroupKey);
+        // Another window may have closed or pinned a member's last tab since this action was shown.
+        if (!tabs.Contains(bookKey) || !group.Books.Any(key => key != bookKey && tabs.Contains(key))) return false;
         if (CollapsedGroups.ContainsKey(bookKey) && tabs[bookKey].Any(t => t.Key == group.SelectedTab))
             CollapsedGroups[bookKey] = group.SelectedTab;
         if (group.Books.Count == 2) return Separate(groupKey);
