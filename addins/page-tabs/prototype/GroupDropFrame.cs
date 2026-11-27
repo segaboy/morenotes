@@ -23,7 +23,7 @@ internal sealed class GroupDropFrame
         var size = target.EffectBounds.Size;
         if (Opacity == 0 || size.Width < 2 || size.Height < 2) return;
         var palette = (TabRenderer)strip.Renderer;
-        int edge = HostChrome.Px(2, palette.Dpi), trim = HostChrome.Px(1, palette.Dpi);
+        int edge = HostChrome.Px(3, palette.Dpi), trim = HostChrome.Px(1, palette.Dpi);
         var state = graphics.Save();
         try
         {

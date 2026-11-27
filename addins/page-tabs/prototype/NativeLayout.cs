@@ -457,6 +457,14 @@ internal sealed class NativeLayout : IDisposable
         }
     }
 
+    internal static void RepaintChildren(IntPtr host, Rectangle area)
+    {
+        var bounds = new RECT { Left = area.Left, Top = area.Top, Right = area.Right, Bottom = area.Bottom };
+        // Invalidate and paint all intersecting child windows in this frame of the drag animation.
+        const uint invalidate = 0x0001, erase = 0x0004, allChildren = 0x0080, updateNow = 0x0100;
+        RedrawWindow(host, ref bounds, IntPtr.Zero, invalidate | erase | allChildren | updateNow);
+    }
+
     private static IEnumerable<IntPtr> Children(IntPtr parent, string className)
     {
         IntPtr child = IntPtr.Zero;
@@ -465,6 +473,7 @@ internal sealed class NativeLayout : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool RedrawWindow(IntPtr handle, ref RECT bounds, IntPtr region, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
     [DllImport("user32.dll", SetLastError=true)] private static extern bool GetWindowRect(IntPtr window, out RECT bounds);

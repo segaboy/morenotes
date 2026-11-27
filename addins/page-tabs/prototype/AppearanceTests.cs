@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 internal static class AppearanceTests
@@ -338,6 +340,78 @@ internal static class AppearanceTests
         return image;
     }
 
+    // The fixture window is offscreen. Record its actual WM_PAINT deliveries into a private
+    // DC so animation tests can read pixels without moving the mouse or capturing the desktop.
+    private sealed class FramePaintSamples : NativeWindow, IDisposable
+    {
+        private readonly Bitmap bitmap;
+        private readonly Point probe;
+        internal readonly List<int> Colors = new List<int>();
+
+        internal FramePaintSamples(Control control, Point probe)
+        {
+            this.probe = probe;
+            bitmap = new Bitmap(control.Width, control.Height);
+            AssignHandle(control.Handle);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg != 0x000F || m.WParam != IntPtr.Zero) { base.WndProc(ref m); return; }
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                IntPtr dc = g.GetHdc();
+                try
+                {
+                    var paint = Message.Create(Handle, m.Msg, dc, IntPtr.Zero);
+                    base.WndProc(ref paint);
+                }
+                finally { g.ReleaseHdc(dc); }
+            }
+            ValidateRect(Handle, IntPtr.Zero);
+            Colors.Add(bitmap.GetPixel(probe.X, probe.Y).ToArgb());
+        }
+        public void Dispose() { ReleaseHandle(); bitmap.Dispose(); }
+        [DllImport("user32.dll")] private static extern bool ValidateRect(IntPtr window, IntPtr rect);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr key, IntPtr point);
+
+    private static IntPtr DragPreviewFor(Control source)
+    {
+        var owner = NativeLayout.RootOf(source.Handle);
+        var window = IntPtr.Zero;
+        while ((window = FindWindowEx(IntPtr.Zero, window, null, "MoreTabs notebook drag preview")) != IntPtr.Zero)
+            if (GetWindow(window, 4) == owner) return window; // GW_OWNER
+        return IntPtr.Zero;
+    }
+
+    private static void CheckDragPreview(NotebookTabLabel source, Point grab, Point cursor, Rectangle sourceBounds)
+    {
+        var window = DragPreviewFor(source);
+        sourceBounds.Offset(cursor.X - grab.X, cursor.Y - grab.Y);
+        Check(window != IntPtr.Zero && source.RectangleToScreen(NativeLayout.Bounds(window, source.Handle)) == sourceBounds,
+            "The drag silhouette lost the source group's size or pointer grab offset.");
+        var coordinates = (IntPtr)((cursor.Y << 16) | (cursor.X & 0xffff));
+        Check(source.Capture && SendMessage(window, 0x0084, IntPtr.Zero, coordinates) == (IntPtr)(-1) &&
+            SendMessage(window, 0x0021, IntPtr.Zero, IntPtr.Zero) == (IntPtr)3, "The silhouette can intercept input or activate.");
+    }
+
+    // Capturing the offscreen caption can queue a mouse move from the real desktop.
+    // Hold the synthetic pointer still while WinForms dispatches real timer and paint messages.
+    private sealed class StationaryPointer : IMessageFilter, IDisposable
+    {
+        private readonly IntPtr caption;
+        internal StationaryPointer(Control caption)
+        {
+            this.caption = caption.Handle;
+            Application.AddMessageFilter(this);
+        }
+        public bool PreFilterMessage(ref Message m) { return m.HWnd == caption && m.Msg == 0x0200; }
+        public void Dispose() { Application.RemoveMessageFilter(this); }
+    }
+
     private static void CheckDropFrame(PageStrip strip, NotebookTabLabel source, PageTabButton tab)
     {
         var target = tab.Group;
@@ -353,24 +427,38 @@ internal static class AppearanceTests
         string active = strip.ActiveTabKey;
         using (var plain = CaptureGroupLayers(strip, target))
         {
-            PrototypeTests.SendCaptionDrag(source, 0x0201, source.PointToScreen(new Point(source.Width / 2, source.Height / 2)));
+            var grab = source.PointToScreen(new Point(source.Width / 3, source.Height / 2));
+            var sourceBounds = strip.RectangleToScreen(source.EffectBounds);
+            PrototypeTests.SendCaptionDrag(source, 0x0201, grab);
+            Check(DragPreviewFor(source) == IntPtr.Zero, "A normal mouse press showed the drag silhouette.");
             try
             {
-                PrototypeTests.SendCaptionDrag(source, 0x0200, band);
-                Check(!target.DropReady, "Entering an eligible group armed the drop before the hold.");
-                using (var early = CaptureGroupLayers(strip, target))
+                using (var paints = new FramePaintSamples(strip, new Point(probe.X - strip.Left, probe.Y - strip.Top)))
+                using (var stationary = new StationaryPointer(source))
                 {
-                    Check(early.GetPixel(probe.X, probe.Y) != plain.GetPixel(probe.X, probe.Y),
-                        "Dragging over the exposed band did not start the frame over the visible tab.");
-                    System.Threading.Thread.Sleep(GroupDrag.HoldMilliseconds / 3);
                     PrototypeTests.SendCaptionDrag(source, 0x0200, band);
-                    using (var later = CaptureGroupLayers(strip, target))
-                        Check((later.GetPixel(probe.X, probe.Y) == early.GetPixel(probe.X, probe.Y)) == palette.HighContrast || target.DropReady,
-                            "The drop frame did not follow the Windows animation setting during the hold.");
+                    Check(!target.DropReady, "Entering an eligible group armed the drop before the hold.");
+                    var wait = System.Diagnostics.Stopwatch.StartNew();
+                    while (!target.DropReady && wait.ElapsedMilliseconds < 2000)
+                    {
+                        Application.DoEvents();
+                        System.Threading.Thread.Sleep(5);
+                    }
+                    Application.DoEvents();
+                    Check(target.DropReady && paints.Colors.Count != 0 && paints.Colors.Last() == sourceColor.ToArgb(),
+                        "The stationary drag did not paint the ready frame without another mouse move. Ready=" + target.DropReady +
+                        ", capture=" + source.Capture + ", preview=" + (DragPreviewFor(source) != IntPtr.Zero) + ", paints=" + paints.Colors.Count +
+                        ", last=" + paints.Colors.LastOrDefault().ToString("X8") + ", expected=" + sourceColor.ToArgb().ToString("X8") +
+                        ", bottom=" + strip.AtBottom + ", high contrast=" + palette.HighContrast + ".");
+                    var intermediate = paints.Colors.Where(c => c != sourceColor.ToArgb() && c != plain.GetPixel(probe.X, probe.Y).ToArgb()).Distinct().Count();
+                    Check(palette.HighContrast ? intermediate == 1 : intermediate >= 4, "The visible drop frame skipped the expected animation steps.");
                 }
+                CheckDragPreview(source, grab, band, sourceBounds);
                 // Passing over Pinned cancels the first dwell. Re-entering starts a fresh one.
                 var pinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.Pinned);
-                PrototypeTests.SendCaptionDrag(source, 0x0200, pinned.PointToScreen(new Point(pinned.Width / 2, pinned.Height / 2)));
+                var pinnedPoint = pinned.PointToScreen(new Point(pinned.Width / 2, pinned.Height / 2));
+                PrototypeTests.SendCaptionDrag(source, 0x0200, pinnedPoint);
+                CheckDragPreview(source, grab, pinnedPoint, sourceBounds);
                 using (var cleared = CaptureGroupLayers(strip, target))
                     Check(!target.DropReady && cleared.GetPixel(probe.X, probe.Y) == plain.GetPixel(probe.X, probe.Y), "Leaving the target left its frame behind.");
                 PrototypeTests.SendCaptionDrag(source, 0x0200, band);
@@ -389,6 +477,11 @@ internal static class AppearanceTests
                 }
             }
             finally { source.Capture = false; }
+            Check(DragPreviewFor(source) == IntPtr.Zero, "Losing capture left the drag silhouette on screen.");
+            PrototypeTests.SendCaptionDrag(source, 0x0201, grab);
+            PrototypeTests.SendCaptionDrag(source, 0x0200, band);
+            PrototypeTests.SendCaptionDrag(source, 0x0202, band);
+            Check(DragPreviewFor(source) == IntPtr.Zero && !source.Capture, "Releasing the mouse left the drag silhouette on screen.");
             using (var canceled = CaptureGroupLayers(strip, target))
                 Check(!target.DropReady && target.Visible && strip.ActiveTabKey == active && canceled.GetPixel(probe.X, probe.Y) == plain.GetPixel(probe.X, probe.Y),
                     "Losing mouse capture combined the notebooks or left their drop indicator visible.");

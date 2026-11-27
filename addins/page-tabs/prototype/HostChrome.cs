@@ -148,7 +148,7 @@ internal sealed class HostChrome
         if (!force && Dpi == dpi && HighContrast == contrast && !layoutChanged && DateTime.UtcNow < nextRead) return;
         nextRead = DateTime.UtcNow.AddSeconds(2);
         int animations;
-        AllowAnimation = SystemParametersInfo(0x1042, 0, out animations, 0) && animations != 0; // SPI_GETCLIENTAREAANIMATION
+        if (SystemParametersInfo(0x1042, 0, out animations, 0)) AllowAnimation = animations != 0; // SPI_GETCLIENTAREAANIMATION
         if (Dpi != dpi || HighContrast != contrast)
         {
             // Retain the measured logical inset when moving a covered window between monitors.

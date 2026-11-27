@@ -241,6 +241,7 @@ internal sealed class PageStrip : ToolStrip
     private readonly Dictionary<string, PageTabButton> buttons = new Dictionary<string, PageTabButton>();
     private readonly Dictionary<string, NotebookTabLabel> labels = new Dictionary<string, NotebookTabLabel>();
     private readonly GroupDrag groupDrag;
+    internal bool DraggingGroup { get { return groupDrag.Dragging; } }
     private NotebookTabLabel dropTarget;
     private readonly ToolStripButton stop;
     private readonly PagePicker add;
@@ -1455,11 +1456,10 @@ internal sealed class PageStrip : ToolStrip
             if (target.DropFrame == null) target.DropFrame = new GroupDropFrame(this, target, source);
             target.DropFrame.Opacity = opacity;
         }
-        if (IsDisposed || Disposing) return;
-        Invalidate(Rectangle.Intersect(ClientRectangle, target.EffectBounds));
-        if (target.IsDisposed) return;
-        target.Invalidate();
-        target.Buttons.Invalidate(true);
+        if (IsDisposed || Disposing || !Host.IsHandleCreated || !Host.Visible) return;
+        var bounds = target.EffectBounds;
+        bounds.Offset(Location);
+        NativeLayout.RepaintChildren(Host.Handle, bounds);
     }
     protected override void OnPaint(PaintEventArgs e)
     {

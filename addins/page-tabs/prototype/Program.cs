@@ -257,7 +257,8 @@ internal static class Program
                         if (!moving.IsEmpty) strip.FollowResize(moving, layout);
                         return;
                     }
-                    if (activity.Pending && layout.FrameEnabled && strip.Host.Enabled && layout.StillReserved(strip.Host.StripBounds)) return;
+                    // OneNote COM reads share the animation's UI thread and can take longer than the entire hold.
+                    if ((strip.DraggingGroup || activity.Pending) && layout.FrameEnabled && strip.Host.Enabled && layout.StillReserved(strip.Host.StripBounds)) return;
                     Rectangle slot = layout.Reserve(true);
                     if (slot.IsEmpty && layout.HoldFileRow(out fileRow, out fileSlot))
                     {
@@ -287,7 +288,7 @@ internal static class Program
                     layout.ReleaseFilePane();
                     strip.Attach(slot, layout);
                     strip.UpdateFocusShortcut();
-                    if (!strip.ProcessMenuRequest()) strip.RefreshActive();
+                    if (!strip.DraggingGroup && !strip.ProcessMenuRequest()) strip.RefreshActive();
                     if (observe != null) observe(slot);
                 }
                 catch (Exception e)
