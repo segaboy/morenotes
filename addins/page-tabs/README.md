@@ -158,17 +158,19 @@ Click the **×** at the left of a page row to close that tab. When one page rema
 
 ![Open Studio collapsed to Floor plan, with two preview stripes that match the other pages in its open list](media/collapsed-notebook.png)
 
-Up to two previews sit between the visible page and the list icon, tucked behind one another. Reading left to right, they represent the first two other tabs in the list. Each preview is as wide as the list icon and has an inactive tab face with a stripe in its page’s section color. If the window is too narrow for a preview, open the list and choose **Expand**. The stripes follow the dock edge. Click the caption to cycle through left, center, and right alignment across the space from the toolbox to the group's right edge.
+Up to two previews sit between the visible page and the list icon, tucked behind one another. Reading left to right, they represent the first two other tabs in the list. Each preview is as wide as the list icon and has an inactive tab face with a stripe in its page’s section color. If the window is too narrow for a preview, right-click the visible page tab and choose **Expand notebook tabs** or **Expand pinned tabs**. The stripes follow the dock edge. Click the caption to cycle through left, center, and right alignment across the space from the toolbox to the group's right edge.
 
 ![Two narrow tab previews and the list icon behind the visible page, with the notebook name aligned left, center, and right](media/collapsed-alignment.png)
 
 To combine notebook groups, drag one notebook's **label**. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
-![The Pinned group with one tab preview beside a combined group with two previews. The open list shows the corresponding Open Studio and Workshop pages.](media/combined-notebooks.png)
+To take one notebook out of a combined group, open the tab list and click the small arrow leaving a bracket beside that notebook's name. Its open tabs move together into their own group, and the current page stays active. In a three-notebook group, the other two stay combined. Separating a pair leaves two individual notebook groups.
+
+![A combined group's tab list, with a separate-notebook arrow beside each notebook name](media/combined-notebooks.png)
 
 When a notebook label is hidden or its tabs are in the overflow menu, right-click a page tab and use **Combine group with** to choose the other notebook.
 
-Drag another notebook onto a combined group to add it. The pin moves the entire group together. If either group was already pinned, the combination keeps its place among pinned groups. Individually pinned page tabs stay in **Pinned**. Use **Separate notebook groups** at the bottom of the list to split the combination into individual notebook groups. Separating a pinned combination keeps its notebooks pinned.
+Drag another notebook onto a combined group to add it. The pin moves the entire group together. If either group was already pinned, the combination keeps its place among pinned groups. Individually pinned page tabs stay in **Pinned**. You can also right-click a page tab and choose **Separate [notebook name] from group** to take its notebook out, or **Separate notebook groups** to split the entire combination. Separating a pinned combination keeps its notebooks pinned.
 
 The bookmarks menu lists notebooks alphabetically, with each notebook's icon and name on a band in its color. Within each notebook, pages appear in the order they were bookmarked. Bookmark entries use the same headers and page rows as the collapsed-tab list. The widest section name sets the width of the colored right-hand column across the menu. If a name exceeds the available screen width, the cell shows an ellipsis and the tooltip gives the full name.
 

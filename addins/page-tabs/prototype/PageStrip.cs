@@ -649,7 +649,17 @@ internal sealed class PageStrip : ToolStrip
         }
         if ((keyData == Keys.Enter || keyData == Keys.Space) && index >= 0)
         {
-            if (choices[index] is ToolStripDropDownItem) ((ToolStripDropDownItem)choices[index]).ShowDropDown();
+            var dropdown = choices[index] as ToolStripDropDownItem;
+            if (dropdown != null)
+            {
+                dropdown.ShowDropDown();
+                if (dropdown is GroupListButton)
+                {
+                    var rows = dropdown.DropDownItems.OfType<PageMenuRow>();
+                    var selected = rows.FirstOrDefault(row => row.Checked) ?? rows.FirstOrDefault();
+                    if (selected != null) selected.Select();
+                }
+            }
             else { choices[index].PerformClick(); if (!options.DropDown.Visible && choices[index] != newNote) ReturnToEditor(); }
             return true;
         }
@@ -1739,22 +1749,35 @@ internal sealed class PageStrip : ToolStrip
         var menu = label.ListButton.DropDownItems;
         ClearMenu(menu);
         var sections = label.ListButton.MenuSections;
+        string groupKey = label.GroupKey;
         for (int i = 0; i < sections.Length; i++)
         {
-            menu.Add(label.Pinned ? new BookmarkHeader(label.Text, label.GroupFill) : NotebookHeading(label.Books[i]));
+            if (label.Pinned) menu.Add(new BookmarkHeader(label.Text, label.GroupFill));
+            else
+            {
+                var book = label.Books[i];
+                Action detach = null;
+                if (label.IsCombined)
+                    detach = () => Perform(delegate {
+                        // Separating a pair disposes the list button along with its group.
+                        if (popup.Visible) popup.Close(ToolStripDropDownCloseReason.ItemClicked);
+                        SeparateNotebook(groupKey, book.GroupKey);
+                    });
+                menu.Add(NotebookHeading(book, detach));
+            }
             foreach (var page in sections[i]) AddGroupPage(menu, label, page);
         }
-        string groupKey = label.GroupKey;
-        if (label.CanCollapse || label.IsCombined || !WantsCaptionRow) menu.Add(new ToolStripSeparator());
-        if (label.CanCollapse) AddCollapseCommand(menu, label);
-        if (label.IsCombined) AddSeparateCommand(menu, groupKey);
-        if (!WantsCaptionRow) menu.Add(EffectMenu(groupKey));
+        if (!WantsCaptionRow)
+        {
+            menu.Add(new ToolStripSeparator());
+            menu.Add(EffectMenu(groupKey));
+        }
         SizePageMenu(popup);
     }
-    private BookmarkHeader NotebookHeading(BookmarkNotebook book)
+    private BookmarkHeader NotebookHeading(BookmarkNotebook book, Action detach = null)
     {
         Color fill = state.ThemesEnabled ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
-        return new BookmarkHeader(book.Name, fill, book);
+        return new BookmarkHeader(book.Name, fill, book, detach);
     }
     private void AddGroupPage(ToolStripItemCollection menu, NotebookTabLabel label, PageTabButton button)
     {
@@ -1804,6 +1827,10 @@ internal sealed class PageStrip : ToolStrip
     private void AddSeparateCommand(ToolStripItemCollection menu, string key)
     {
         menu.Add("Separate notebook groups", null, delegate { Perform(delegate { ApplyState(store.Change(s => s.Separate(key))); }); });
+    }
+    private void SeparateNotebook(string groupKey, string bookKey)
+    {
+        ApplyState(store.Change(s => s.SeparateNotebook(groupKey, bookKey)));
     }
     private void BuildOverflowMenu()
     {
@@ -1876,7 +1903,13 @@ internal sealed class PageStrip : ToolStrip
                 }
                 tabMenu.Items.Add(combine);
             }
-            if (button.Group.IsCombined) AddSeparateCommand(tabMenu.Items, key);
+            if (button.Group.IsCombined)
+            {
+                var book = WorkingSet.BookFor((SavedTab)button.Tag, state.KnownNotebooks());
+                tabMenu.Items.Add("Separate " + book.Name.Replace("&", "&&") + " from group", null,
+                    delegate { Perform(delegate { SeparateNotebook(key, book.GroupKey); }); });
+                AddSeparateCommand(tabMenu.Items, key);
+            }
         }
         if (button != null && button.Group.CanCollapse) AddCollapseCommand(tabMenu.Items, button.Group);
         tabMenu.Items.Add("Bookmark this tab", null, delegate { Perform(delegate { SaveBookmark(tab.Page); }); });

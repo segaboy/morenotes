@@ -248,6 +248,30 @@ internal sealed class WorkingSet
         return CombinedGroups.Remove(group);
     }
 
+    internal bool SeparateNotebook(string groupKey, string bookKey)
+    {
+        var group = CombinedGroups.Find(g => g.Key == groupKey);
+        if (!GroupByNotebook || group == null || String.IsNullOrEmpty(bookKey)) return false;
+        var known = KnownNotebooks();
+        // A menu opened before another window learned the notebook ID can still identify its member.
+        if (!group.Books.Contains(bookKey) && bookKey.StartsWith("name:", StringComparison.Ordinal))
+            bookKey = ResolveNamedPin(bookKey, known);
+        int bookIndex = group.Books.IndexOf(bookKey);
+        if (bookIndex < 0) return false;
+        var tabs = Tabs.Where(t => !t.Pinned).ToLookup(t => BookFor(t, known).GroupKey);
+        if (CollapsedGroups.ContainsKey(bookKey) && tabs[bookKey].Any(t => t.Key == group.SelectedTab))
+            CollapsedGroups[bookKey] = group.SelectedTab;
+        if (group.Books.Count == 2) return Separate(groupKey);
+
+        group.Books.RemoveAt(bookIndex);
+        int pinIndex = PinnedNotebookKeys.IndexOf(groupKey);
+        if (pinIndex >= 0) PinnedNotebookKeys.Insert(bookIndex == 0 ? pinIndex : pinIndex + 1, bookKey);
+
+        var remainingTabs = group.Books.SelectMany(key => tabs[key]).Select(t => t.Key);
+        if (!remainingTabs.Contains(group.SelectedTab)) group.SelectedTab = remainingTabs.FirstOrDefault();
+        return true;
+    }
+
     internal static BookmarkNotebook BookFor(SavedTab tab, ILookup<string, BookmarkNotebook> known)
     {
         var book = tab.Page.NotebookForMenu();

@@ -701,7 +701,7 @@ internal static class PrototypeTests
                 var first = strip.Items.OfType<PageTabButton>().First(t => t.Group == atlas);
                 var single = strip.Items.OfType<PageTabButton>().Single(t => t.Group == label("Workshop"));
                 Check(single.CollapseBounds.IsEmpty && single.Group.ListButton == null, "A one-page notebook acquired a disclosure.");
-                ClickCloseTarget(first, first.CollapseBounds, false);
+                ClickInlineTarget(first, first.CollapseBounds, false);
                 Check(!atlas.Collapsed && strip.ActiveTabKey == "a/1", "Dragging off the arrow should cancel the collapse.");
                 ClickDisclosure(strip, atlas);
             }
@@ -719,7 +719,7 @@ internal static class PrototypeTests
                 strip.CloseTab((SavedTab)face().Tag);
                 Check(((SavedTab)face().Tag).Key == "a/1" && atlas.ListButton.Available && strip.ActiveTabKey == "b/1",
                     "Closing the remembered tab must promote a remaining notebook tab without switching pages.");
-                // The tab list keeps its keyboard-accessible expand command with captions hidden.
+                // The tab's context menu remains accessible with captions hidden.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 Check(!atlas.Visible && !atlas.Buttons.Visible && atlas.ListButton.Available,
                     "Hidden labels must release the button grid and keep the collapsed pages accessible.");
@@ -731,11 +731,10 @@ internal static class PrototypeTests
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
                 atlas.ListButton.HideDropDown();
-                atlas.ListButton.ShowDropDown();
-                var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
+                var command = strip.TabMenuFor((SavedTab)face().Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
                 command.PerformClick();
-                Check(atlas.ListButton == null && !store.Read().CollapsedGroups.Any(), "The list could not expand a notebook with hidden labels.");
-                Console.WriteLine("PASS reopened collapsed notebook, hidden captions and expansion from the list.");
+                Check(atlas.ListButton == null && !store.Read().CollapsedGroups.Any(), "The page context menu could not expand a notebook with hidden labels.");
+                Console.WriteLine("PASS reopened collapsed notebook, hidden captions and expansion from a page's context menu.");
                 return;
             }
             var listButton = atlas.ListButton;
@@ -788,7 +787,9 @@ internal static class PrototypeTests
             ClickDisclosure(strip, combined);
             PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
-            combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
+            var atlasHeader = combined.ListButton.DropDownItems.OfType<BookmarkHeader>().Single(h => h.Text == "Atlas");
+            ClickInlineTarget(atlasHeader, atlasHeader.DetachBounds);
+            Application.DoEvents();
             Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
             Check(label("Atlas").Animation.Kind == GroupEffect.Snowfall && label("Workshop").Animation.Kind == GroupEffect.FallingLeaves,
                 "Separating notebooks must restore each notebook's own effect.");
@@ -836,9 +837,10 @@ internal static class PrototypeTests
                 pinned.ListButton.DropDownItems.OfType<BookmarkHeader>().Single().Text == "Pinned", "Pinned menu mixed notebook groups or lost page order.");
             if (reopen)
             {
-                pinned.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand pinned tabs").PerformClick();
+                pinned.ListButton.HideDropDown();
+                ClickDisclosure(strip, pinned);
                 Check(pinned.ListButton == null && strip.Items.OfType<PageTabButton>().Count(t => t.Group == pinned && t.Available) == 3,
-                    "Expanding the Pinned menu lost a page.");
+                    "Expanding Pinned from its preview lost a page.");
             }
             else
             {
@@ -912,6 +914,10 @@ internal static class PrototypeTests
                 Check(!combined.Collapsed && combined.ListButton == null &&
                     strip.Items.OfType<PageTabButton>().Count(t => t.Group == combined && t.Available) == 3,
                     "Restart lost the expanded presentation of the combined group.");
+                var tabMenu = strip.TabMenuFor(store.Read().Tabs.Single(t => t.Key == "b/1"));
+                Check(tabMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Separate Workshop from group") &&
+                    tabMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Separate notebook groups"),
+                    "An expanded page's context menu lost its notebook-specific or whole-combination action.");
                 ClickDisclosure(strip, combined);
             }
             var blend = Option(strip, "Appearance", "Blend combined group colors");
@@ -932,11 +938,38 @@ internal static class PrototypeTests
                 combined = label("Atlas / Workshop / Personal");
                 CheckBandColors(combined, true);
                 Check(combined.Pin.Checked && ((SavedTab)face(combined).Tag).Key == outside, "Adding a third notebook lost the pin or active tab.");
+                strip.ClickTab("b/1");
+                string combination = combined.GroupKey;
+                var menu = combined.ListButton.DropDown;
                 combined.ListButton.ShowDropDown();
-                combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
+                var member = menu.Items.OfType<BookmarkHeader>().Single(h => h.Text == "Workshop");
+                var title = new Point(member.Bounds.Left + member.DetachBounds.Left - 4, member.Bounds.Top + member.Height / 2);
+                LeftClickItem(member, false, title);
+                ClickInlineTarget(member, member.DetachBounds, false);
+                Check(menu.Visible && store.Read().CombinedGroups.Single().Books.Count == 3 && pages.Current == "b/1",
+                    "The notebook name or a canceled icon press detached a member, dismissed the list, or changed pages.");
+                ClickInlineTarget(member, member.DetachBounds);
+                Application.DoEvents();
+                var afterDetach = store.Read();
+                var remainder = afterDetach.CombinedGroups.Single();
+                combined = label("Atlas / Personal");
+                Check(remainder.Key == combination && remainder.Books.SequenceEqual(new[] { "id:a", "id:personal" }) &&
+                    ids.SequenceEqual(afterDetach.Tabs.Select(t => t.Key)) && combined.Collapsed && combined.Pin.Checked &&
+                    label("Workshop").Pin.Checked && strip.ActiveTabKey == "b/1" && pages.Current == "b/1" &&
+                    ((SavedTab)face(combined).Tag).Page.Notebook.Id != "b" && !afterDetach.SeparateNotebook(combination, "id:b"),
+                    "Detaching the middle notebook changed unrelated tabs, the active page, order, pins, or surviving combination.");
+                combined.ListButton.ShowDropDown();
+                var lastMenu = combined.ListButton.DropDown;
+                var lastMember = lastMenu.Items.OfType<BookmarkHeader>().Single(h => h.Text == "Personal");
+                lastMember.Select();
+                var enter = Message.Create(lastMenu.Handle, 0x0100, (IntPtr)Keys.Enter, IntPtr.Zero);
+                Check(lastMenu.PreProcessMessage(ref enter), "The selected notebook's detach action did not handle Enter.");
+                Application.DoEvents();
                 Check(store.Read().CombinedGroups.Count == 0 && ids.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) &&
-                    label("Atlas").Visible && label("Personal").Visible && label("Workshop").Visible, "Separating lost a notebook or an open tab.");
-                // Verify the same command from a page when neither caption can be dragged.
+                    label("Atlas").Visible && label("Personal").Visible && label("Workshop").Visible &&
+                    pages.Current == "b/1", "Detaching from a pair lost a notebook, an open tab, or the active page.");
+                strip.ClickTab(outside);
+                // Notebook grouping remains available from a page when its caption is hidden.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 var context = strip.TabMenuFor(store.Read().Tabs.First());
                 var destinations = context.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Combine group with");
@@ -1011,8 +1044,12 @@ internal static class PrototypeTests
                     strip.RefreshActive();
                 }
             }
-            combined.ListButton.ShowDropDown();
+            strip.FocusPageTabs(IntPtr.Zero);
+            combined.ListButton.Select();
+            PressStripKey(strip, Keys.Enter);
             var list = combined.ListButton.DropDownItems;
+            Check(combined.ListButton.DropDown.Visible && list.OfType<PageMenuRow>().Single(r => r.Selected).Checked,
+                "Entering the tab list with the keyboard must focus the active page.");
             AppearanceTests.CheckPreviewPages(combined);
             Check(list.OfType<BookmarkHeader>().Select(i => i.Text).SequenceEqual(new[]{"Atlas","Workshop"}) &&
                 list.OfType<ToolStripMenuItem>().Where(i => i.Tag is string).Select(i => (string)i.Tag).SequenceEqual(ids.Take(3)),
@@ -1067,13 +1104,13 @@ internal static class PrototypeTests
         int navigations = 0;
         pages.DuringNavigation = delegate { navigations++; };
         var other = row(duplicate);
-        ClickCloseTarget(other, other.CloseBounds, false);
+        ClickInlineTarget(other, other.CloseBounds, false);
         Check(menu.Visible && strip.TabCount == count + outside && strip.ActiveTabKey == "a/1" && navigations == 0,
             "Releasing outside the group row X must cancel the close without opening the row.");
         foreach (string key in new[] { duplicate, "a/1" })
         {
             var target = row(key);
-            ClickCloseTarget(target, target.CloseBounds);
+            ClickInlineTarget(target, target.CloseBounds);
             Application.DoEvents();
             count--;
             Check(menu.Visible && menu.Items.OfType<PageMenuRow>().Count() == count && strip.TabCount == count + outside &&
@@ -1084,7 +1121,7 @@ internal static class PrototypeTests
         while (count > 0)
         {
             var target = menu.Items.OfType<PageMenuRow>().First();
-            if (count == 1) ClickCloseTarget(target, target.CloseBounds);
+            if (count == 1) ClickInlineTarget(target, target.CloseBounds);
             else
             {
                 target.Select();
@@ -1700,14 +1737,14 @@ internal static class PrototypeTests
         SendMessage(menu.Handle, right ? 0x0205 : 0x0202, IntPtr.Zero, point);
     }
 
-    private static void ClickCloseTarget(ToolStripItem tab, Rectangle close, bool releaseOnIcon = true)
+    private static void ClickInlineTarget(ToolStripItem tab, Rectangle hit, bool releaseOnIcon = true)
     {
         var parent = tab.GetCurrentParent();
-        int x = tab.Bounds.Left + close.Left + close.Width / 2;
-        int y = tab.Bounds.Top + close.Top + close.Height / 2;
-        Check(parent.GetItemAt(x, y) == tab, "Close target does not hit the intended tab.");
+        int x = tab.Bounds.Left + hit.Left + hit.Width / 2;
+        int y = tab.Bounds.Top + hit.Top + hit.Height / 2;
+        Check(!hit.IsEmpty && parent.GetItemAt(x, y) == tab, "The inline control does not hit the intended item.");
         SendMessage(parent.Handle, 0x0201, (IntPtr)1, (IntPtr)((y << 16) | x));
-        if (!releaseOnIcon) x = tab.Bounds.Left + tab.Width / 2;
+        if (!releaseOnIcon) x = hit.Left > 0 ? tab.Bounds.Left + hit.Left - 1 : tab.Bounds.Left + hit.Right;
         SendMessage(parent.Handle, 0x0202, IntPtr.Zero, (IntPtr)((y << 16) | x));
     }
 
@@ -1717,9 +1754,9 @@ internal static class PrototypeTests
         string selected = strip.ActiveTabKey, page = source.Current;
         var duplicate = strip.Items.OfType<PageTabButton>().First(t => !t.Checked && ((SavedTab)t.Tag).Page.Id == page);
         AppearanceTests.TogglePin(strip, duplicate, true);
-        ClickCloseTarget(duplicate, duplicate.CloseBounds, false);
+        ClickInlineTarget(duplicate, duplicate.CloseBounds, false);
         Check(strip.TabCount == count && strip.ActiveTabKey == selected, "Dragging off the close icon activated or closed its tab.");
-        ClickCloseTarget(duplicate, duplicate.CloseBounds);
+        ClickInlineTarget(duplicate, duplicate.CloseBounds);
         Check(!strip.Items.Contains(duplicate) && strip.TabCount == count - 1 && strip.ActiveTabKey == selected && source.Current == page,
             "Closing a pinned duplicate must preserve the selected tab and editor page.");
 
@@ -1727,13 +1764,13 @@ internal static class PrototypeTests
         strip.MoreTabs.ShowDropDown();
         var hidden = strip.MoreTabs.DropDownItems.OfType<PageTabButton>().First();
         string hiddenKey = ((SavedTab)hidden.Tag).Key;
-        ClickCloseTarget(hidden, hidden.CloseBounds);
+        ClickInlineTarget(hidden, hidden.CloseBounds);
         Check(!strip.Items.OfType<PageTabButton>().Any(t => ((SavedTab)t.Tag).Key == hiddenKey) &&
             strip.TabCount == count - 2 && strip.ActiveTabKey == selected && source.Current == page,
             "Closing an overflow tab switched pages or failed to remove it.");
         strip.Host.Width = 850;
         var active = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-        ClickCloseTarget(active, active.CloseBounds);
+        ClickInlineTarget(active, active.CloseBounds);
         Check(!strip.Items.Contains(active) && strip.TabCount == count - 3 && source.Current == page, "Closing the active tab changed the editor page.");
         while (strip.TabCount > 0)
         {

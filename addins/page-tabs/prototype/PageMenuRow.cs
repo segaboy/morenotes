@@ -4,45 +4,61 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-// Handle the close target before a normal menu-item release can open the page and dismiss the list.
+// Handle the inline buttons before a normal menu-item release can open a page and dismiss the list.
 internal sealed class GroupPageMenu : ToolStripDropDownMenu
 {
-    private PageMenuRow closePressed;
+    private ToolStripItem pressedButton;
 
-    private PageMenuRow CloseTarget(Point point)
+    private static ToolStripItem ButtonAt(ToolStripItem item, Point point)
     {
-        var row = GetItemAt(point) as PageMenuRow;
-        if (row == null || !row.Enabled) return null;
-        point.Offset(-row.Bounds.Left, -row.Bounds.Top);
-        return row.CloseBounds.Contains(point) ? row : null;
+        if (item == null || !item.Enabled) return null;
+        point.Offset(-item.Bounds.Left, -item.Bounds.Top);
+        var row = item as PageMenuRow;
+        if (row != null && row.CloseBounds.Contains(point)) return row;
+        var header = item as BookmarkHeader;
+        return header != null && header.DetachBounds.Contains(point) ? header : null;
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        closePressed = e.Button == MouseButtons.Left ? CloseTarget(e.Location) : null;
-        if (closePressed == null) base.OnMouseDown(e);
+        pressedButton = null;
+        var item = GetItemAt(e.Location);
+        if (e.Button == MouseButtons.Left) pressedButton = ButtonAt(item, e.Location);
+        // Only the arrow acts on a heading. Its name and the rest of the band are inert.
+        if (pressedButton == null && !(item is BookmarkHeader)) base.OnMouseDown(e);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        var item = GetItemAt(e.Location);
         if (e.Button == MouseButtons.Left)
         {
-            var pressed = closePressed;
-            closePressed = null;
-            var released = CloseTarget(e.Location);
+            var pressed = pressedButton;
+            pressedButton = null;
+            var released = ButtonAt(item, e.Location);
             if (pressed != null || released != null)
             {
-                if (pressed != null && pressed == released) pressed.CloseTab();
+                if (pressed != null && pressed == released)
+                {
+                    var row = pressed as PageMenuRow;
+                    if (row != null) row.CloseTab();
+                    else ((BookmarkHeader)pressed).Detach();
+                }
                 return;
             }
         }
-        base.OnMouseUp(e);
+        if (!(item is BookmarkHeader)) base.OnMouseUp(e);
     }
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
-        if (!Capture) closePressed = null;
+        if (!Capture) pressedButton = null;
         base.OnMouseCaptureChanged(e);
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
+        if (keys == Keys.Enter || keys == Keys.Space)
+        {
+            var header = Items.OfType<BookmarkHeader>().FirstOrDefault(item => item.Selected && item.Enabled);
+            if (header != null) { header.Detach(); return true; }
+        }
         if (keys == Keys.Delete)
         {
             var row = Items.OfType<PageMenuRow>().FirstOrDefault(item => item.Selected && item.Enabled);

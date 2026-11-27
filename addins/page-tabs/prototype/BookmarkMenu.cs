@@ -139,21 +139,69 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
 {
     internal readonly BookmarkNotebook Notebook;
     private readonly Color color;
-    internal BookmarkHeader(string name, Color fill, BookmarkNotebook notebook = null)
+    private readonly Action detach;
+    private bool detachHovered;
+    private const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+
+    internal BookmarkHeader(string name, Color fill, BookmarkNotebook notebook = null, Action detach = null)
     {
         Notebook = notebook;
         color = fill;
+        this.detach = detach;
         Text = AccessibleName = name;
-        AccessibleRole = AccessibleRole.StaticText;
-        Enabled = false;
+        Enabled = detach != null;
+        AccessibleRole = Enabled ? AccessibleRole.MenuItem : AccessibleRole.StaticText;
+        if (Enabled)
+        {
+            AccessibleName = "Separate " + name + " from group";
+            AccessibleDescription = "Move this notebook and its tabs into their own group.";
+            AutoToolTip = false;
+            ToolTipText = AccessibleName + ". Click the arrow beside the notebook name.";
+            Click += delegate { detach(); };
+        }
     }
-    public override bool CanSelect { get { return false; } }
+    public override bool CanSelect { get { return detach != null; } }
+    // Notebook names may contain ampersands. Typing a menu mnemonic must never split a group.
+    protected override bool ProcessMnemonic(char charCode) { return false; }
+    internal void Detach() { if (detach != null) detach(); }
+    private int NameWidth { get { return TextRenderer.MeasureText(Text, Font, Size.Empty, Measure).Width; } }
+    internal Rectangle DetachBounds
+    {
+        get
+        {
+            var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
+            if (detach == null || palette == null) return Rectangle.Empty;
+            uint dpi = palette.Dpi;
+            var face = PageMenuRow.FaceBounds(this, dpi);
+            int start = face.Left + HostChrome.Px(22, dpi), right = face.Right - HostChrome.Px(7, dpi);
+            int width = Math.Min(HostChrome.Px(22, dpi), right - start);
+            if (width <= 0) return Rectangle.Empty;
+            int left = Math.Min(start + NameWidth + HostChrome.Px(4, dpi), right - width);
+            return new Rectangle(left, face.Top, width, face.Height);
+        }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        SetDetachHover(DetachBounds.Contains(e.Location));
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        SetDetachHover(false);
+        base.OnMouseLeave(e);
+    }
+    private void SetDetachHover(bool hovered)
+    {
+        if (detachHovered == hovered) return;
+        detachHovered = hovered;
+        Invalidate();
+    }
     public override Size GetPreferredSize(Size constrainingSize)
     {
         var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
         if (palette == null) return base.GetPreferredSize(constrainingSize);
-        int text = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
-        return new Size(text + HostChrome.Px(40, palette.Dpi), Math.Max(Font.Height + HostChrome.Px(12, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
+        return new Size(NameWidth + HostChrome.Px(detach == null ? 40 : 66, palette.Dpi),
+            Math.Max(Font.Height + HostChrome.Px(12, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -184,10 +232,15 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
             for (int i = 1; i <= 3; i++)
                 g.DrawLine(pen, x + size * 3 / 4, y + i * size / 5, x + size - 1, y + i * size / 5);
         }
-        int inset = HostChrome.Px(22, palette.Dpi);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(face.Left + inset, face.Top,
-            Math.Max(0, face.Width - inset - HostChrome.Px(7, palette.Dpi)), face.Height), ink,
-            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
-            TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        int textLeft = face.Left + HostChrome.Px(22, palette.Dpi);
+        var button = DetachBounds;
+        int textRight = button.IsEmpty ? face.Right - HostChrome.Px(7, palette.Dpi) : button.Left - HostChrome.Px(4, palette.Dpi);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(textLeft, face.Top, Math.Max(0, textRight - textLeft), face.Height), ink,
+            Measure | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+        if (!button.IsEmpty)
+        {
+            bool keyboardFocus = Selected && !Bounds.Contains(Owner.PointToClient(Control.MousePosition));
+            palette.PaintGroupGlyph(g, button, GroupGlyph.Separate, ink, fill, detachHovered || keyboardFocus);
+        }
     }
 }

@@ -136,6 +136,7 @@ internal sealed class GroupListButton : StripMenuButton
 }
 
 internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, NewTab, GroupList }
+internal enum GroupGlyph { Collapse, Expand, Separate }
 
 internal sealed class ToolButton : ToolStripButton
 {
@@ -834,7 +835,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
                 var arrow = page.CollapseBounds;
                 if (!arrow.IsEmpty)
-                    PaintGroupArrow(e.Graphics, arrow, false, TextColor(page), face, page.CollapseHovered);
+                    PaintGroupGlyph(e.Graphics, arrow, GroupGlyph.Collapse, TextColor(page), face, page.CollapseHovered);
                 if (ShowThemeIcon(page))
                 {
                     if (sprites != null)
@@ -921,7 +922,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 var preview = list.Previews[list.Previews.Length - 1];
                 var face = PageFill(preview.GroupSectionColor, preview.SectionName, false, false, false);
-                PaintGroupArrow(e.Graphics, arrow, true, contrast ? Ink : NotebookInk(face), face, list.ExpandHovered);
+                PaintGroupGlyph(e.Graphics, arrow, GroupGlyph.Expand, contrast ? Ink : NotebookInk(face), face, list.ExpandHovered);
             }
             DrawToolIcon(e, ToolIcon.GroupList);
             return;
@@ -982,7 +983,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         g.DrawLines(pen, new[] { grid.At(8, 2), grid.At(2, 8), grid.At(8, 14) });
     }
 
-    private void PaintGroupArrow(Graphics g, Rectangle bounds, bool right, Color ink, Color face, bool hovered)
+    internal void PaintGroupGlyph(Graphics g, Rectangle bounds, GroupGlyph glyph, Color ink, Color face, bool hovered)
     {
         int size = Math.Min(HostChrome.Px(13, Dpi), Math.Min(bounds.Width, bounds.Height));
         if (size <= 0) return;
@@ -1002,7 +1003,15 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             g.TranslateTransform(bounds.Left + (bounds.Width - size) / 2, bounds.Top + (bounds.Height - size) / 2);
             var grid = new IconGrid(size);
             using (var pen = new Pen(ink, grid.Stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                PaintArrow(g, pen, grid, size, right);
+            {
+                if (glyph == GroupGlyph.Separate)
+                {
+                    g.DrawLines(pen, new[] { grid.At(6, 2), grid.At(2, 2), grid.At(2, 14), grid.At(6, 14) });
+                    g.DrawLine(pen, grid.At(6, 8), grid.At(15, 8));
+                    g.DrawLines(pen, new[] { grid.At(11, 4), grid.At(15, 8), grid.At(11, 12) });
+                }
+                else PaintArrow(g, pen, grid, size, glyph == GroupGlyph.Expand);
+            }
         }
         finally { g.Restore(saved); }
     }

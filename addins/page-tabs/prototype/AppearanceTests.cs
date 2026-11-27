@@ -265,6 +265,33 @@ internal static class AppearanceTests
         var palette = (TabRenderer)strip.Renderer;
         var page = strip.Items.OfType<PageTabButton>().Single(t => t.Available && t.Group == group);
         var key = ((SavedTab)page.Tag).Key;
+        var menu = list.DropDown;
+        Check(!menu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Expand notebook tabs" || i.Text == "Expand pinned tabs" ||
+            i.Text == "Separate notebook groups") && !(menu.Items[menu.Items.Count - 1] is ToolStripSeparator),
+            "The tab list must omit layout commands and trailing separators.");
+        using (var image = new Bitmap(menu.Width, menu.Height))
+        {
+            menu.DrawToBitmap(image, menu.ClientRectangle);
+            foreach (var header in menu.Items.OfType<BookmarkHeader>())
+            {
+                var hit = header.DetachBounds;
+                if (!group.IsCombined)
+                {
+                    Check(hit.IsEmpty && !header.CanSelect, "A single notebook or Pinned heading acquired a detach action.");
+                    continue;
+                }
+                int text = TextRenderer.MeasureText(header.Text, header.Font, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+                Check(header.CanSelect && hit.Width >= HostChrome.Px(14, palette.Dpi) && hit.Right <= header.Width &&
+                    hit.Left >= text && hit.Left <= text + HostChrome.Px(40, palette.Dpi),
+                    "The detach target must follow the notebook name and remain inside the heading.");
+                hit.Offset(header.Bounds.Location);
+                var ink = image.GetPixel(hit.Left, hit.Top + hit.Height / 2).ToArgb();
+                var center = Rectangle.Inflate(hit, -HostChrome.Px(2, palette.Dpi), -HostChrome.Px(2, palette.Dpi));
+                Check(Enumerable.Range(center.Left, center.Width).Any(x => Enumerable.Range(center.Top, center.Height)
+                    .Any(y => image.GetPixel(x, y).ToArgb() != ink)), "The notebook's detach target has no visible glyph.");
+            }
+        }
         var hidden = list.DropDownItems.OfType<PageMenuRow>().Where(r => (string)r.Tag != key).Take(2).ToArray();
         var icon = list.IconBounds;
         var expand = list.ExpandBounds;
@@ -893,7 +920,7 @@ internal static class AppearanceTests
             Color fill = header.Notebook == null ? image.GetPixel(face.Right - 5 * edge, y) :
                 palette.NotebookFill(palette.NotebookCover(header.Notebook.Color, header.Notebook.GroupKey));
             Color border = palette.HighContrast ? palette.NotebookInk(fill) : palette.GroupButtonFill(fill);
-            Check(!header.CanSelect && header.AccessibleName == header.Text && face.Left == first.Left && face.Right == first.Right &&
+            Check(!header.CanSelect && header.DetachBounds.IsEmpty && header.AccessibleName == header.Text && face.Left == first.Left && face.Right == first.Right &&
                 image.GetPixel(face.Left, face.Top).ToArgb() == palette.Surface.ToArgb() &&
                 image.GetPixel(face.Right - 1, face.Top).ToArgb() == palette.Surface.ToArgb() &&
                 image.GetPixel(face.Left, y).ToArgb() == border.ToArgb() &&
