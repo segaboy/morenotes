@@ -496,6 +496,8 @@ internal static class PrototypeTests
     private static PagePicker ClickPicker(PageStrip strip)
     {
         var picker = strip.Items.OfType<PagePicker>().Single();
+        Check(picker.Placement == ToolStripItemPlacement.Main && strip.MenuTabBounds.Contains(picker.Bounds),
+            "The single new-tab button must be visible inside Tools.");
         LeftClickItem(picker);
         Check(picker.DropDown.Visible, "Left-clicking the + glyph did not display the page picker.");
         return picker;
@@ -605,28 +607,24 @@ internal static class PrototypeTests
         LeftClickItem(choice);
     }
 
-    private static void CheckGroupPickerLocation(PageStrip strip)
+    private static void CheckToolsPickerLocation(PageStrip strip)
     {
-        var label = strip.Items.OfType<PageTabButton>().First(t => t.Available && t.Group.NewTab != null).Group;
         var picker = strip.Items.OfType<PagePicker>().Single();
         var origin = strip.Host.Location;
-        var button = label.NewTab;
-        var at = button.PointToScreen(Point.Empty);
+        var at = strip.PointToScreen(picker.Bounds.Location);
         var work = Screen.PrimaryScreen.WorkingArea;
         try
         {
             // The host stays clipped by its offscreen frame. Put the popup anchor away from screen edges.
             strip.Host.Location = new Point(origin.X + work.Left + work.Width / 3 - at.X,
                 origin.Y + work.Top + work.Height / 2 - at.Y);
-            button.AccessibilityObject.DoDefaultAction();
-            var bounds = label.Buttons.RectangleToScreen(label.Buttons.ClientRectangle);
+            ClickPicker(strip);
+            var bounds = strip.RectangleToScreen(picker.Bounds);
+            var band = strip.Host.RectangleToScreen(strip.Host.DisplayRectangle);
             var menu = picker.DropDown;
-            Check(menu.Visible && menu.Left == button.PointToScreen(Point.Empty).X &&
-                (strip.AtBottom ? menu.Bottom == bounds.Top : menu.Top == bounds.Bottom),
-                "The shared page picker must open at the clicked group's + on the page-facing side of the strip. Dock bottom=" +
-                strip.AtBottom + ", visible " + menu.Visible + ", menu " + menu.Bounds + ", group " + bounds + ".");
-            button.AccessibilityObject.DoDefaultAction();
-            Check(!menu.Visible, "Activating the same group + again must dismiss its picker.");
+            Check(menu.Left == bounds.Left && (strip.AtBottom ? menu.Bottom == band.Top : menu.Top == band.Bottom),
+                "The Tools picker opened away from its button or on the wrong side of the strip. Dock bottom=" +
+                strip.AtBottom + ", menu " + menu.Bounds + ", button " + bounds + ".");
         }
         finally { picker.HideDropDown(); strip.Host.Location = origin; }
     }
@@ -658,11 +656,8 @@ internal static class PrototypeTests
             {
                 Check(label("Tools").Settings == null && atlas.Animation == null, "Groups must start without decoration.");
                 var pinned = label("Pinned");
-                ClickCaptionButton(pinned, pinned.NewTab);
-                var picker = strip.Items.OfType<PagePicker>().Single();
-                Check(pinned.Pin == null && picker.DropDown.Visible && PickerItem(picker, "b").Enabled,
-                    "Pinned must offer the full page picker and leave its pin position empty.");
-                picker.HideDropDown();
+                Check(pinned.Pin == null && pinned.Floatie != null && pinned.Buttons.Controls.Count == 3 &&
+                    atlas.Buttons.Controls.Count == 3, "Pinned and notebook toolboxes must contain only their three group commands.");
                 PickGroupEffect(label("Pinned"), "Flames", useGear: true);
                 Check(atlas.Animation == null && label("Pinned").Animation != null, "The Pinned gear changed another group.");
                 PickGroupEffect(label("Pinned"), "None");
@@ -754,14 +749,9 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapse == null && combined.ListButton.Available && combined.Pin.Checked, "Combined group kept the collapse control or lost its pin.");
-            ClickCaptionButton(combined, combined.NewTab);
-            var combinedPicker = strip.Items.OfType<PagePicker>().Single();
-            Check(combinedPicker.DropDown.Visible && combinedPicker.QuickNote.Available && combinedPicker.KeepCurrent.Available,
-                "A combined group lost the shared new-tab commands.");
-            combinedPicker.HideDropDown();
-            Check(combined.Pin.Top == combined.NewTab.Bottom && combined.Pin.Left == combined.NewTab.Left &&
-                combined.Settings.Right == combined.NewTab.Left && combined.Animation.Kind == GroupEffect.FallingLeaves,
-                "Combining differently decorated notebooks must keep the destination's effect and gear.");
+            Check(combined.Buttons.Controls.Count == 2 && combined.Pin.Top == combined.Settings.Bottom &&
+                combined.Pin.Left == combined.Settings.Left && combined.Animation.Kind == GroupEffect.FallingLeaves,
+                "The combined group must keep its destination effect, settings and pin.");
             PickGroupEffect(combined, "None");
             combined.ListButton.ShowDropDown();
             combined.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Separate notebook groups").PerformClick();
@@ -925,36 +915,29 @@ internal static class PrototypeTests
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
                 Check(strip.ActiveTabKey == "a/1", "Selecting the original same-page tab selected its duplicate.");
-                // The group picker may be opened on a different notebook from the page on screen.
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
-                var personal = label("Personal");
-                var picker = strip.Items.OfType<PagePicker>().Single();
-                ClickCaptionButton(restored, restored.NewTab);
-                PickWorkshopPage(picker, "b/1");
+                PickWorkshopPage(ClickPicker(strip), "b/1");
                 Check(store.Read().CombinedGroups.Single().Key == restored.GroupKey && face(restored).Checked,
                     "Picking a page already belonging to the group must retain its existing combination.");
-                ClickCaptionButton(personal, personal.NewTab);
-                picker.HideDropDown();
-                PickWorkshopPage(ClickPicker(strip), "b/1");
+                strip.ClickTab(outside);
+                ClickPicker(strip).HideDropDown();
                 var before = store.Read();
-                Check(before.GroupFor("id:personal") == null && before.CombinedGroups.Single().Key == restored.GroupKey,
-                    "The global picker reused a canceled group picker's destination.");
+                Check(before.GroupFor("id:personal") == null && before.CombinedGroups.Single().Key == restored.GroupKey &&
+                    strip.ActiveTabKey == outside && pages.Current == outside, "Canceling the Tools picker changed the active group.");
                 string previous = strip.ActiveTabKey;
                 pages.FailNextNavigation = true;
-                ClickCaptionButton(personal, personal.NewTab);
-                PickWorkshopPage(picker, "b/grand");
+                PickWorkshopPage(ClickPicker(strip), "b/grand");
                 Check(store.Read().GroupFor("id:personal") == null && strip.TabCount == before.Tabs.Count &&
-                    strip.ActiveTabKey == previous && pages.Current == "b/1",
-                    "A failed page pick saved a tab or merged the clicked group.");
-                ClickCaptionButton(personal, personal.NewTab);
-                PickWorkshopPage(picker, "b/1");
+                    strip.ActiveTabKey == previous && pages.Current == outside,
+                    "A failed Tools page pick saved a tab or merged the active group.");
+                PickWorkshopPage(ClickPicker(strip), "b/1");
                 var after = store.Read();
                 var merged = after.CombinedGroups.Single();
                 Check(merged.Books.SequenceEqual(new[] { "id:personal", "id:b", "id:a" }) &&
                     merged.SelectedTab == strip.ActiveTabKey && merged.SelectedTab != previous &&
                     after.Tabs.Count == before.Tabs.Count + 1 && after.Tabs.Take(before.Tabs.Count).Select(t => t.Key)
                         .SequenceEqual(before.Tabs.Select(t => t.Key)) && face(label("Personal / Workshop / Atlas")).Checked,
-                    "Picking from a combined notebook must preserve its members in order and focus the new page slot in the clicked group.");
+                    "Picking from a combined notebook must preserve its members in order and focus the new page slot in the active group.");
                 Console.WriteLine("PASS restored groups, drag and picker combinations, canceled and failed picks, hidden labels and duplicate pages.");
                 CheckGroupListClose(strip, pages, label("Personal / Workshop / Atlas"), duplicate);
                 return;
@@ -1277,8 +1260,9 @@ internal static class PrototypeTests
                 strip.Host.Width = width;
                 var hidden = tabs.Where(t => !t.Available).ToArray();
                 var more = strip.MoreTabs;
-                Check(more.Available && more.Text == hidden.Length + " more" && more.Bounds.Right <= plus.Bounds.Left &&
-                    plus.Bounds.Right <= strip.Host.MoveButton.Left && tabs.Where(t => t.Available).All(t => t.Bounds.Right <= more.Bounds.Left),
+                Check(more.Available && more.Text == hidden.Length + " more" && strip.MenuTabBounds.Contains(plus.Bounds) &&
+                    more.Bounds.Right <= strip.Host.MoveButton.Left && tabs.Where(t => t.Available).All(t =>
+                        t.Bounds.Left >= plus.Bounds.Right && t.Bounds.Right <= more.Bounds.Left),
                     "The overflow count, button order or space reserved for tabs was wrong at width " + width + ".");
                 Check(tabs.Single(t => t.Checked).Available && (!hidden.Any(t => ((SavedTab)t.Tag).Pinned) ||
                     tabs.Where(t => t.Available && !t.Checked).All(t => ((SavedTab)t.Tag).Pinned)),
@@ -1335,9 +1319,13 @@ internal static class PrototypeTests
             strip.Attach(new Rectangle(0, 0, 700, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed();
             var original = strip.Items.OfType<PageTabButton>().Single();
-            var picker = ClickPicker(strip);
-            Check(source.PickerReads.SequenceEqual(new[] { "" }) && PickerItem(picker, "b").Text == "Workshop",
-                "Opening the picker should list the open notebooks by their displayed names.");
+            var picker = strip.Items.OfType<PagePicker>().Single();
+            strip.FocusPageTabs(IntPtr.Zero);
+            PressStripKey(strip, Keys.Left);
+            Check(picker.Selected, "Moving left from the first page tab must reach Tools New tab.");
+            PressStripKey(strip, Keys.Enter);
+            Check(picker.DropDown.Visible && source.PickerReads.SequenceEqual(new[] { "" }) && PickerItem(picker, "b").Text == "Workshop",
+                "Opening Tools New tab with Enter should list the open notebooks by their displayed names.");
             var book = ExpandPickerItem(picker, "b");
             Check(book.DropDownItems.Count == 1, "The recycle bin appeared in the picker.");
             var group = ExpandPickerItem(book, "g");
@@ -1353,16 +1341,21 @@ internal static class PrototypeTests
             picker.HideDropDown();
             Check(strip.TabCount == 1 && original.Checked && source.Current == "a/1" && source.NotesCreated == 0,
                 "Browsing or canceling the picker changed the working set.");
+            Check(strip.PickerGroup(Keys.None) == original.Group.GroupKey && strip.PickerGroup(Keys.Shift) == null,
+                "The Tools picker should target the active notebook unless Shift requests the page's own notebook.");
+            AppearanceTests.TogglePin(strip, original, true);
+            PickWorkshopPage(ClickPicker(strip), "b/1");
+            var picked = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+            Check(strip.TabCount == 2 && picked.Group.Notebook.Id == "b" && original.Group.Pinned &&
+                !((SavedTab)picked.Tag).Pinned && store.Read().CombinedGroups.Count == 0,
+                "Picking from a pinned tab must open an independent tab in its own notebook.");
+            strip.CloseTab((SavedTab)picked.Tag);
+            AppearanceTests.TogglePin(strip, original, false);
+            strip.ClickTab("a/1");
             source.DuringNavigation = strip.RefreshActive;
             foreach (int expected in new[] { 2, 3 })
             {
-                if (expected == 2)
-                {
-                    ClickCaptionButton(original.Group, original.Group.NewTab);
-                    Check(picker.DropDown.Visible && PickerItem(picker, "b").Text == "Workshop",
-                        "The group + must open the same all-notebooks picker as the right-hand +.");
-                }
-                else picker = ClickPicker(strip);
+                picker = ClickPicker(strip);
                 section = ExpandPickerItem(ExpandPickerItem(ExpandPickerItem(picker, "b"), "g"), "bs");
                 var rows = section.DropDownItems.OfType<PickerRow>().ToArray();
                 Check(rows.Select(row => row.PageDepth).SequenceEqual(new[] { 0, 1, 2, 1, 0, 1 }) &&
@@ -1385,7 +1378,7 @@ internal static class PrototypeTests
                 var selected = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
                 Check(combined.Books.SequenceEqual(new[] { "id:a", "id:b" }) && combined.SelectedTab == strip.ActiveTabKey &&
                     original.Group == selected.Group && !original.Available && selected.Available && selected.Group.ListButton.Available,
-                    "A notebook's + must bring the picked notebook into the group and make the chosen page its visible tab.");
+                    "Tools New tab must combine the active notebook with the picked notebook and show the selected page.");
             }
             source.DuringNavigation = null;
             strip.ClickTab("a/1");
@@ -1393,10 +1386,9 @@ internal static class PrototypeTests
             LeftClickItem(ClickPicker(strip).KeepCurrent);
             Check(strip.TabCount == 3 && source.Current == "a/1" && source.NotesCreated == 0,
                 "Keeping the current page from the picker changed its existing tab.");
-            ClickCaptionButton(original.Group, original.Group.NewTab);
-            LeftClickItem(picker.QuickNote);
+            LeftClickItem(ClickPicker(strip).QuickNote);
             Check(strip.TabCount == 4 && source.NotesCreated == 1 && strip.HasTabFocus(source.Current),
-                "Selecting New Quick Note from a group's picker did not create and focus exactly one new note.");
+                "Selecting New Quick Note from Tools New tab did not create and focus exactly one new note.");
             Console.WriteLine("PASS picker navigation, both levels of subpages, duplicate titles, selecting parents and opening a subpage with Enter.");
             CheckTools(strip, source);
             CheckToolVisibility(strip);
@@ -1428,12 +1420,14 @@ internal static class PrototypeTests
                 strip.MenuTabBounds == Rectangle.Union(visible.First().Bounds, visible.Last().Bounds) &&
                 gear.Placement == ToolStripItemPlacement.Main, "Hiding " + toggle.Text + " left an incorrect Tools outline or checkmark.");
         }
-        Check(strip.MenuTabBounds == gear.Bounds && gear.Width < fullWidth && strip.ActiveTabKey == key,
-            "Settings alone must keep its hit target and release the space used by hidden buttons.");
+        var picker = strip.Items.OfType<PagePicker>().Single();
+        Check(strip.MenuTabBounds == Rectangle.Union(gear.Bounds, picker.Bounds) && strip.MenuTabBounds.Width < fullWidth &&
+            picker.Bounds.Left == gear.Bounds.Right && strip.ActiveTabKey == key,
+            "Settings and New tab must remain adjacent when every optional tool is hidden.");
         var caption = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
         int textWidth = TextRenderer.MeasureText(caption.Text, caption.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
         Check(caption.Visible && caption.Width - caption.Padding.Horizontal >= textWidth,
-            "The complete Tools label must fit when Settings is the only button.");
+            "The complete Tools label must fit when only its fixed buttons are visible.");
         int width = strip.Host.Width;
         strip.Host.Width = 170;
         LeftClickItem(gear);
@@ -1441,13 +1435,14 @@ internal static class PrototypeTests
         LeftClickItem(toggles.Single(i => i.Text == "Back"));
         strip.OverflowButton.ShowDropDown();
         var overflow = strip.Items.OfType<ToolButton>().Where(t => t.Available && t.GetCurrentParent() == strip.OverflowButton.DropDown).ToArray();
-        Check(overflow.Length == 1 && overflow[0].Name == "Back", "Hidden tools appeared in the overflow menu.");
+        Check(overflow.Length == 1 && overflow[0].Name == "Back" && picker.Placement == ToolStripItemPlacement.Main &&
+            strip.MenuTabBounds.Contains(picker.Bounds), "The Tools overflow lost the fixed new-tab button or exposed a hidden tool.");
         strip.OverflowButton.HideDropDown();
         strip.Host.Width = width;
         foreach (var toggle in toggles.Where(i => !i.Checked)) toggle.PerformClick();
         Check(toggles.All(i => i.Checked) && strip.MenuTabBounds.Width == fullWidth && strip.ActiveTabKey == key,
             "Restoring the tools lost a button or changed the active tab.");
-        Console.WriteLine("PASS individual Tools checkboxes, gear-only layout, overflow and recovery.");
+        Console.WriteLine("PASS individual Tools checkboxes, fixed Settings and New tab, overflow and recovery.");
     }
 
     private static void CheckTools(PageStrip strip, TestPages source)
@@ -1840,11 +1835,11 @@ internal static class PrototypeTests
             arrow.PerformClick();
             Check(!strip.AtBottom && layout.StillReserved(top), "Bottom docking would have covered a pane beside the document.");
             pane.Hide();
-            CheckGroupPickerLocation(strip);
+            CheckToolsPickerLocation(strip);
             arrow.PerformClick();
             Check(strip.AtBottom && strip.Host.Right == layout.RibbonBounds.Right && layout.DocumentBounds.Right == top.Right,
                 "A ribbon wider than the document lost its free right edge.");
-            CheckGroupPickerLocation(strip);
+            CheckToolsPickerLocation(strip);
             arrow.PerformClick();
             Check(strip.Host.Bounds == top, "Returning to the top changed the document-width strip.");
         }

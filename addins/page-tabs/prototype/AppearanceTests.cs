@@ -881,12 +881,15 @@ internal static class AppearanceTests
     internal static void CheckGroupDividers(PageStrip strip, int? expectedGroups = null)
     {
         var items = strip.Items.Cast<ToolStripItem>().Where(i => i.Available && i.Placement == ToolStripItemPlacement.Main &&
-            (i is ToolStripSeparator || i is PageTabButton || i is PagePicker)).ToArray();
+            (i is ToolStripSeparator || i is PageTabButton)).ToArray();
         var groups = items.OfType<PageTabButton>().Select(t => t.Group).Distinct().ToArray();
         var emptyPinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().FirstOrDefault(
             label => label.Pinned && label.Visible && !groups.Contains(label));
-        Check(items.LastOrDefault() is PagePicker && (!expectedGroups.HasValue || groups.Length == expectedGroups.Value),
-            "The visible tab groups must precede the page picker.");
+        var picker = strip.Items.OfType<PagePicker>().Single();
+        Check(picker.Available && picker.Placement == ToolStripItemPlacement.Main && strip.MenuTabBounds.Contains(picker.Bounds) &&
+            items.OfType<PageTabButton>().All(t => t.Bounds.Left >= picker.Bounds.Right) &&
+            (!expectedGroups.HasValue || groups.Length == expectedGroups.Value),
+            "The Tools new-tab button must precede every visible tab group.");
         if (PrototypeTests.Option(strip, "Appearance", "Enable themes").Checked && strip.WantsCaptionRow && !((TabRenderer)strip.Renderer).HighContrast)
         {
             Check(!strip.Items.OfType<ToolStripSeparator>().Any(s => s.Available), "Colored bands must replace every strip divider.");
@@ -899,19 +902,22 @@ internal static class AppearanceTests
                 Check(group.Left - right == gap, "A hidden divider left excess space before " + group.Text + ".");
                 right = group.Right;
             }
-            var next = strip.MoreTabs.Available ? strip.MoreTabs : items.Last();
-            Check(next.Bounds.Left - right >= gap, "The trailing controls must clear the last notebook band.");
+            if (strip.MoreTabs.Available)
+                Check(strip.MoreTabs.Bounds.Left - right >= gap, "The overflow button must clear the last notebook band.");
             return;
         }
-        Check(items[0] is ToolStripSeparator && items.OfType<ToolStripSeparator>().Count() == 1 + groups.Length + (emptyPinned == null ? 0 : 1),
-            "Tools, tab groups and the page picker must have dividers when colored labels are off.");
-        for (int i = 1; i < items.Length - 1; i++)
+        int separators = groups.Length + (emptyPinned == null ? 0 : 1) + (strip.MoreTabs.Available ? 1 : 0);
+        Check(items.OfType<ToolStripSeparator>().Count() == separators &&
+            (separators == 0 || items.First() is ToolStripSeparator),
+            "A divider must separate adjacent groups or commands without trailing the final group.");
+        for (int i = 0; i < items.Length; i++)
         {
             var tab = items[i] as PageTabButton;
             if (tab == null) continue;
             var nextTab = items.Skip(i + 1).OfType<PageTabButton>().FirstOrDefault();
-            bool endsGroup = nextTab == null || nextTab.Group != tab.Group;
-            Check((items[i + 1] is ToolStripSeparator) == endsGroup, "A divider is missing or splits tabs from the same group.");
+            bool needsDivider = nextTab == null ? strip.MoreTabs.Available : nextTab.Group != tab.Group;
+            Check((i + 1 < items.Length && items[i + 1] is ToolStripSeparator) == needsDivider,
+                "A divider is missing or splits tabs from the same group.");
         }
     }
     private static void CheckToolboxGlyphSizes(uint dpi)
@@ -933,11 +939,13 @@ internal static class AppearanceTests
                 label.Font = font;
                 label.BackColor = label.Buttons.BackColor = Color.White;
                 label.Buttons.ForeColor = Color.Black;
-                label.Buttons.Place(new Rectangle(0, 0, GroupButtonGrid.GridWidth(dpi), HostChrome.StripHeight(dpi)));
+                label.Buttons.Place(new Rectangle(0, 0, label.Buttons.GridWidth(dpi), HostChrome.StripHeight(dpi)));
             }
-            Size gear = GlyphSize(standard.Settings), plus = GlyphSize(standard.NewTab);
+            Check(standard.Buttons.Controls.Count == 3 && pinned.Buttons.Controls.Count == 3 &&
+                combined.Buttons.Controls.Count == 2 && combined.Buttons.Width * 2 == standard.Buttons.Width,
+                "The group toolbox should contain only its settings, collapse, pin or floatie controls.");
+            Size gear = GlyphSize(standard.Settings);
             Check(gear == GlyphSize(combined.Settings) && gear == GlyphSize(pinned.Settings) &&
-                plus == GlyphSize(combined.NewTab) && plus == GlyphSize(pinned.NewTab) &&
                 GlyphSize(standard.Pin) == GlyphSize(combined.Pin) && GlyphSize(standard.Collapse) == GlyphSize(pinned.Collapse),
                 "Identical toolbox icons changed size between notebook, combined and Pinned groups at " + dpi + " DPI.");
             Size ring = GlyphSize(pinned.Floatie);
@@ -1032,33 +1040,35 @@ internal static class AppearanceTests
         {
             strip.DrawToBitmap(bitmap, strip.ClientRectangle);
             // The Tools buttons have no text or image fallback. Check their actual painted centers.
-            foreach (var command in strip.Items.Cast<ToolStripItem>().Where(i => i == gear || i is ToolButton))
+            foreach (var command in strip.Items.Cast<ToolStripItem>().Where(i => i == gear || i is ToolButton || i is PagePicker))
             {
                 int size = HostChrome.Px(16, chrome.Dpi);
                 int x0 = command.Bounds.Left + (command.Width - size) / 2;
                 int y0 = command.Bounds.Top + (command.Height - size) / 2;
                 var background = command.Pressed ? palette.Active : command.Selected ? palette.Hover : palette.Tab;
+                int ink = palette.TextColor(command).ToArgb(), solid = 0;
                 int marks = 0;
                 for (int y = y0; y < y0 + size; y++)
                     for (int x = x0; x < x0 + size; x++)
                     {
                         var pixel = bitmap.GetPixel(x, y);
+                        if (pixel.ToArgb() == ink) solid++;
                         if (Math.Abs(pixel.R - background.R) + Math.Abs(pixel.G - background.G) +
                             Math.Abs(pixel.B - background.B) >= 120) marks++;
                     }
-                Check(marks >= size, command.AccessibleName + " icon is missing or too faint at " + chrome.Dpi + " DPI.");
+                Check(marks >= size && solid >= HostChrome.Px(4, chrome.Dpi),
+                    command.AccessibleName + " icon must have a visible, solid core at " + chrome.Dpi + " DPI.");
             }
             Rectangle b = active.Bounds;
             int edge = HostChrome.Px(1, chrome.Dpi);
             var picker = strip.Items.OfType<PagePicker>().Single();
             int center = picker.Bounds.Left + picker.Width / 2;
             Color pickerFill = picker.Pressed ? palette.Active : picker.Selected ? palette.Hover : palette.Tab;
-            Check(picker.Bounds.Top == star.Bounds.Top && picker.Height == star.Height &&
-                bitmap.GetPixel(center, FlatEdgeY(picker, bottom, 2 * edge)).ToArgb() == pickerFill.ToArgb() &&
-                bitmap.GetPixel(picker.Bounds.Left, FlatEdgeY(picker, !bottom, 0)).ToArgb() == palette.Surface.ToArgb() &&
-                bitmap.GetPixel(picker.Bounds.Right - 1, FlatEdgeY(picker, !bottom, 0)).ToArgb() == palette.Surface.ToArgb() &&
+            Check(picker.Bounds == new Rectangle(strip.MenuTabBounds.Right - picker.Width, star.Bounds.Top, picker.Width, star.Height) &&
+                picker.Bounds.Left == strip.Items.OfType<ToolButton>().Last().Bounds.Right &&
+                bitmap.GetPixel(picker.Bounds.Left, FlatEdgeY(picker, !bottom, 2 * edge)).ToArgb() == pickerFill.ToArgb() &&
                 bitmap.GetPixel(center, picker.Bounds.Top + picker.Height / 2).ToArgb() != pickerFill.ToArgb(),
-                "The new-tab button must have a centered plus and the same dock-facing shape as the page tabs.");
+                "The new-tab plus must be centered inside the rightmost Tools button and join the adjacent command.");
             var band = strip.Host.Captions;
             var tools = band.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools" && l.Notebook == null);
             int toolsPad = 2 * edge;
@@ -1096,11 +1106,11 @@ internal static class AppearanceTests
                         label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left &&
                         label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
-                        label.Settings.Location == Point.Empty && label.NewTab.Top == 0 && label.NewTab.Left == label.Settings.Right &&
+                        label.Settings.Location == Point.Empty && label.Settings.Width == label.Buttons.Width &&
                         label.Collapse.Left == 0 && label.Collapse.Top == label.Settings.Bottom && label.Collapse.Bottom == label.Buttons.Height &&
                         (pinned ? label.Pin == null && label.Floatie != null &&
-                            label.Buttons.GetChildAtPoint(new Point(label.NewTab.Left + 1, label.Collapse.Top + 1)) == label.Floatie :
-                         label.Pin.Left == label.NewTab.Left && label.Pin.Top == label.Collapse.Top && label.Pin.Bottom == label.Buttons.Height) &&
+                            label.Buttons.GetChildAtPoint(new Point(label.Collapse.Right + 1, label.Collapse.Top + 1)) == label.Floatie :
+                         label.Pin.Left == label.Collapse.Right && label.Pin.Top == label.Collapse.Top && label.Pin.Bottom == label.Buttons.Height) &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&
@@ -1173,9 +1183,10 @@ internal static class AppearanceTests
             }
             Color starBackground = star.Pressed ? palette.Active : star.Selected ? palette.Hover : palette.Tab;
             Color gearBackground = gear.Pressed ? palette.Active : gear.Selected ? palette.Hover : palette.Tab;
-            int starCenter = star.Bounds.Left + star.Width / 2;
+            // The star follows the native notebook inset even when its hit target has a larger minimum width.
+            int starCenter = star.Bounds.Left + strip.LeadingToolInset + HostChrome.Px(8, chrome.Dpi);
             Check(bitmap.GetPixel(starCenter, star.Bounds.Top + star.Height / 2).ToArgb() == Color.Gold.ToArgb(),
-                "The bookmark star must have a solid yellow center.");
+                "The bookmark star must have a solid yellow center at " + chrome.Dpi + " DPI with inset " + strip.LeadingToolInset + ".");
             Check(bitmap.GetPixel(starCenter, star.Bounds.Top + 2 * edge).ToArgb() == starBackground.ToArgb() &&
                 bitmap.GetPixel(starCenter, star.Bounds.Bottom - 3 * edge).ToArgb() == starBackground.ToArgb() &&
                 bitmap.GetPixel(star.Bounds.Left, FlatEdgeY(star, !bottom, 0)).ToArgb() == toolsFill.ToArgb() &&
@@ -1220,7 +1231,7 @@ internal static class AppearanceTests
                     var rightTab = right as PageTabButton;
                     int leftGap = x - (leftTab == null ? tools.Right : leftTab.Group.Right);
                     int rightGap = (rightTab == null ? right.Bounds.Left : rightTab.Group.Left) - x - 1;
-                    Check(leftGap > 0 && (leftGap == rightGap || (right is PagePicker && rightGap >= leftGap)),
+                    Check(leftGap > 0 && (leftGap == rightGap || (right == strip.MoreTabs && rightGap >= leftGap)),
                         "Divider gaps in pixels: left " + leftGap + ", right " + rightGap);
                     for (int gap = 1; gap <= leftGap; gap++)
                         Check(bitmap.GetPixel(x - gap, y).ToArgb() == palette.Surface.ToArgb() &&

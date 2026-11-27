@@ -39,7 +39,7 @@ The launcher uses the .NET Framework x64 compiler and the installed OneNote 15 i
 
 MoreTabs starts below the Quick Access Toolbar and follows the width of the document. Click the down arrow at the far right to dock the strip at the bottom of the OneNote window. The Tools group and move arrow line up with the ribbon edges. The strip background fills the free space on either side and follows the current theme. A four-pixel gap at 100% scaling separates the strip from the content above. The gap scales with the display. Bottom-docked tabs have rounded upper corners and their section-color stripe runs along the lower edge. Menus open upward. Click the up arrow to return to the top with the same tabs, active page and bookmarks. The arrow stays visible when tabs overflow.
 
-When the window narrows, long tab titles shorten first. If the tabs still need more room, a button such as **5 more ▾** appears just to the left of **+**. The active tab gets first priority, followed by pinned tabs. Open the menu to see the hidden pages by group and select one to bring its tab back onto the strip. Widen the window to reveal the tabs in their original order. In very narrow windows the button shows just the count, and the **…** menu beside **+** also holds the extra Tools commands and **Close prototype**.
+When the window narrows, long tab titles shorten first. If the tabs still need more room, a button such as **5 more ▾** appears at the right of the tab row. The active tab gets first priority, followed by pinned tabs. Open the menu to see the hidden pages by group and select one to bring its tab back onto the strip. Widen the window to reveal the tabs in their original order. In very narrow windows the button shows just the count, and the **…** menu at the right also holds the extra Tools commands and **Close prototype**.
 
 ![A narrow window with a pinned tab and the active Floor plan tab on the strip. The 5 more menu lists five Workshop pages.](media/tab-overflow.png)
 
@@ -51,7 +51,7 @@ MoreTabs follows the background OneNote displays. In horizontal view it samples 
 
 ![MoreTabs docked at the bottom, with notebook captions above the tabs](appearance-bottom.png)
 
-The first rounded tab is labeled **Tools**. From left to right it holds Bookmarks, Settings, Back, Forward, Home, and New note. Back and Forward use OneNote's own page history in the associated window. With colored notebook labels on, a small gap separates Tools, Pinned, each notebook group, and the **+** page picker. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+The first rounded tab is labeled **Tools**. From left to right it holds Bookmarks, Settings, Back, Forward, Home, New note, and **New tab (+)**. Back and Forward use OneNote's own page history in the associated window. With colored notebook labels on, a small gap separates Tools, Pinned, and the notebook groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
 
 ### Floaties
 
@@ -75,7 +75,7 @@ Click the gear in **Tools**. Each category shows a summary of your current setti
 | --- | --- |
 | **Appearance** | Choose a theme and control whether colors blend across a combined notebook group. |
 | **Tab layout** | Group tabs by notebook and show or hide the group labels. |
-| **Toolbar buttons** | Show or hide Bookmarks, Back, Forward, Home, and New note individually. All five start visible. The gear stays available. |
+| **Toolbar buttons** | Show or hide Bookmarks, Back, Forward, Home, and New note individually. All five start visible. Settings and New tab stay visible in Tools. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
 
 ![The MoreTabs gear menu showing all four categories and their current settings, with Appearance open to the themes and gradient option](media/settings-menu.png)
@@ -100,11 +100,11 @@ Grouping and notebook labels start enabled. Blending is available when themes, g
 | **Tab layout → Show notebook labels** | Tabs stay grouped. The group buttons and captions disappear, freeing space beside the tabs and returning the caption row to OneNote. |
 | **Appearance → Enable themes** | Notebook bands use plain labels. Tabs and menus return to their standard OneNote colors. Enabling themes again restores your last choice. |
 
-Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf marks the active tab when the title has room, and three falling leaves appear beside **+** when that space is free. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
+Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf marks the active tab when the title has room, and three falling leaves appear in the free space to the right of the tabs. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
 
 ![Fall in dark and light OneNote appearances](fall-appearance.png)
 
-**RoboCop** uses titanium, gunmetal, and icy blue accents across tabs, bookmarks, and pickers. A pixel-art visor marks the active tab. A Detroit skyline appears beside **+** when the strip has room. Both images are bundled with MoreTabs and scale with the display. Windows high contrast uses the system palette and omits the artwork.
+**RoboCop** uses titanium, gunmetal, and icy blue accents across tabs, bookmarks, and pickers. A pixel-art visor marks the active tab. A Detroit skyline appears to the right of the tabs when the strip has room. Both images are bundled with MoreTabs and scale with the display. Windows high contrast uses the system palette and omits the artwork.
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
@@ -112,13 +112,13 @@ To pair the theme with a moving visor, choose **Tools gear → Appearance → Ro
 
 ![The Tools gear applies the RoboCop theme to both groups, then the Metro Archive gear applies RoboCop Visor to that group. A magnified view shows the moving scan.](media/robocop-visor-demo.gif)
 
-**ALF** pairs Gordon Shumway's copper fur with seafoam, dusty rose, and amber. His pixel-art profile marks the active tab. A ringed planet and a tiny saucer appear beside **+** when there is room. Bookmarks and pickers use the same palette. Windows high contrast uses system colors and omits both sprites.
+**ALF** pairs Gordon Shumway's copper fur with seafoam, dusty rose, and amber. His pixel-art profile marks the active tab. A ringed planet and a tiny saucer appear in the space after the tabs. Bookmarks and pickers use the same palette. Windows high contrast uses system colors and omits both sprites.
 
-![ALF in dark and light appearances, with Gordon on the active tab and a saucer beside the page picker](alf-appearance.png)
+![ALF in dark and light appearances, with Gordon on the active tab and a saucer at the end of the strip](alf-appearance.png)
 
-**Christmas** uses evergreen, cranberry, candlelight gold, and ice blue. A star-topped tree marks the active page. A snowy village with lit windows appears beside **+** when there is room.
+**Christmas** uses evergreen, cranberry, candlelight gold, and ice blue. A star-topped tree marks the active page. A snowy village with lit windows appears to its right when there is room beyond the tabs.
 
-![Christmas in dark and light appearances, with a tree on the active tab and a snowy village beside the picker](christmas-appearance.png)
+![Christmas in dark and light appearances, with a tree on the active tab and a snowy village at the end of the strip](christmas-appearance.png)
 
 On the light surfaces used by Colorful and White, the four custom themes give inactive page tabs a white face with a colored stripe. Hovering adds a light tint. The selected page has a stronger fill in its section's theme color. Dark appearances keep their darker tab faces, and Windows high contrast uses system colors.
 
@@ -126,13 +126,13 @@ With **Notebook Colors** and grouping enabled, each notebook band matches the co
 
 The notebook color spans the caption and the space behind its visible tabs. The band extends one normal tab gap beyond the last tab. A thin, darker outline separates each page tab from the band. The notebook name is vertically centered in the caption, with black or white text chosen for contrast. The band is rounded along the edge facing the page, below the tabs when docked at the top and above them when docked at the bottom. Hover over a clipped caption to read its full name.
 
-Each tab group has two columns of buttons on its left. The left column holds **Group settings** above **Collapse/Expand**. The right column holds **New tab (+)** above **Pin**. Either **+** opens the same page picker across all notebooks. The pin position is empty in **Pinned**. Combined notebooks have their own tab list, so their collapse position is empty. The buttons share a solid face shaded from the group color. It meets the top, bottom, and left edges of the group with a rounded outer corner and a straight right edge. Combined groups use the leftmost notebook's color, even when a page from another notebook is active. In either dock position, a normal tab gap separates the buttons from the first tab, and the page tabs and list button meet the top edge of the tab row. The notebook label aligns with the span of its tabs and starts left-aligned. Left-click any notebook name, **Tools**, or **Pinned** to center all labels. Click again to align them right, then again to return them to the left. MoreTabs remembers the alignment across windows and restarts.
+At the left of each notebook group, **Group settings** spans the top of the toolbox. **Collapse/Expand** sits below it on the left and **Pin** on the right. In **Pinned**, the life ring occupies the lower-right position. Combined groups have a single column with **Group settings** above **Pin**. The buttons share a solid face shaded from the group color. It meets the top, bottom, and left edges of the group with a rounded outer corner and a straight right edge. Combined groups use the leftmost notebook's color, even when a page from another notebook is active. In either dock position, a normal tab gap separates the buttons from the first tab, and the page tabs and list button meet the top edge of the tab row. The notebook label aligns with the span of its tabs and starts left-aligned. Left-click any notebook name, **Tools**, or **Pinned** to center all labels. Click again to align them right, then again to return them to the left. MoreTabs remembers the alignment across windows and restarts.
 
 The Tools buttons share the outline of an inactive page tab. With **Notebook Colors**, a neutral gray band wraps the buttons and their label, follows the OneNote theme, and resizes to fit the visible tools. In the bottom dock, the outer left edge of this band lines up with the visible ribbon. In the top dock, the first icon lines up with the notebook icon. With **Notebook Colors**, **Pinned** has a gold band in light themes and an amber band in dark themes. Each pinned tab retains its page's section stripe. Windows high contrast uses system colors.
 
 Click the outlined pushpin at the bottom right of a notebook's buttons to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
-Use the **+** inside a notebook group to bring another notebook into that group. For example, picking a page from **Workshop** using the **+** in **Open Studio** creates **Open Studio / Workshop** and makes the picked page its visible tab. If Workshop already belongs to a combined group, its other notebooks come with it. Picking a page from a notebook already in the group opens a new tab there. The strip's far-right **+** opens pages in their usual notebook groups.
+**New tab (+)** in **Tools** opens the page picker for the active unpinned tab’s group. For example, start on a tab in **Open Studio**, click **+**, and choose a page from **Workshop**. MoreTabs creates **Open Studio / Workshop** and selects the new tab. If Workshop belongs to a combined group, its other notebooks come with it. Hold **Shift** while choosing a page to open its tab in its usual notebook group. That also happens when you start from a pinned page or have no active tab. With notebook grouping off, the new tab joins the unpinned tabs.
 
 Right-click the group name or the exposed band beside its tabs and choose **Apply effect**. This works for individual notebooks, combined groups, and **Pinned**. The group's gear opens the same menu. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
 
@@ -184,7 +184,7 @@ Following OneNote's page list, a link, or Back updates the page in the active ta
 
 Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop PowerShell. On first use, the strip starts with the displayed page. Subsequent runs restore the saved tab order, including an intentionally empty row. OneNote chooses its opening page. A matching tab highlights automatically.
 
-- Click **+** to see open notebooks in OneNote order, each with a colored notebook icon and its display name. Hover over a shortened name to read it in full. Choose a notebook, browse its section groups and sections, then select a page to open it in a new, focused tab. Press **Esc** to back out. The Home page and New note location pickers use the same notebook list.
+- Click **New tab (+)** in **Tools** to see open notebooks in OneNote order, each with a colored notebook icon and its display name. Hover over a shortened name to read it in full. Choose a notebook, browse its section groups and sections, then select a page to open it in a new, focused tab. Press **Esc** to back out. The Home page and New note location pickers use the same notebook list.
 - Section groups have a folder icon. Each section has a notched marker in the same section color used on its MoreTabs tab. Windows high contrast uses system colors. **New note location** ends at the section you select.
 - In **+** and **Home page**, subpages stay directly below their parent in OneNote order, with one indent per level. Click any page, including a parent, or highlight it and press **Enter**. Hover over a subpage to see its parent path when two pages have the same title.
 - The **+** menu also offers **New Quick Note** to create a page in your configured Quick Notes section and **Keep current page in a tab** to keep the page on screen.
@@ -208,7 +208,7 @@ Run the launcher with `-Mode HandsOn` in a desktop PowerShell window. Wait for t
 1. From Dashboard in MoreTabs A, click **Schedule** in OneNote's own page list. The same tab should keep its colored bar and become Schedule, alongside the original Schedule tab. Use **Back** and watch the first tab return to Dashboard. Choose **+ → New Quick Note**, name it in its title field, and check that its active tab adopts the title.
 2. From **Dashboard / MoreTabs A**, put the caret in the page body and press **Ctrl+Alt+F6** to focus the active page tab. Press **Right** twice and **Enter** to open Dashboard in MoreTabs B. Without clicking, type `MoreTabs focus OK`. Try **Ctrl+Alt+F6** followed by **Escape** to return without navigating. The interactive prototype requests the shortcut while its editor is in the foreground and reports any registration conflict. Left and Right select a strip item, Enter activates it, and Escape exits the strip.
 3. In each dock position, drag a side, the bottom edge and a corner of the window. Watch the strip during the drag and while holding the edge still before releasing it. Check that it stays visible in the selected dock and that the adjacent native controls remain usable. Maximize and restore the window, then collapse and expand the ribbon. If available, move the window to a display with a different scale setting.
-4. Open **…** beside **+** and choose **Close prototype**. The output reports displayed test pages, highlighting, sampled layout changes, DPI and whether the B page body contains the marker. The operator supplies the observations about input method and focus. A normal exit alone does not establish that each step was exercised.
+4. Open **…** at the right end of the strip and choose **Close prototype**. The output reports displayed test pages, highlighting, sampled layout changes, DPI and whether the B page body contains the marker. The operator supplies the observations about input method and focus. A normal exit alone does not establish that each step was exercised.
 
 ### Live desktop verification
 
@@ -255,7 +255,7 @@ Prove same-window navigation and the requested placement on Windows desktop. Use
 | Test | Acceptance criteria |
 | --- | --- |
 | Placement | With the Quick Access Toolbar below the ribbon and horizontal section tabs active, the new strip occupies its own row directly between the toolbar and native notebook/section row. Both native rows and the editor remain fully visible and clickable. Capture before and after views of test content. |
-| New tab and navigation | Open **+** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
+| New tab and navigation | Open **New tab (+)** in **Tools** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
 | Native navigation | Use the page list, section navigation or Back to visit another page. The same tab stays selected, shows the new title and appears under the destination notebook. If another tab already shows that page, both remain open and exactly one is active. |
 | Layout | Resize and maximize/restore the window. Collapse/expand the ribbon. Check at 100% and 150% scaling and across monitors with different scaling when available. Verify alignment, click targets, native controls and page content each time. Record unavailable configurations as untested. |
 | Keyboard focus | Navigate and activate tabs with the keyboard, return focus to the page, and type into a test page. Repeat after using native navigation. No stolen keystrokes, unexpected window activation or focus trap. |

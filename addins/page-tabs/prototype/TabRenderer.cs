@@ -196,7 +196,7 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal enum CaptionIcon { Pin, Collapse, Settings, NewTab, Floatie }
+internal enum CaptionIcon { Pin, Collapse, Settings, Floatie }
 
 // A sibling of the strip and caption row so all buttons have a single, uninterrupted hit target.
 internal sealed class GroupButtonGrid : Panel
@@ -208,17 +208,17 @@ internal sealed class GroupButtonGrid : Panel
         TabStop = false;
         Visible = false;
     }
-    internal static int GridWidth(uint dpi) { return 2 * HostChrome.Px(16, dpi); }
+    private bool SplitLowerRow { get { return Group.Collapse != null && (Group.Pin != null || Group.Floatie != null); } }
+    internal int GridWidth(uint dpi) { return (SplitLowerRow ? 2 : 1) * HostChrome.Px(16, dpi); }
 
     internal void Place(Rectangle bounds)
     {
         Bounds = bounds;
-        int cell = Width / 2, height = Height, mid = height / 2;
-        Group.Settings.Bounds = new Rectangle(0, 0, cell, mid);
-        Group.NewTab.Bounds = new Rectangle(cell, 0, Width - cell, mid);
-        if (Group.Collapse != null) Group.Collapse.Bounds = new Rectangle(0, mid, cell, height - mid);
-        if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
-        if (Group.Floatie != null) Group.Floatie.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
+        int mid = Height / 2, split = SplitLowerRow ? Width / 2 : 0;
+        Group.Settings.Bounds = new Rectangle(0, 0, Width, mid);
+        if (Group.Collapse != null) Group.Collapse.Bounds = Rectangle.FromLTRB(0, mid, split == 0 ? Width : split, Height);
+        var trailing = Group.Pin ?? Group.Floatie;
+        if (trailing != null) trailing.Bounds = Rectangle.FromLTRB(split, mid, Width, Height);
     }
 
     // Extend the outline past the grid's clip so only its outside left corner is rounded.
@@ -295,13 +295,6 @@ internal sealed class NotebookCaptionButton : CheckBox
             g.Restore(saved);
             return;
         }
-        if (icon == CaptionIcon.NewTab)
-        {
-            g.TranslateTransform(-8, -8);
-            using (var pen = new Pen(ForeColor, 1.6f)) TabRenderer.DrawPlus(g, pen);
-            g.Restore(saved);
-            return;
-        }
         if (icon == CaptionIcon.Settings)
         {
             g.TranslateTransform(-6, -6);
@@ -351,7 +344,7 @@ internal sealed class NotebookTabLabel : Label
     internal GroupDropFrame DropFrame;
     internal string Representative;
     internal bool Pinned;
-    internal readonly NotebookCaptionButton Pin, Collapse, Settings, NewTab, Floatie;
+    internal readonly NotebookCaptionButton Pin, Collapse, Settings, Floatie;
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
     internal GroupAnimation Animation;
@@ -388,8 +381,6 @@ internal sealed class NotebookTabLabel : Label
         {
             Settings = new NotebookCaptionButton(CaptionIcon.Settings);
             Buttons.Controls.Add(Settings);
-            NewTab = new NotebookCaptionButton(CaptionIcon.NewTab);
-            Buttons.Controls.Add(NewTab);
         }
         if (pinned)
         {
@@ -804,7 +795,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         try
         {
             var strip = e.Item.Owner as PageStrip;
-            bool sharedTools = page == null && strip != null && !(e.Item is PagePicker) && !(e.Item is GroupListButton) && e.Item != strip.MoreTabs;
+            bool sharedTools = page == null && strip != null && !(e.Item is GroupListButton) && e.Item != strip.MoreTabs;
             if (sharedTools)
             {
                 // The tools share an outline while retaining individual hit targets.
@@ -914,7 +905,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (e.Item is PagePicker) { DrawToolIcon(e, ToolIcon.NewTab); return; }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
         float cy = e.Item.Height / 2f;
-        float radius = Math.Min(HostChrome.Px(8, Dpi), cy - 1);
+        float radius = Math.Min(7.5f * Dpi / 96f, cy - 1);
         if (radius < 1) return;
         float stroke = 1.5f * Dpi / 96f;
         // The left point is 18 degrees above horizontal. Include the outline's half-width.
@@ -939,7 +930,25 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         finally { e.Graphics.Restore(saved); }
         DrawFocus(e, TextColor(e.Item));
     }
-    // Original 16-unit outlines based on the silhouettes in OneNote's Quick Access Toolbar and page menu.
+    // With PixelOffsetMode.Half a device pixel is centered at n + 0.5. Snap the
+    // stroke centers so both edges of every horizontal and vertical land on pixel boundaries.
+    private struct IconGrid
+    {
+        internal readonly int Stroke;
+        internal readonly float Scale;
+        internal IconGrid(int size)
+        {
+            Scale = size / 16f;
+            Stroke = Math.Max(1, (int)Math.Round(1.5f * Scale));
+        }
+        private float Snap(int value)
+        {
+            float phase = (Stroke & 1) * 0.5f;
+            return (float)Math.Floor(value * Scale - phase + 0.5f) + phase;
+        }
+        internal PointF At(int x, int y) { return new PointF(Snap(x), Snap(y)); }
+    }
+
     private void DrawToolIcon(ToolStripItemRenderEventArgs e, ToolIcon icon)
     {
         int size = Math.Min(HostChrome.Px(16, Dpi), Math.Min(e.Item.Width, e.Item.Height));
@@ -956,14 +965,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             if (icon == ToolIcon.Settings && strip != null && e.Item.Bounds.Left == strip.MenuTabBounds.Left)
                 left = Math.Max(0, strip.LeadingToolInset - HostChrome.Px(1, Dpi));
             g.TranslateTransform(left, (e.Item.Height - size) / 2);
-            g.ScaleTransform(size / 16f, size / 16f);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            using (var pen = new Pen(ink, 1.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            var grid = new IconGrid(size);
+            using (var pen = new Pen(ink, grid.Stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 switch (icon)
                 {
                     case ToolIcon.GroupList:
+                        g.ScaleTransform(grid.Scale, grid.Scale);
+                        pen.Width = 1.1f;
                         for (int y = 4; y <= 12; y += 4)
                         {
                             g.DrawLine(pen, 2, y, 3, y);
@@ -971,31 +982,36 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                         }
                         break;
                     case ToolIcon.NewTab:
-                        DrawPlus(g, pen);
+                        g.DrawLine(pen, grid.At(2, 8), grid.At(14, 8));
+                        g.DrawLine(pen, grid.At(8, 2), grid.At(8, 14));
                         break;
                     case ToolIcon.Back:
                     case ToolIcon.Forward:
-                        if (icon == ToolIcon.Forward) { g.TranslateTransform(16, 0); g.ScaleTransform(-1, 1); }
-                        g.DrawEllipse(pen, 1, 1, 14, 14);
-                        g.DrawLine(pen, 4.5f, 8, 11.5f, 8);
-                        g.DrawLines(pen, new[] { new PointF(7.5f, 5), new PointF(4.5f, 8), new PointF(7.5f, 11) });
+                        if (icon == ToolIcon.Forward) { g.TranslateTransform(size, 0); g.ScaleTransform(-1, 1); }
+                        g.DrawLine(pen, grid.At(2, 8), grid.At(14, 8));
+                        g.DrawLines(pen, new[] { grid.At(8, 2), grid.At(2, 8), grid.At(8, 14) });
                         break;
                     case ToolIcon.Home:
-                        g.DrawLines(pen, new[] { new PointF(1, 7.5f), new PointF(8, 1.5f), new PointF(15, 7.5f) });
-                        g.DrawLines(pen, new[] { new PointF(3, 7), new PointF(3, 14.5f), new PointF(6.5f, 14.5f),
-                            new PointF(6.5f, 10), new PointF(9.5f, 10), new PointF(9.5f, 14.5f), new PointF(13, 14.5f), new PointF(13, 7) });
+                        g.DrawLines(pen, new[] { grid.At(1, 8), grid.At(8, 2), grid.At(15, 8) });
+                        g.DrawLines(pen, new[] { grid.At(3, 7), grid.At(3, 14), grid.At(6, 14), grid.At(6, 10),
+                            grid.At(10, 10), grid.At(10, 14), grid.At(13, 14), grid.At(13, 7) });
                         break;
                     case ToolIcon.NewNote:
-                        g.DrawLines(pen, new[] { new PointF(6.5f, 2.5f), new PointF(10.5f, 2.5f), new PointF(14, 6),
-                            new PointF(14, 14.5f), new PointF(3.5f, 14.5f), new PointF(3.5f, 8.5f) });
-                        g.DrawLines(pen, new[] { new PointF(10.5f, 2.5f), new PointF(10.5f, 6), new PointF(14, 6) });
-                        if (!contrast && e.Item.Enabled)
-                            pen.Color = Luminance(Background(e.Item)) < .3 ? Color.FromArgb(117, 199, 246) : Color.FromArgb(0, 100, 160);
-                        g.DrawLine(pen, 1, 4.5f, 6, 4.5f);
-                        g.DrawLine(pen, 3.5f, 2, 3.5f, 7);
+                        g.DrawLines(pen, new[] { grid.At(8, 2), grid.At(10, 2), grid.At(14, 6),
+                            grid.At(14, 14), grid.At(4, 14), grid.At(4, 10) });
+                        g.DrawLines(pen, new[] { grid.At(10, 2), grid.At(10, 6), grid.At(14, 6) });
+                        g.DrawLine(pen, grid.At(1, 5), grid.At(7, 5));
+                        g.DrawLine(pen, grid.At(4, 2), grid.At(4, 8));
                         break;
                     case ToolIcon.Settings:
-                        DrawGear(g, pen);
+                        g.ScaleTransform(grid.Scale, grid.Scale);
+                        using (var gear = new GraphicsPath(FillMode.Alternate))
+                        using (var fill = new SolidBrush(ink))
+                        {
+                            gear.AddPolygon(GearOutline);
+                            gear.AddEllipse(4.75f, 4.75f, 6.5f, 6.5f);
+                            g.FillPath(fill, gear);
+                        }
                         break;
                 }
             }
@@ -1004,12 +1020,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         DrawFocus(e, ink);
     }
     private static readonly PointF[] GearOutline = MakeGearOutline();
-    internal static void DrawPlus(Graphics g, Pen pen)
-    {
-        g.DrawLine(pen, 3, 8, 13, 8);
-        g.DrawLine(pen, 8, 3, 8, 13);
-    }
-
     internal static void DrawGear(Graphics g, Pen pen)
     {
         g.DrawPolygon(pen, GearOutline);

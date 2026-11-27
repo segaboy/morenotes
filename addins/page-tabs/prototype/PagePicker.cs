@@ -10,59 +10,55 @@ using System.Xml.Linq;
 internal class AnchoredPicker : StripMenuButton
 {
     private Rectangle? groupAnchor;
-    protected string hostGroup;
     private bool openAbove;
 
-    internal void ShowFrom(Control button, bool above, string groupKey)
+    internal void ShowFrom(Control button, bool above)
     {
         if (!Enabled) return;
         var group = button.Parent;
         var bounds = group.RectangleToScreen(new Rectangle(button.Left, 0, button.Width, group.Height));
         if (DropDown.Visible)
         {
-            bool sameButton = groupAnchor == bounds && hostGroup == groupKey;
+            bool sameButton = groupAnchor == bounds;
             HideDropDown();
             if (sameButton) return;
         }
         openAbove = above;
         groupAnchor = bounds;
-        hostGroup = groupKey;
         try { ShowDropDown(); }
-        finally { if (!DropDown.Visible) ClearGroup(); }
+        finally { if (!DropDown.Visible) groupAnchor = null; }
     }
 
     protected override Point DropDownLocation
     {
         get
         {
-            if (!groupAnchor.HasValue) return base.DropDownLocation;
-            return MenuLocation(groupAnchor.Value, openAbove);
+            if (groupAnchor.HasValue) return MenuLocation(groupAnchor.Value, openAbove);
+            var strip = Owner as PageStrip;
+            if (strip == null || strip.Host == null) return base.DropDownLocation;
+            var host = strip.Host;
+            var anchor = new Rectangle(strip.Left + Bounds.Left, host.Padding.Top, Width, host.ClientSize.Height - host.Padding.Top);
+            return MenuLocation(host.RectangleToScreen(anchor), strip.AtBottom);
         }
     }
 
     protected override void OnDropDownClosed(EventArgs e)
     {
-        ClearGroup();
+        groupAnchor = null;
         base.OnDropDownClosed(e);
     }
-
-    private void ClearGroup()
-    {
-        groupAnchor = null;
-        hostGroup = null;
-    }
-
 }
 
 internal sealed class PagePicker : AnchoredPicker
 {
     internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
 
-    internal PagePicker(IPages pages, Action<SavedPage, string> open, Action quickNote, Action keepCurrent)
+    internal PagePicker(IPages pages, Func<string> activeGroup, Action<SavedPage, string> open, Action quickNote, Action keepCurrent)
     {
         Text = "+";
         Enabled = pages != null;
-        AccessibleName = ToolTipText = "Open a page in a new tab";
+        AccessibleName = "Open a page in a new tab";
+        AccessibleDescription = ToolTipText = AccessibleName + ". Hold Shift to open it in its own notebook group.";
         AutoToolTip = false;
         DisplayStyle = ToolStripItemDisplayStyle.None;
         ShowDropDownArrow = false;
@@ -72,8 +68,8 @@ internal sealed class PagePicker : AnchoredPicker
         HierarchyPicker.Attach(this, pages, () => {
             // Bind the group once for this opening. All submenus keep it, even if
             // OneNote pumps messages and dismisses the picker while reading a page link.
-            string destination = hostGroup;
-            return page => open(page, destination);
+            string destination = activeGroup();
+            return (page, modifiers) => open(page, (modifiers & Keys.Shift) == 0 ? destination : null);
         }, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
     }
 }
@@ -183,17 +179,17 @@ internal sealed class PickerRow : ToolStripMenuItem
 internal sealed class HierarchyPicker
 {
     private readonly IPages pages;
-    private readonly Action<SavedPage> pickPage;
+    private readonly Action<SavedPage, Keys> pickPage;
     private readonly Action<string, string> pickSection;
 
-    private HierarchyPicker(IPages pages, Action<SavedPage> pickPage, Action<string, string> pickSection)
+    private HierarchyPicker(IPages pages, Action<SavedPage, Keys> pickPage, Action<string, string> pickSection)
     {
         this.pages = pages;
         this.pickPage = pickPage;
         this.pickSection = pickSection;
     }
 
-    internal static void Attach(ToolStripDropDownItem root, IPages pages, Func<Action<SavedPage>> bindPage,
+    internal static void Attach(ToolStripDropDownItem root, IPages pages, Func<Action<SavedPage, Keys>> bindPage,
         Action<string, string> pickSection, params ToolStripItem[] footer)
     {
         root.Enabled = pages != null;
@@ -315,7 +311,11 @@ internal sealed class HierarchyPicker
         var item = new PickerRow(PickerRowKind.Page, name, id, Color.Empty, menu, depth);
         if (depth > 0)
             item.AccessibleDescription = item.ToolTipText = String.Join(" / ", ancestors, 0, depth + 1);
-        item.Click += delegate { pickPage(new SavedPage(id, name + " / " + section.Notebook.Name, pages.LinkFor(id), section)); };
+        item.Click += delegate {
+            // OneNote may pump input while fetching the link. Use the modifiers from the click itself.
+            Keys modifiers = Control.ModifierKeys;
+            pickPage(new SavedPage(id, name + " / " + section.Notebook.Name, pages.LinkFor(id), section), modifiers);
+        };
         return item;
     }
 }
