@@ -315,7 +315,7 @@ internal sealed class PageStrip : ToolStrip
         AccessibleName = "MoreTabs page tabs";
         if (pages != null) Text = PageMenuCommand.ReceiverName;
         AccessibleDescription = "Ctrl+Alt+F6 focuses the page tabs. Use the arrow keys, Enter to open, Delete to close a tab, or Escape to return.";
-        add = new PagePicker(pages, page => Perform(delegate { OpenPickedPage(page); }),
+        add = new PagePicker(pages, (page, group) => Perform(delegate { OpenPickedPage(page, group); }),
             delegate { Perform(delegate { CreateNote(null); }); }, delegate { Perform(AddCurrent); });
         add.Alignment = ToolStripItemAlignment.Right;
         var overflowMenu = (ToolStripDropDownMenu)MoreTabs.DropDown;
@@ -409,7 +409,7 @@ internal sealed class PageStrip : ToolStrip
         useQuickNotes.Click += delegate { Perform(delegate { SaveNoteSection(null, null); }); };
         HierarchyPicker.Attach(chooseSection, pages, null, (id, name) => Perform(delegate { SaveNoteSection(id, name); }),
             new ToolStripSeparator(), useQuickNotes);
-        HierarchyPicker.Attach(chooseHome, pages, page => Perform(delegate {
+        HierarchyPicker.Attach(chooseHome, pages, () => page => Perform(delegate {
             ApplyState(this.store.Change(s => { s.HomePage = page; return true; }));
             if (openHomeAfterPicking) GoHome();
         }), null);
@@ -438,7 +438,7 @@ internal sealed class PageStrip : ToolStrip
             label.NewTab.Enabled = add.Enabled;
             label.NewTab.AccessibleName = add.AccessibleName;
             notice.SetToolTip(label.NewTab, add.ToolTipText);
-            label.NewTab.Click += delegate { Perform(delegate { add.ShowFrom(label.NewTab, AtBottom); }); };
+            label.NewTab.Click += delegate { Perform(delegate { add.ShowFrom(label.NewTab, AtBottom, label.Pinned ? null : label.GroupKey); }); };
             label.Settings.Click += delegate { Perform(delegate {
                 groupMenu.Show(label.Settings, new Point(0, AtBottom ? 0 : label.Settings.Height),
                     AtBottom ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight);
@@ -1055,7 +1055,7 @@ internal sealed class PageStrip : ToolStrip
         }
         finally { openingMenuPage = false; }
     }
-    private bool AddOpenedTab(SavedPage page, SavedTab source = null)
+    private bool AddOpenedTab(SavedPage page, SavedTab source = null, string pickerGroup = null)
     {
         var tab = new SavedTab(Guid.NewGuid().ToString("N"), page);
         try
@@ -1064,7 +1064,7 @@ internal sealed class PageStrip : ToolStrip
                 if (source != null && source.Key == activeKey && followedFrom != null && followedFrom.Key == source.Key &&
                     followedFrom.Page.Matches(source.Page) && followedTo.Matches(page))
                     s.UpdateTab(new SavedTab(source.Key, followedTo), source.Page);
-                s.Tabs.Add(tab);
+                s.AddOpenedTab(tab, pickerGroup);
                 return true;
             }));
         }
@@ -1833,18 +1833,18 @@ internal sealed class PageStrip : ToolStrip
         }
         menu.MinimumSize = new Size(width + border, 0);
     }
-    private void OpenPickedPage(SavedPage page)
+    private void OpenPickedPage(SavedPage page, string group)
     {
         openingPickedPage = true;
-        try { OpenSaved(page, newTab: true); }
+        try { OpenSaved(page, newTab: true, pickerGroup: group); }
         finally { openingPickedPage = false; }
     }
-    internal bool OpenSaved(SavedPage page, SavedTab target = null, bool newTab = false)
+    internal bool OpenSaved(SavedPage page, SavedTab target = null, bool newTab = false, string pickerGroup = null)
     {
         pendingTab = null;
         focusPending = false;
         if (!NavigateSaved(page)) return false;
-        if (newTab) return AddOpenedTab(page);
+        if (newTab) return AddOpenedTab(page, pickerGroup: pickerGroup);
         ExpectNavigation(target ?? KeepTab(page), false);
         RefreshActive();
         return true;

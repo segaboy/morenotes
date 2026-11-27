@@ -11,23 +11,25 @@ internal sealed class PagePicker : StripMenuButton
 {
     internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
     private Rectangle? groupAnchor;
+    private string hostGroup;
     private bool openAbove;
 
-    internal void ShowFrom(Control button, bool above)
+    internal void ShowFrom(Control button, bool above, string groupKey)
     {
         if (!Enabled) return;
         var group = button.Parent;
         var bounds = group.RectangleToScreen(new Rectangle(button.Left, 0, button.Width, group.Height));
         if (DropDown.Visible)
         {
-            bool sameButton = groupAnchor == bounds;
+            bool sameButton = groupAnchor == bounds && hostGroup == groupKey;
             HideDropDown();
             if (sameButton) return;
         }
         openAbove = above;
         groupAnchor = bounds;
+        hostGroup = groupKey;
         try { ShowDropDown(); }
-        finally { if (!DropDown.Visible) groupAnchor = null; }
+        finally { if (!DropDown.Visible) ClearGroup(); }
     }
 
     protected override Point DropDownLocation
@@ -41,11 +43,17 @@ internal sealed class PagePicker : StripMenuButton
 
     protected override void OnDropDownClosed(EventArgs e)
     {
-        groupAnchor = null;
+        ClearGroup();
         base.OnDropDownClosed(e);
     }
 
-    internal PagePicker(IPages pages, Action<SavedPage> open, Action quickNote, Action keepCurrent)
+    private void ClearGroup()
+    {
+        groupAnchor = null;
+        hostGroup = null;
+    }
+
+    internal PagePicker(IPages pages, Action<SavedPage, string> open, Action quickNote, Action keepCurrent)
     {
         Text = "+";
         Enabled = pages != null;
@@ -56,7 +64,12 @@ internal sealed class PagePicker : StripMenuButton
         Overflow = ToolStripItemOverflow.Never;
         QuickNote = new ToolStripMenuItem("New Quick Note", null, delegate { quickNote(); });
         KeepCurrent = new ToolStripMenuItem("Keep current page in a tab", null, delegate { keepCurrent(); });
-        HierarchyPicker.Attach(this, pages, open, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
+        HierarchyPicker.Attach(this, pages, () => {
+            // Bind the group once for this opening. All submenus keep it, even if
+            // OneNote pumps messages and dismisses the picker while reading a page link.
+            string destination = hostGroup;
+            return page => open(page, destination);
+        }, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
     }
 }
 
@@ -175,19 +188,20 @@ internal sealed class HierarchyPicker
         this.pickSection = pickSection;
     }
 
-    internal static void Attach(ToolStripDropDownItem root, IPages pages, Action<SavedPage> pickPage,
+    internal static void Attach(ToolStripDropDownItem root, IPages pages, Func<Action<SavedPage>> bindPage,
         Action<string, string> pickSection, params ToolStripItem[] footer)
     {
         root.Enabled = pages != null;
-        var picker = new HierarchyPicker(pages, pickPage, pickSection);
-        picker.AttachBranch(root, "", null, null, "", footer);
+        AttachMenu(root, true, delegate {
+            var picker = new HierarchyPicker(pages, bindPage == null ? null : bindPage(), pickSection);
+            picker.Populate(root, "", null, null, "", footer.Length);
+        }, footer);
     }
 
-    private void AttachBranch(ToolStripDropDownItem parent, string id, BookmarkNotebook notebook,
-        BookmarkLocation section, string path, params ToolStripItem[] footer)
+    private static void AttachMenu(ToolStripDropDownItem parent, bool root, Action populate, params ToolStripItem[] footer)
     {
         // Give the root its own palette. Child menus inherit it and stay owned by their menu item.
-        if (id.Length == 0)
+        if (root)
         {
             var rootMenu = new ToolStripDropDownMenu();
             parent.DropDown = rootMenu;
@@ -200,11 +214,11 @@ internal sealed class HierarchyPicker
         if (footer.Length == 0) menu.Items.Add("Loading...");
         parent.DropDownOpening += delegate {
             var palette = (TabRenderer)parent.Owner.Renderer;
-            if (id.Length == 0) menu.Renderer = palette = palette.NotebookMenu;
+            if (root) menu.Renderer = palette = palette.NotebookMenu;
             int width = HostChrome.Px(220, palette.Dpi);
             // The root follows the strip's DPI font. Let child menus inherit it across monitor changes.
             menu.MinimumSize = menu.MaximumSize = new Size(width, 0);
-            Populate(parent, id, notebook, section, path, footer.Length);
+            populate();
         };
     }
 
@@ -281,7 +295,7 @@ internal sealed class HierarchyPicker
         if (pickSection != null && kind == PickerRowKind.Section)
             item.Click += delegate { pickSection(id, location); };
         else
-            AttachBranch(item, id, notebook, section, location);
+            AttachMenu(item, false, delegate { Populate(item, id, notebook, section, location, 0); });
         return item;
     }
 

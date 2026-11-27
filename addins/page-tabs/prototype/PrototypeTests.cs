@@ -812,7 +812,37 @@ internal static class PrototypeTests
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
                 Check(strip.ActiveTabKey == "a/1", "Selecting the original same-page tab selected its duplicate.");
-                Console.WriteLine("PASS combined groups after restart, adding a third notebook, separating, hidden labels and duplicate pages.");
+                // The group picker may be opened on a different notebook from the page on screen.
+                Option(strip, "Tab layout", "Show notebook labels").PerformClick();
+                var personal = label("Personal");
+                var picker = strip.Items.OfType<PagePicker>().Single();
+                ClickCaptionButton(restored, restored.NewTab);
+                PickWorkshopPage(picker, "b/1");
+                Check(store.Read().CombinedGroups.Single().Key == restored.GroupKey && face(restored).Checked,
+                    "Picking a page already belonging to the group must retain its existing combination.");
+                ClickCaptionButton(personal, personal.NewTab);
+                picker.HideDropDown();
+                PickWorkshopPage(ClickPicker(strip), "b/1");
+                var before = store.Read();
+                Check(before.GroupFor("id:personal") == null && before.CombinedGroups.Single().Key == restored.GroupKey,
+                    "The global picker reused a canceled group picker's destination.");
+                string previous = strip.ActiveTabKey;
+                pages.FailNextNavigation = true;
+                ClickCaptionButton(personal, personal.NewTab);
+                PickWorkshopPage(picker, "b/grand");
+                Check(store.Read().GroupFor("id:personal") == null && strip.TabCount == before.Tabs.Count &&
+                    strip.ActiveTabKey == previous && pages.Current == "b/1",
+                    "A failed page pick saved a tab or merged the clicked group.");
+                ClickCaptionButton(personal, personal.NewTab);
+                PickWorkshopPage(picker, "b/1");
+                var after = store.Read();
+                var merged = after.CombinedGroups.Single();
+                Check(merged.Books.SequenceEqual(new[] { "id:personal", "id:b", "id:a" }) &&
+                    merged.SelectedTab == strip.ActiveTabKey && merged.SelectedTab != previous &&
+                    after.Tabs.Count == before.Tabs.Count + 1 && after.Tabs.Take(before.Tabs.Count).Select(t => t.Key)
+                        .SequenceEqual(before.Tabs.Select(t => t.Key)) && face(label("Personal / Workshop / Atlas")).Checked,
+                    "Picking from a combined notebook must preserve its members in order and focus the new page slot in the clicked group.");
+                Console.WriteLine("PASS restored groups, drag and picker combinations, canceled and failed picks, hidden labels and duplicate pages.");
                 return;
             }
             Check(strip.ActiveTabKey == "a/2" && ((SavedTab)face(combined).Tag).Key == "a/2", "Merging changed the active page.");
@@ -1037,6 +1067,11 @@ internal static class PrototypeTests
         item.ShowDropDown();
         return item;
     }
+    private static void PickWorkshopPage(PagePicker picker, string pageId)
+    {
+        var section = ExpandPickerItem(ExpandPickerItem(ExpandPickerItem(picker, "b"), "g"), "bs");
+        LeftClickItem(PickerItem(section, pageId));
+    }
     internal static void CheckTabOverflow(SessionStore store)
     {
         var source = new TestPages();
@@ -1113,9 +1148,10 @@ internal static class PrototypeTests
     private static void CheckPagePicker()
     {
         var source = new TestPages();
+        var store = new SessionStore(null);
         source.Navigate("a/1");
         using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-16000,-16000) })
-        using (var strip = new PageStrip(frame.Handle, source, delegate {}, e => { throw e; }))
+        using (var strip = new PageStrip(frame.Handle, source, delegate {}, e => { throw e; }, store))
         {
             frame.Show();
             strip.Attach(new Rectangle(0, 0, 700, HostChrome.StripHeight(96)));
@@ -1167,9 +1203,14 @@ internal static class PrototypeTests
                 Check(!picker.DropDown.Visible && strip.TabCount == expected && source.Current == targetId && strip.HasTabFocus(targetId) &&
                     ((SavedTab)original.Tag).Page.Id == "a/1" && source.NotesCreated == 0,
                     "Picking an existing page must open a separate focused tab without changing the source tab.");
+                var combined = store.Read().CombinedGroups.Single();
+                var selected = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+                Check(combined.Books.SequenceEqual(new[] { "id:a", "id:b" }) && combined.SelectedTab == strip.ActiveTabKey &&
+                    original.Group == selected.Group && !original.Available && selected.Available && selected.Group.ListButton.Available,
+                    "A notebook's + must bring the picked notebook into the group and make the chosen page its visible tab.");
             }
             source.DuringNavigation = null;
-            original.PerformClick();
+            strip.ClickTab("a/1");
             Check(source.Current == "a/1", "The original picker tab did not return to its page.");
             LeftClickItem(ClickPicker(strip).KeepCurrent);
             Check(strip.TabCount == 3 && source.Current == "a/1" && source.NotesCreated == 0,

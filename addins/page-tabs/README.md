@@ -118,6 +118,8 @@ The Tools buttons share the outline of an inactive page tab. With **Notebook Col
 
 Click the outlined pushpin at the bottom right of a notebook's buttons to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
+Use the **+** inside a notebook group to bring another notebook into that group. For example, picking a page from **Workshop** using the **+** in **Open Studio** creates **Open Studio / Workshop** and makes the picked page its visible tab. If Workshop already belongs to a combined group, its other notebooks come with it. Picking a page from a notebook already in the group opens a new tab there. The strip's far-right **+** opens pages in their usual notebook groups.
+
 Right-click the group name or the exposed band beside its tabs and choose **Apply effect**. This works for individual notebooks, combined groups, and **Pinned**. The group's gear opens the same menu. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
 
 **Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.

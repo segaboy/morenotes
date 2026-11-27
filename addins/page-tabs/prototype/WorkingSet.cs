@@ -118,6 +118,21 @@ internal sealed class WorkingSet
         return true;
     }
 
+    internal void AddOpenedTab(SavedTab tab, string pickerGroup)
+    {
+        Tabs.Add(tab);
+        if (pickerGroup == null || !GroupByNotebook || tab.Page.Notebook == null) return;
+        // The newly opened page may supply the first native ID for a previously saved notebook.
+        ResolveNotebookPins();
+        if (pickerGroup.StartsWith("name:", StringComparison.Ordinal))
+            pickerGroup = ResolveNamedPin(pickerGroup, KnownNotebooks());
+        string book = tab.Page.Notebook.GroupKey;
+        var combined = GroupFor(book);
+        string pickedGroup = combined == null ? book : combined.Key;
+        if (pickedGroup == pickerGroup) RememberGroupSelection(tab.Key);
+        else Combine(pickerGroup, pickedGroup, tab.Key);
+    }
+
     internal bool UpdateTab(SavedTab expected, SavedPage page)
     {
         int index = Tabs.FindIndex(t => t.Key == expected.Key);
