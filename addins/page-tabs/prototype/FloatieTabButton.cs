@@ -63,8 +63,8 @@ internal sealed class FloatieTabButton : Button
         HorizontalAlignment = HorizontalAlignment.Right;
         UseLayoutRounding = SnapsToDevicePixels = true;
         Cursor = Cursors.Hand;
-        ToolTip = "Open " + pageTitle + " in a new tab" + Environment.NewLine + bookName + " / " + sectionName;
-        AutomationProperties.SetName(this, "Open " + pageTitle + " in a new tab");
+        ToolTip = "Open " + pageTitle + " in a tab" + Environment.NewLine + bookName + " / " + sectionName;
+        AutomationProperties.SetName(this, "Open " + pageTitle + " in a tab");
         AutomationProperties.SetHelpText(this, "Open this Floatie for editing in OneNote.");
         Action refresh = delegate {
             bool hot = IsKeyboardFocused || IsMouseOver;

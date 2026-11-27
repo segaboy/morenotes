@@ -321,11 +321,11 @@ internal static class PrototypeTests
                         var moving = strip.Items.OfType<PageTabButton>().Single(b => b.Checked);
                         var original = strip.Items.OfType<PageTabButton>().First();
                         string movingKey = ((SavedTab)moving.Tag).Key;
+                        string movingPage = ((SavedTab)moving.Tag).Page.Id;
                         source.Navigate("a/1"); strip.RefreshActive();
-                        Check(moving.Checked && !original.Checked && moving != original && moving.Text == original.Text &&
-                            strip.IsSelected("a/1"), "Native navigation to an already-open page switched tab slots.");
-                        original.PerformClick();
-                        Check(original.Checked && !moving.Checked, "Clicking a second tab for the same page failed to select that tab.");
+                        Check(original.Checked && !moving.Checked && ((SavedTab)moving.Tag).Page.Id == movingPage &&
+                            strip.Items.OfType<PageTabButton>().Count(t => ((SavedTab)t.Tag).Page.Id == "a/1") == 1,
+                            "Native navigation to an open page must activate its existing tab and preserve the source.");
                         moving.PerformClick();
                         source.Navigate("other"); strip.RefreshActive();
                         Check(moving.Checked && ((SavedTab)moving.Tag).Key == movingKey && ((SavedTab)moving.Tag).Page.Id == "other" &&
@@ -348,6 +348,8 @@ internal static class PrototypeTests
                         Check(PageMenuCommand.SelectedPage(section, "a/1") == "a/1" && PageMenuCommand.SelectedPage(section, "b/1") == null,
                             "The unmarked selection did not match the viewed page in the invoking window.");
                         int count = strip.TabCount, notes = source.NotesCreated;
+                        var targetTab = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Page.Id == target);
+                        var targetKey = ((SavedTab)targetTab.Tag).Key;
                         AppearanceTests.TogglePin(strip, moving, true);
                         source.ListSelection = target;
                         source.RejectNextMenuNavigation = true;
@@ -356,38 +358,36 @@ internal static class PrototypeTests
                         Check(strip.TabCount == count, "OneNote's busy response created a tab before navigation.");
                         source.ListSelection = "a/1";
                         Check(strip.ProcessMenuRequest(), "The page-list command was lost while OneNote was busy.");
-                        string firstNew = strip.ActiveTabKey;
-                        Check(strip.TabCount == count + 1 && firstNew != movingKey && strip.IsSelected(target) &&
+                        Check(strip.TabCount == count && strip.ActiveTabKey == targetKey && targetTab.Checked &&
                             ((SavedTab)moving.Tag).Pinned && ((SavedTab)moving.Tag).Page.Id == "other", "Opening from the native page list replaced the source tab.");
                         Check(PageMenuCommand.Request(frame.Handle, false), "Could not open the displayed page from its text menu.");
                         Application.DoEvents();
-                        Check(strip.TabCount == count + 2 && strip.ActiveTabKey != firstNew && strip.HasTabFocus(target) &&
-                            !((SavedTab)strip.Items.OfType<PageTabButton>().Single(t => t.Checked).Tag).Pinned && source.NotesCreated == notes,
-                            "Opening an existing page should create a focused, unpinned tab each time.");
+                        Check(strip.TabCount == count && strip.ActiveTabKey == targetKey && strip.HasTabFocus(target) &&
+                            !((SavedTab)targetTab.Tag).Pinned && source.NotesCreated == notes,
+                            "Reopening the displayed page must reuse and focus its existing tab.");
                         source.FailNextNavigation = true;
                         strip.OpenPageInNewTab("a/1");
-                        Check(strip.TabCount == count + 2, "Failed navigation created an empty tab.");
+                        Check(strip.TabCount == count && strip.ActiveTabKey == targetKey, "Failed navigation changed the working set or selection.");
                         source.ListSelection = null;
                         Check(PageMenuCommand.Request(frame.Handle, true), "The receiver rejected a page-list request.");
                         Application.DoEvents();
-                        Check(strip.TabCount == count + 2, "An ambiguous selection opened a tab.");
+                        Check(strip.TabCount == count && strip.ActiveTabKey == targetKey, "An ambiguous selection opened a tab.");
                         using (var other = new Form())
                             Check(!PageMenuCommand.Request(other.Handle, true), "A second editor delivered its click to the wrong strip.");
-                        Console.WriteLine("PASS page-list command resolves a selected ID, preserves the pinned source, and opens distinct focused tabs.");
+                        Console.WriteLine("PASS page-list and page-body commands focus the existing tab and preserve the pinned source.");
                         var originalActive = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
                         var sourceTab = (SavedTab)moving.Tag;
                         strip.TabMenuFor(sourceTab).Items.Cast<ToolStripItem>().Single(i => i.Text == "Open in new tab").PerformClick();
                         var opened = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-                        Check(strip.TabCount == count + 3 && ((SavedTab)opened.Tag).Key != sourceTab.Key &&
-                            !((SavedTab)opened.Tag).Pinned && ((SavedTab)moving.Tag).Pinned && source.Current == sourceTab.Page.Id &&
+                        Check(strip.TabCount == count && opened == moving && strip.ActiveTabKey == sourceTab.Key &&
+                            ((SavedTab)opened.Tag).Pinned && opened.Group.Pinned && source.Current == sourceTab.Page.Id &&
                             ((SavedTab)originalActive.Tag).Page.Id == target &&
                             strip.HasTabFocus(source.Current) && source.NotesCreated == notes, "Right-clicking an inactive tab opened the wrong page or replaced its source.");
-                        strip.CloseTab((SavedTab)opened.Tag);
                         originalActive.PerformClick();
-                        Console.WriteLine("PASS MoreTabs right-click opens the clicked page in an independent focused tab.");
+                        Console.WriteLine("PASS MoreTabs tab context command focuses the original pinned tab.");
                         CheckPageMenuPreselection(strip, source, moving, frame.Handle);
                         CheckPageMenuPin(strip, source, moving, frame.Handle);
-                        // Exercise the close glyph on a visible duplicate before narrowing to test overflow.
+                        // Exercise the close glyph on a visible inactive pin before narrowing to test overflow.
                         strip.Host.Width = 1600;
                         originalActive.PerformClick();
                         CheckCloseIcons(strip, source);
@@ -406,7 +406,7 @@ internal static class PrototypeTests
     {
         int count = strip.TabCount;
         var slot = (SavedTab)original.Tag;
-        string target = "b/1";
+        string target = "b/preselect";
         foreach (bool lateInput in new[] { false, true })
         {
             original.PerformClick();
@@ -431,15 +431,12 @@ internal static class PrototypeTests
         }
         source.Navigate(target);
         strip.RefreshActive();
-        // A completed left-click followed by right-clicking that same page should leave two copies.
+        // An ordinary left-click has already moved this slot to the target.
         strip.MarkPageMenuGesture(unchecked(Environment.TickCount + 1));
         Check(PageMenuCommand.Request(frame, true), "Could not dispatch a same-page menu click.");
         Application.DoEvents();
-        var duplicate = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-        Check(strip.TabCount == count + 1 && duplicate != original && ((SavedTab)original.Tag).Page.Id == target,
-            "The menu undid a previous left-click.");
-        strip.CloseTab((SavedTab)duplicate.Tag);
-        original.PerformClick();
+        Check(strip.TabCount == count && original.Checked && ((SavedTab)original.Tag).Page.Id == target &&
+            ((SavedTab)original.Tag).Pinned == slot.Pinned, "The menu duplicated or changed the page opened by the previous left-click.");
         source.Navigate(slot.Page.Id);
         strip.RefreshActive();
         var section = XElement.Parse("<Section><Page ID='a'/><Page ID='b'/></Section>");
@@ -464,7 +461,8 @@ internal static class PrototypeTests
         strip.MarkPageMenuGesture(Environment.TickCount);
         pages.Navigate(pages.ListSelection);
         strip.RefreshActive();
-        Check(((SavedTab)original.Tag).Page.Id == pages.ListSelection, "Fixture did not reproduce the page list's early navigation.");
+        Check(existing.Checked && ((SavedTab)original.Tag).Page.Id == source.Page.Id,
+            "Early native navigation must select the existing destination and preserve the source tab.");
         RequestPagePin(frame, true);
         Check(strip.TabCount == count + 1 && strip.ActiveTabKey == existingKey && ((SavedTab)existing.Tag).Pinned &&
             existing.Group.Pinned && ((SavedTab)original.Tag).Page.Id == source.Page.Id && ((SavedTab)original.Tag).Pinned == source.Pinned,
@@ -646,12 +644,13 @@ internal static class PrototypeTests
     {
         var pages = new TestPages();
         pages.Navigate(reopen ? "b/1" : "a/1");
-        string[] keys = { "a/1", "duplicate", "a/2", "b/1", "pinned" };
+        pages.Renamed["a/overview"] = pages.Caption("a/1");
+        string[] keys = { "a/1", "a/overview", "a/2", "b/1", "pinned" };
         if (!reopen)
             store.Change(s => {
                 foreach (string key in keys)
                 {
-                    string id = key == "pinned" || key == "duplicate" ? "a/1" : key;
+                    string id = key == "pinned" ? "a/pin" : key;
                     s.Tabs.Add(new SavedTab(key, new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id]), key == "pinned"));
                 }
                 return true;
@@ -708,7 +707,7 @@ internal static class PrototypeTests
                 ClickDisclosure(strip, atlas);
             }
             Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == atlas && t.Available);
-            string expected = reopen ? "duplicate" : "a/1";
+            string expected = reopen ? "a/overview" : "a/1";
             var visible = strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key);
             Check(atlas.Collapsed && atlas.ListButton.Available && atlas.Visible && !strip.MoreTabs.Available &&
                 face().Bounds.Right == atlas.ListButton.Bounds.Left &&
@@ -752,18 +751,20 @@ internal static class PrototypeTests
             Check(listButton.DropDown.Visible && atlas.Collapsed, "The preview before the expand arrow should open the tab list.");
             AppearanceTests.CheckPreviewPages(atlas);
             var rows = atlas.ListButton.DropDownItems.OfType<PageMenuRow>().ToArray();
-            Check(rows.Select(r => (string)r.Tag).SequenceEqual(keys.Take(3)) && rows.Single(r => r.Checked).Font.Bold &&
-                (string)rows.Single(r => r.Checked).Tag == "a/1", "The list lost the selected tab, a duplicate, or the original order.");
+            Check(rows.Select(r => (string)r.Tag).SequenceEqual(keys.Take(3)) && rows[0].Text == rows[1].Text &&
+                rows.Single(r => r.Checked).Font.Bold && (string)rows.Single(r => r.Checked).Tag == "a/1",
+                "The list lost one of two identically titled pages, the selected tab, or the original order.");
             rows[1].PerformClick();
             atlas.ListButton.HideDropDown();
-            Check(strip.ActiveTabKey == "duplicate" && atlas.Collapsed && ((SavedTab)face().Tag).Key == "duplicate" && face().Checked,
+            Check(strip.ActiveTabKey == "a/overview" && pages.Current == "a/overview" && atlas.Collapsed &&
+                ((SavedTab)face().Tag).Key == "a/overview" && face().Checked,
                 "The chosen tab must replace the visible page tab in the collapsed group.");
             strip.FocusPageTabs(IntPtr.Zero);
             Check(face().Selected, "Keyboard focus skipped the visible page tab.");
             ClickNotebookPin(atlas);
             Check(atlas.Pin.Checked && atlas.Collapsed, "Pinning expanded the notebook.");
             strip.ClickTab("b/1");
-            Check(((SavedTab)face().Tag).Key == "duplicate" && !face().Checked,
+            Check(((SavedTab)face().Tag).Key == "a/overview" && !face().Checked,
                 "Switching notebooks lost the collapsed group's last selected page tab.");
             strip.Host.Width = 230;
             strip.MoreTabs.ShowDropDown();
@@ -794,7 +795,7 @@ internal static class PrototypeTests
             Check(label("Atlas").Collapsed && !label("Workshop").Collapsed, "Separating notebooks lost their independent collapse settings.");
             Check(label("Atlas").Animation.Kind == GroupEffect.Snowfall && label("Workshop").Animation.Kind == GroupEffect.FallingLeaves,
                 "Separating notebooks must restore each notebook's own effect.");
-            Console.WriteLine("PASS notebook disclosure, shared page list, duplicate identity, focus, overflow, pins, combine and separate.");
+            Console.WriteLine("PASS notebook disclosure, shared page list, identically titled pages, focus, overflow, pins, combine and separate.");
         }
     }
 
@@ -1032,18 +1033,18 @@ internal static class PrototypeTests
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
                 strip.OpenSaved(store.Read().Tabs.First(t => t.Key == "a/1").Page, newTab: true);
-                string duplicate = strip.ActiveTabKey;
                 restored.ListButton.ShowDropDown();
-                Check(duplicate != "a/1" && restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Tag is string) == 4,
-                    "Adding the same page twice lost one of the tab slots.");
+                Check(strip.ActiveTabKey == "a/1" && restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Tag is string) == 3,
+                    "Reopening an existing page added another tab to the combined group.");
                 AppearanceTests.CheckPreviewPages(restored);
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
-                Check(strip.ActiveTabKey == "a/1", "Selecting the original same-page tab selected its duplicate.");
+                Check(strip.ActiveTabKey == "a/1", "Selecting the visible group row changed its tab identity.");
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 PickWorkshopPage(ClickPicker(strip), "b/1");
-                Check(store.Read().CombinedGroups.Single().Key == restored.GroupKey && face(restored).Checked,
-                    "Picking a page already belonging to the group must retain its existing combination.");
+                Check(store.Read().CombinedGroups.Single().Key == restored.GroupKey && face(restored).Checked &&
+                    strip.ActiveTabKey == "b/1" && store.Read().Tabs.Select(t => t.Key).SequenceEqual(ids),
+                    "Picking a page already open in a combined group must retain its tab, order and membership.");
                 strip.ClickTab(outside);
                 ClickPicker(strip).HideDropDown();
                 var before = store.Read();
@@ -1055,7 +1056,7 @@ internal static class PrototypeTests
                 Check(store.Read().GroupFor("id:personal") == null && strip.TabCount == before.Tabs.Count &&
                     strip.ActiveTabKey == previous && pages.Current == outside,
                     "A failed Tools page pick saved a tab or merged the active group.");
-                PickWorkshopPage(ClickPicker(strip), "b/1");
+                PickWorkshopPage(ClickPicker(strip), "b/grand");
                 var after = store.Read();
                 var destination = after.CombinedGroups.Single();
                 Check(destination.Key == restored.GroupKey && destination.Books.SequenceEqual(new[] { "id:b", "id:a" }) &&
@@ -1064,8 +1065,8 @@ internal static class PrototypeTests
                         .SequenceEqual(before.Tabs.Select(t => t.Key)) && after.GroupFor("id:personal") == null &&
                     ((SavedTab)face(restored).Tag).Key == strip.ActiveTabKey && face(restored).Checked && label("Personal").Visible,
                     "Picking a member notebook from an unrelated source must activate a new tab in the existing combined group.");
-                Console.WriteLine("PASS restored combinations, picker routing across groups, canceled and failed picks, hidden labels and duplicate pages.");
-                CheckGroupListClose(strip, pages, restored, duplicate);
+                Console.WriteLine("PASS restored combinations, unique-page picker routing, canceled and failed picks and hidden labels.");
+                CheckGroupListClose(strip, pages, restored);
                 return;
             }
             Check(strip.ActiveTabKey == "a/2" && ((SavedTab)face(combined).Tag).Key == "a/2", "Merging changed the active page.");
@@ -1149,7 +1150,7 @@ internal static class PrototypeTests
         }
     }
 
-    private static void CheckGroupListClose(PageStrip strip, TestPages pages, NotebookTabLabel group, string duplicate)
+    private static void CheckGroupListClose(PageStrip strip, TestPages pages, NotebookTabLabel group)
     {
         var button = group.ListButton;
         var menu = button.DropDown;
@@ -1164,11 +1165,11 @@ internal static class PrototypeTests
         button.ShowDropDown();
         int navigations = 0;
         pages.DuringNavigation = delegate { navigations++; };
-        var other = row(duplicate);
+        var other = row("b/1");
         ClickInlineTarget(other, other.CloseBounds, false);
         Check(menu.Visible && strip.TabCount == count + outside && strip.ActiveTabKey == "a/1" && navigations == 0,
             "Releasing outside the group row X must cancel the close without opening the row.");
-        foreach (string key in new[] { duplicate, "a/1" })
+        foreach (string key in new[] { "b/1", "a/1" })
         {
             var target = row(key);
             ClickInlineTarget(target, target.CloseBounds);
@@ -1176,7 +1177,7 @@ internal static class PrototypeTests
             count--;
             Check(menu.Visible && menu.Items.OfType<PageMenuRow>().Count() == count && strip.TabCount == count + outside &&
                 !menu.Items.OfType<PageMenuRow>().Any(r => (string)r.Tag == key) &&
-                (key != duplicate || strip.ActiveTabKey == "a/1") && pages.Current == "a/1" && navigations == 0,
+                (key != "b/1" || strip.ActiveTabKey == "a/1") && pages.Current == "a/1" && navigations == 0,
                 "A group row X should close its exact tab, keep the editor page and update the open list.");
         }
         while (count > 0)
@@ -1194,7 +1195,7 @@ internal static class PrototypeTests
             Check(strip.TabCount == count + outside && menu.Visible == (count > 0), "An open group list should stay open until its final tab closes.");
         }
         Check(strip.TabCount == outside && pages.Current == "a/1" && navigations == 0, "Closing the last group tab navigated the editor or closed an unrelated tab.");
-        Console.WriteLine("PASS group-list title activation, left close buttons, duplicates, keyboard and last-tab dismissal.");
+        Console.WriteLine("PASS group-list activation, individual close buttons for same-title pages, keyboard and last-tab dismissal.");
     }
 
     private static void CheckCombinedDropColors(PageStrip strip, NotebookTabLabel source, NotebookTabLabel target)
@@ -1377,12 +1378,13 @@ internal static class PrototypeTests
     internal static void CheckTabOverflow(SessionStore store)
     {
         var source = new TestPages();
-        source.Navigate("a/1");
+        source.Navigate("a/12");
         store.Change(set => {
             for (int i = 0; i < 16; i++)
             {
-                string id = i % 4 == 0 ? "a/1" : i % 2 == 0 ? "a/" + i : "b/" + i;
-                source.Renamed[id] = "Project review and planning notes " + id + (id.StartsWith("a/") ? " / Atlas" : " / Workshop");
+                string id = (i % 2 == 0 ? "a/" : "b/") + i;
+                string title = i % 4 == 0 ? "Project review and planning notes" : "Project review and planning notes " + i;
+                source.Renamed[id] = title + (i % 2 == 0 ? " / Atlas" : " / Workshop");
                 set.Tabs.Add(new SavedTab("slot" + i, new SavedPage(id, source.Caption(id), "", source.PageLocations(new[] { id })[id]), i < 3));
             }
             return true;
@@ -1424,7 +1426,9 @@ internal static class PrototypeTests
                 " closed=" + reason + " rows=" + String.Join(",", rows.Select(t => ((SavedTab)t.Tag).Key)) + " expected=" +
                 String.Join(",", missing.Select(t => ((SavedTab)t.Tag).Key)) + " headers=" +
                 String.Join(",", strip.MoreTabs.DropDownItems.OfType<BookmarkHeader>().Select(h => h.Text)));
-            var row = rows.First(t => ((SavedTab)t.Tag).Page.Id == source.Current);
+            var activePage = ((SavedTab)tabs.Single(t => t.Checked).Tag).Page;
+            var row = rows.First(t => ((SavedTab)t.Tag).Page.BookmarkTitle == activePage.BookmarkTitle &&
+                ((SavedTab)t.Tag).Page.Id != activePage.Id);
             var target = (SavedTab)row.Tag;
             Check(row.Text == target.Page.BookmarkTitle && row.CloseBounds.Left - row.Padding.Left >=
                 TextRenderer.MeasureText(row.Text, row.Font, Size.Empty, TextFormatFlags.NoPadding).Width,
@@ -1432,7 +1436,7 @@ internal static class PrototypeTests
             LeftClickItem(row);
             strip.RefreshActive();
             Check(strip.ActiveTabKey == target.Key && tabs.Single(t => t.Checked).Available && source.Current == target.Page.Id &&
-                !strip.MoreTabs.DropDown.Visible, "Selecting an overflow duplicate failed to reveal that exact tab.");
+                !strip.MoreTabs.DropDown.Visible, "Selecting a hidden page with the active page's title did not reveal its own tab.");
             strip.MoreTabs.ShowDropDown();
             row = strip.MoreTabs.DropDownItems.OfType<PageTabButton>().First(t => ((SavedTab)t.Tag).Page.Id != source.Current);
             target = (SavedTab)row.Tag;
@@ -1446,7 +1450,7 @@ internal static class PrototypeTests
                 order.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) && tabs.SequenceEqual(strip.Items.OfType<PageTabButton>()),
                 "Widening the strip did not restore all tabs in their original order.");
         }
-        Console.WriteLine("PASS counted overflow, readable full titles, pinned priority, duplicate tab selection and resize recovery.");
+        Console.WriteLine("PASS counted overflow, readable full titles, pinned priority, selecting same-titled pages and resize recovery.");
         CheckFullNotebookNames();
     }
     private static void CheckFullNotebookNames()
@@ -1657,7 +1661,10 @@ internal static class PrototypeTests
         var sectionPicker = destinations.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text.StartsWith("New note location"));
         var home = tools[2];
         var note = tools[3];
-        string before = source.Current, key = strip.ActiveTabKey;
+        string before = source.Current;
+        var beforeTab = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+        var homeTab = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Page.Id == "b/grand");
+        var atlasTab = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Page.Id == "a/1");
         int count = strip.TabCount, notes = source.NotesCreated;
         LeftClickItem(home);
         Check(homePicker.DropDown.Visible && source.Current == before, "First Home click must open the settings picker.");
@@ -1667,8 +1674,8 @@ internal static class PrototypeTests
             section.DropDown.Width == homePicker.DropDown.Width && ((PickerRow)PickerItem(section, "b/grand")).PageDepth == 2,
             "Home must share the section and subpage layout with +.");
         LeftClickItem(PickerItem(section, "b/grand"));
-        Check(source.Current == "b/grand" && strip.ActiveTabKey == key && strip.TabCount == count,
-            "Setting Home on first use must open that page in the current tab.");
+        Check(source.Current == "b/grand" && homeTab.Checked && ((SavedTab)beforeTab.Tag).Page.Id == before && strip.TabCount == count,
+            "Setting an already open page as Home must activate its existing tab and preserve the previous page.");
         LeftClickItem(gear);
         destinations.ShowDropDown();
         homePicker.ShowDropDown();
@@ -1676,7 +1683,7 @@ internal static class PrototypeTests
         LeftClickItem(PickerItem(section, "a/1"));
         Check(source.Current == "b/grand", "Configuring Home in Settings unexpectedly navigated.");
         LeftClickItem(home);
-        Check(source.Current == "a/1" && strip.ActiveTabKey == key, "The Home button did not use its new page.");
+        Check(source.Current == "a/1" && atlasTab.Checked && strip.TabCount == count, "Home did not reuse its newly configured page's tab.");
         LeftClickItem(note);
         Check(source.LastNoteSection == null && source.NotesCreated == notes + 1 && strip.HasTabFocus(source.Current),
             "New note must default to Quick Notes and focus its new tab. Created " + (source.NotesCreated - notes) +
@@ -1868,13 +1875,12 @@ internal static class PrototypeTests
     {
         int count = strip.TabCount;
         string selected = strip.ActiveTabKey, page = source.Current;
-        var duplicate = strip.Items.OfType<PageTabButton>().First(t => !t.Checked && ((SavedTab)t.Tag).Page.Id == page);
-        AppearanceTests.TogglePin(strip, duplicate, true);
-        ClickInlineTarget(duplicate, duplicate.CloseBounds, false);
+        var pinned = strip.Items.OfType<PageTabButton>().First(t => !t.Checked && ((SavedTab)t.Tag).Pinned && t.Available);
+        ClickInlineTarget(pinned, pinned.CloseBounds, false);
         Check(strip.TabCount == count && strip.ActiveTabKey == selected, "Dragging off the close icon activated or closed its tab.");
-        ClickInlineTarget(duplicate, duplicate.CloseBounds);
-        Check(!strip.Items.Contains(duplicate) && strip.TabCount == count - 1 && strip.ActiveTabKey == selected && source.Current == page,
-            "Closing a pinned duplicate must preserve the selected tab and editor page.");
+        ClickInlineTarget(pinned, pinned.CloseBounds);
+        Check(!strip.Items.Contains(pinned) && strip.TabCount == count - 1 && strip.ActiveTabKey == selected && source.Current == page,
+            "Closing an inactive pin must preserve the selected tab and editor page.");
 
         strip.Host.Width = 245;
         strip.MoreTabs.ShowDropDown();
@@ -1898,7 +1904,7 @@ internal static class PrototypeTests
             Check(!strip.Items.Contains(remaining) && strip.TabCount == before - 1, "Delete did not close exactly the focused tab.");
         }
         Check(source.Current == page && strip.TabCount == 0, "Closing the last tab must leave the editor page open.");
-        Console.WriteLine("PASS close icons on active, inactive, pinned, duplicate and overflow tabs, cancel by dragging off, and keyboard close.");
+        Console.WriteLine("PASS close icons on active, inactive, pinned and overflow tabs, cancel by dragging off, and keyboard close.");
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void NotifyWinEvent(uint kind, IntPtr window, int obj, int child);
@@ -2287,14 +2293,17 @@ internal static class PrototypeTests
                 var history = strip.Items.OfType<ToolButton>().ToDictionary(b => b.AccessibleName);
                 history["Back"].PerformClick();
                 WaitForPage(source, pages[2], "Tools Back"); strip.RefreshActive();
+                Check(strip.IsSelected(pages[2]) && strip.ActiveTabKey != activeKey && strip.TabCount == 3,
+                    "Back did not select the existing tab for its destination.");
                 history["Forward"].PerformClick();
                 WaitForPage(source, pages[0], "Tools Forward"); strip.RefreshActive();
                 Check(strip.ActiveTabKey == activeKey && strip.TabCount == 3 && source.Frame == layout.Frame,
-                    "Native history must navigate inside the existing tab and OneNote window.");
-                Console.WriteLine("PASS Tools Back and Forward traversed OneNote history in the same tab.");
+                    "Forward did not restore the original tab in the same OneNote window.");
+                Console.WriteLine("PASS Tools Back and Forward selected the existing destination tabs.");
                 AppearanceTests.Live(strip, layout, directory);
                 var original = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
                 var originalPage = ((SavedTab)original.Tag).Page.Id;
+                var destination = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Page.Id == pages[2]);
                 var picker = ClickPicker(strip);
                 var sectionMenu = ExpandPickerItem(ExpandPickerItem(picker, books[1]), quickSection);
                 PickerItem(sectionMenu, pages[2]).PerformClick();
@@ -2302,11 +2311,10 @@ internal static class PrototypeTests
                 WaitForPage(source, pages[2], "opening an existing page from the picker");
                 strip.RefreshActive();
                 var picked = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-                Check(strip.TabCount == 4 && picked != original && strip.HasTabFocus(pages[2]) && source.Frame == layout.Frame,
-                    "The picker did not open a separate focused tab in the fixture window.");
+                Check(strip.TabCount == 3 && picked == destination && picked != original && strip.HasTabFocus(pages[2]) && source.Frame == layout.Frame,
+                    "The picker did not activate the existing page tab in the fixture window.");
                 original.PerformClick();
                 WaitForPage(source, originalPage, "returning to the source tab after using the picker");
-                strip.CloseTab((SavedTab)picked.Tag);
                 var existing = new HashSet<string>(pages);
                 source.Navigate(pages[0]); WaitForPage(source, pages[0], "selecting the starting notebook for Quick Notes");
                 for (int i = 0; i < 2; i++)
@@ -2323,17 +2331,17 @@ internal static class PrototypeTests
                 }
                 Console.WriteLine("PASS two New Quick Note selections created two pages in the disposable destination section and focused each new tab in this editor.");
                 var note = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-                var samePage = strip.Items.OfType<PageTabButton>().First();
                 string tabKey = ((SavedTab)note.Tag).Key;
                 string noteId = ((SavedTab)note.Tag).Page.Id;
                 RenameFixturePage(source.App, noteId, "Quick Note title check");
                 WaitForLabel(strip, note, "Quick Note title check");
                 source.Navigate(pages[0]); WaitForPage(source, pages[0]); strip.RefreshActive();
-                Check(note.Checked && !samePage.Checked && note.Text == samePage.Text && ((SavedTab)note.Tag).Key == tabKey && note.Group == samePage.Group &&
-                    ((SavedTab)note.Tag).Page.Id == pages[0] && strip.TabCount == 5, "Navigation switched away from the active tab.");
+                Check(original.Checked && !note.Checked && ((SavedTab)original.Tag).Page.Id == pages[0] &&
+                    ((SavedTab)note.Tag).Key == tabKey && ((SavedTab)note.Tag).Page.Id == noteId && strip.TabCount == 5,
+                    "Navigation to the open Dashboard must select its tab and preserve the renamed Quick Note.");
                 source.Navigate(noteId); WaitForPage(source, noteId);
                 WaitForLabel(strip, note, "Quick Note title check");
-                Console.WriteLine("PASS Quick Note rename, same-tab navigation to an already-open page and return; one active tab throughout.");
+                Console.WriteLine("PASS Quick Note rename, navigation to an already-open tab and return to the original Quick Note.");
                 string configured = source.ResolveQuickNotesSection(null), xml;
                 source.App.GetHierarchy(configured, One.HierarchyScope.hsSelf, out xml, One.XMLSchema.xs2013);
                 Check(XElement.Parse(xml).DescendantsAndSelf().Any(e => e.Name.LocalName == "Section" && (string)e.Attribute("ID") == configured),

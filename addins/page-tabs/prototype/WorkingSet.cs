@@ -11,7 +11,7 @@ internal sealed class SavedPage
     internal readonly string Id, Caption, Link;
     internal readonly BookmarkLocation Location;
     internal BookmarkNotebook Notebook { get { return Location == null ? null : Location.Notebook; } }
-    private readonly Guid pageGuid;
+    internal readonly Guid PageGuid;
 
     internal SavedPage(string id, string caption, string link, BookmarkLocation location = null)
     {
@@ -23,13 +23,13 @@ internal sealed class SavedPage
         foreach (var part in Link.Split('#', '&', '?'))
             if (part.StartsWith("page-id=", StringComparison.OrdinalIgnoreCase))
             {
-                Guid.TryParse(Uri.UnescapeDataString(part.Substring(8)), out pageGuid);
+                Guid.TryParse(Uri.UnescapeDataString(part.Substring(8)), out PageGuid);
                 break;
             }
     }
     internal bool Matches(SavedPage other)
     {
-        return other != null && (Id == other.Id || (pageGuid != Guid.Empty && pageGuid == other.pageGuid));
+        return other != null && (Id == other.Id || (PageGuid != Guid.Empty && PageGuid == other.PageGuid));
     }
     internal string BookmarkTitle
     {
@@ -111,21 +111,18 @@ internal sealed class WorkingSet
         return true;
     }
 
-    internal bool KeepTab(SavedPage page, string preferred, out string key)
+    internal bool KeepTab(SavedPage page, out string key)
     {
-        var tab = Tabs.Find(t => t.Key == preferred && page.Matches(t.Page)) ?? Tabs.Find(t => page.Matches(t.Page));
+        var tab = Tabs.Find(t => page.Matches(t.Page));
         key = tab == null ? Guid.NewGuid().ToString("N") : tab.Key;
         if (tab != null) return UpdateTab(tab, page);
         Tabs.Add(new SavedTab(key, page));
         return true;
     }
 
-    internal bool PinPage(SavedPage page, string preferred, out string key)
+    internal bool PinPage(SavedPage page, out string key)
     {
-        // Page-menu commands identify a page, even when several independent tabs show it.
-        var pinned = Tabs.Where(t => t.Pinned && page.Matches(t.Page));
-        var existing = pinned.FirstOrDefault(t => t.Key == preferred) ?? pinned.FirstOrDefault();
-        bool changed = KeepTab(page, existing == null ? preferred : existing.Key, out key);
+        bool changed = KeepTab(page, out key);
         changed |= SetPinned(key, true);
         return RememberGroupSelection(key) || changed;
     }
@@ -135,12 +132,75 @@ internal sealed class WorkingSet
         int index = Tabs.FindIndex(t => t.Key == expected.Key);
         if (index < 0 || !expected.Page.Matches(Tabs[index].Page)) return false;
         var old = Tabs[index].Page;
+        bool hasOther = Tabs.Exists(t => t.Key != expected.Key && page.Matches(t.Page));
         if (page.Matches(old))
             page = new SavedPage(page.Id, page.Caption, page.Link.Length == 0 ? old.Link : page.Link, page.Location ?? old.Location);
+        else if (hasOther) return false;
         if (page.Id == old.Id && page.Caption == old.Caption && page.Link == old.Link &&
             (page.Location == old.Location || (page.Location != null && page.Location.SameAs(old.Location)))) return false;
         Tabs[index] = new SavedTab(expected.Key, page, Tabs[index].Pinned);
+        // A newly discovered page GUID can prove previously unrelated IDs were aliases.
+        if (hasOther) MergeDuplicateTabs();
         return true;
+    }
+
+    internal bool MergeDuplicateTabs()
+    {
+        // Older sessions allowed independent slots. A legacy record with only a COM ID
+        // can be linked by a later record to another slot with a different COM ID.
+        var ids = new Dictionary<string, int>(StringComparer.Ordinal);
+        var guids = new Dictionary<Guid, int>();
+        var first = new int[Tabs.Count];
+        bool changed = false;
+        for (int i = 0; i < Tabs.Count; i++)
+        {
+            first[i] = i;
+            var page = Tabs[i].Page;
+            LinkSlots(page.Id, i, ids, first);
+            if (page.PageGuid != Guid.Empty) LinkSlots(page.PageGuid, i, guids, first);
+            if (first[i] != i) changed = true;
+        }
+        if (!changed) return false;
+
+        var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (int i = 0; i < Tabs.Count; i++)
+        {
+            int keep = FirstSlot(i, first);
+            if (keep == i) continue;
+            var original = Tabs[keep];
+            var duplicate = Tabs[i];
+            var page = original.Page;
+            var link = page.PageGuid == Guid.Empty && duplicate.Page.Link.Length != 0 ? duplicate.Page.Link : page.Link;
+            var location = page.Location;
+            if (location == null || (location.SectionName == null && duplicate.Page.Location != null &&
+                duplicate.Page.Location.SectionName != null)) location = duplicate.Page.Location;
+            if (link != page.Link || location != page.Location)
+                page = new SavedPage(page.Id, page.Caption, link, location);
+            Tabs[keep] = new SavedTab(original.Key, page, original.Pinned || duplicate.Pinned);
+            replacements[duplicate.Key] = original.Key;
+        }
+        for (int i = Tabs.Count - 1; i >= 0; i--)
+            if (first[i] != i) Tabs.RemoveAt(i);
+        string key;
+        foreach (var group in CombinedGroups)
+            if (group.SelectedTab != null && replacements.TryGetValue(group.SelectedTab, out key)) group.SelectedTab = key;
+        foreach (var selection in CollapsedGroups.ToArray())
+            if (selection.Value != null && replacements.TryGetValue(selection.Value, out key)) CollapsedGroups[selection.Key] = key;
+        return true;
+    }
+
+    private static void LinkSlots<T>(T identity, int index, Dictionary<T, int> seen, int[] first)
+    {
+        int prior;
+        if (!seen.TryGetValue(identity, out prior)) { seen.Add(identity, index); return; }
+        int a = FirstSlot(prior, first), b = FirstSlot(index, first);
+        first[Math.Max(a, b)] = Math.Min(a, b);
+    }
+
+    private static int FirstSlot(int index, int[] first)
+    {
+        while (index != first[index]) index = first[index];
+        return index;
     }
 
     internal bool SetPinned(string key, bool pinned)
@@ -424,6 +484,16 @@ internal sealed class SessionStore
     internal WorkingSet Read()
     {
         if (path == null) return memory;
+        bool repaired;
+        var state = ReadFile(out repaired);
+        // Upgrade a duplicate-bearing file under the same lock as a user edit.
+        // Reload inside Change in case another OneNote window updated it in the meantime.
+        return repaired ? Change(s => false) : state;
+    }
+
+    private WorkingSet ReadFile(out bool repaired)
+    {
+        repaired = false;
         XElement root;
         try
         {
@@ -502,12 +572,16 @@ internal sealed class SessionStore
                     throw new InvalidDataException("Invalid saved new note section.");
             }
         }
+        var keys = new Dictionary<string, SavedPage>(StringComparer.Ordinal);
         foreach (var element in Pages(root.Element("tabs")))
         {
             var page = ReadPage(element);
             // Two processes reading the same unmigrated file must agree on each slot's identity.
             string key = version == "1" ? "legacy-" + page.Id : (string)element.Attribute("tabId");
-            if (String.IsNullOrEmpty(key) || state.Tabs.Exists(t => t.Key == key)) throw new InvalidDataException("Invalid saved tab identity.");
+            SavedPage previous;
+            if (String.IsNullOrEmpty(key) || (keys.TryGetValue(key, out previous) && !previous.Matches(page)))
+                throw new InvalidDataException("Invalid saved tab identity.");
+            keys[key] = page;
             string pin = version == "3" || version == "4" ? (string)element.Attribute("pinned") : null;
             if (pin != null && pin != "true" && pin != "false") throw new InvalidDataException("Invalid saved tab pin.");
             state.Tabs.Add(new SavedTab(key, page, pin == "true"));
@@ -515,6 +589,7 @@ internal sealed class SessionStore
         foreach (var element in Pages(root.Element("bookmarks"))) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
         if (version == "4")
             foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element));
+        repaired = state.MergeDuplicateTabs();
         return state;
     }
     private static IEnumerable<XElement> Pages(XElement container)
@@ -535,6 +610,7 @@ internal sealed class SessionStore
         {
             if (edit(memory))
             {
+                memory.MergeDuplicateTabs();
                 memory.ResolveNotebookPins();
                 memory.Revision = Guid.NewGuid().ToString("N");
             }
@@ -543,8 +619,11 @@ internal sealed class SessionStore
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         using (LockForWrite())
         {
-            var state = Read();
-            if (!edit(state)) return state;
+            bool repaired;
+            var state = ReadFile(out repaired);
+            bool changed = edit(state);
+            if (!changed && !repaired) return state;
+            if (changed) state.MergeDuplicateTabs();
             state.ResolveNotebookPins();
             state.Revision = Guid.NewGuid().ToString("N");
             var root = new XElement("workingSet", new XAttribute("version", "4"), new XAttribute("revision", state.Revision),

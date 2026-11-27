@@ -70,6 +70,7 @@ internal static class SavedSessionTests
             }
             ExerciseEditorLifetime(Path.Combine(directory, "reattach.xml"));
             ExerciseLegacyTabs(Path.Combine(directory, "legacy.xml"));
+            ExerciseDuplicateMigration(Path.Combine(directory, "duplicate-tabs.xml"));
             ExerciseFloatieReferences(Path.Combine(directory, "floaties.xml"));
             string path = Path.Combine(directory, "race.xml");
             Parallel.For(0, 8, i => new SessionStore(path).Change(s =>
@@ -151,13 +152,14 @@ internal static class SavedSessionTests
         store.Change(s => s.UpdateTab(first, second.Page));
         var migrated = new SessionStore(path).Read();
         Check(migrated.Tabs.Select(t => t.Key).SequenceEqual(new[] { first.Key, second.Key }) &&
-            migrated.Tabs.All(t => t.Page.Id == "b") && migrated.Tabs[0].Pinned && !migrated.Tabs[1].Pinned &&
+            migrated.Tabs.Select(t => t.Page.Id).SequenceEqual(new[] { "a", "b" }) && migrated.Tabs[0].Pinned && !migrated.Tabs[1].Pinned &&
             migrated.Bookmarks.Single().Id == "a",
-            "Migration or restart merged tabs, reordered them, or retargeted the bookmark.");
+            "Navigating to an already-open page overwrote its source tab, changed its pin or retargeted the bookmark.");
+        store.Change(s => s.UpdateTab(first, new SavedPage("fresh", "New target", "")));
         store.Change(s => s.UpdateTab(first, new SavedPage("stale", "Stale window", "")));
-        Check(store.Read().Tabs[0].Page.Id == "b", "An outdated window overwrote a newer page.");
+        Check(store.Read().Tabs[0].Page.Id == "fresh", "An outdated window overwrote a newer page.");
         store.Change(s => s.Tabs.RemoveAll(t => t.Key == first.Key) > 0);
-        Check(store.Read().Tabs.Single().Key == second.Key, "Closing one duplicate closed the other tab.");
+        Check(store.Read().Tabs.Single().Key == second.Key, "Closing one tab closed a different page.");
         File.WriteAllText(path, "<workingSet version='2' revision='old'><options coloredLabels='false'/><tabs><page tabId='slot' id='x' caption='X'/></tabs><bookmarks/></workingSet>");
         var older = store.Read();
         Check(!older.ThemesEnabled && older.Theme == MoreTabsTheme.NotebookColors, "A saved plain-label preference was overwritten.");
@@ -168,7 +170,49 @@ internal static class SavedSessionTests
         var effects = new SessionStore(path).Read();
         Check(effects.EffectFor("id:atlas") == GroupEffect.Flames && effects.EffectFor("pinned") == GroupEffect.Snowfall,
             "A pre-existing Flames selection must survive saving a new effect on another group.");
-        Console.WriteLine("PASS migrated saved tabs, independent same-page slots, persistent order, bookmarks and stale-window protection.");
+        Console.WriteLine("PASS migrated saved tabs, unique page tabs, persistent order, bookmarks and stale-window protection.");
+    }
+
+    private static void ExerciseDuplicateMigration(string path)
+    {
+        string escaped = System.Security.SecurityElement.Escape(PageLink);
+        File.WriteAllText(path, "<workingSet version='4' revision='old'><options><collapsedPinned selected='third'/>" +
+            "<combinedGroup key='group:xy' selected='duplicate'><book key='id:x'/><book key='id:y'/></combinedGroup></options><tabs>" +
+            "<page tabId='first' id='old' caption='Review'/>" +
+            "<page tabId='second' id='new' caption='Review' link='" + escaped + "' pinned='true'><notebook id='x' name='X'/></page>" +
+            "<page tabId='same-title' id='other' caption='Review'><notebook id='y' name='Y'/></page>" +
+            "<page tabId='third' id='old' caption='Review' link='" + escaped + "'/>" +
+            "<page tabId='duplicate' id='other' caption='Review'/></tabs>" +
+            "<bookmarks><page id='unrelated' caption='Review'/></bookmarks><floaties><page id='old' caption='Review'/></floaties></workingSet>");
+        var store = new SessionStore(path);
+        var repaired = store.Read();
+        var survivor = repaired.Tabs.First();
+        Check(repaired.Tabs.Select(t => t.Key).SequenceEqual(new[] { "first", "same-title" }) &&
+            survivor.Pinned && survivor.Page.Link == PageLink && survivor.Page.Notebook.Id == "x" &&
+            repaired.CollapsedGroups[WorkingSet.PinnedGroupKey] == survivor.Key && repaired.CombinedGroups.Single().SelectedTab == "same-title" &&
+            repaired.Bookmarks.Single().Id == "unrelated" && repaired.Floaties.Single().Id == "old",
+            "Repair lost tab order, pin state, durable references, group selections, or distinct pages with the same title.");
+        var saved = System.Xml.Linq.XElement.Load(path);
+        Check(saved.Element("tabs").Elements("page").Count() == 2 && repaired.Revision != "old" &&
+            store.Read().Revision == repaired.Revision, "Duplicate repair was not persisted exactly once.");
+
+        var keys = new string[8];
+        Parallel.For(0, keys.Length, i => new SessionStore(path).Change(s => {
+            var page = new SavedPage("updated", "Renamed", PageLink);
+            return i % 2 == 0 ? s.KeepTab(page, out keys[i]) : s.PinPage(page, out keys[i]);
+        }));
+        var reopened = store.Read();
+        Check(keys.All(k => k == survivor.Key) && reopened.Tabs.Count == 2 && reopened.Tabs[0].Pinned &&
+            reopened.Tabs[0].Page.Id == "updated", "Concurrent opens created or unpinned a second tab for a changed page ID.");
+
+        var unlinked = new SessionStore(null);
+        string key = null;
+        unlinked.Change(s => s.KeepTab(new SavedPage("old", "Review", ""), out key));
+        unlinked.Change(s => s.PinPage(new SavedPage("new", "Review", PageLink), out key));
+        var observed = unlinked.Change(s => s.KeepTab(new SavedPage("old", "Review", PageLink), out key));
+        Check(observed.Tabs.Single().Key == key && observed.Tabs[0].Pinned,
+            "Learning a stable link did not consolidate its two previous identities.");
+        Console.WriteLine("PASS duplicate migration, page-link aliases, equal titles, pin and group preservation, and simultaneous opens.");
     }
 
     private static void ExerciseEditorLifetime(string path)
@@ -411,7 +455,7 @@ internal static class SavedSessionTests
                     offlineRow.HideDropDown();
                     PrototypeTests.ClickMenuItem(offlineRow, MouseButtons.Left);
                     dropdown.HideDropDown();
-                    Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b1"), "Bookmark link did not restore the renamed ID.");
+                    Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b2"), "Bookmark link did not restore the renamed ID.");
                     strip.ClickKeepCurrent();
                     Check(strip.TabCount == 3 && strip.IsSelected("b2"), "Changed runtime ID created a duplicate tab.");
                     var gone = new SavedPage("missing", "Unavailable page", "onenote:missing");

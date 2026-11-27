@@ -1016,9 +1016,10 @@ internal sealed class PageStrip : ToolStrip
             return;
         }
         if (activeKey == null) { OpenSaved(page); return; }
+        bool alreadyDisplayed = IsShowingPage(page);
         pendingTab = null;
         focusPending = false;
-        if (NavigateSaved(page)) RefreshActive();
+        if (alreadyDisplayed || NavigateSaved(page)) RefreshActive();
     }
     private void NavigateHistory(bool goForward)
     {
@@ -1068,7 +1069,7 @@ internal sealed class PageStrip : ToolStrip
     private SavedTab KeepTab(SavedPage page)
     {
         string key = null;
-        ApplyState(store.Change(s => s.KeepTab(page, activeKey, out key)));
+        ApplyState(store.Change(s => s.KeepTab(page, out key)));
         return state.Tabs.Find(t => t.Key == key);
     }
     private void ExpectNavigation(SavedTab tab, bool focus)
@@ -1084,7 +1085,7 @@ internal sealed class PageStrip : ToolStrip
         BookmarkLocation location;
         pages.PageLocations(new[] { id }).TryGetValue(id, out location);
         var page = new SavedPage(id, pages.Caption(id), pages.LinkFor(id), location);
-        if (pages.Current != id) pages.Navigate(id);
+        if (!IsShowingPage(page)) pages.Navigate(id);
         return page;
     }
     internal void OpenPageInNewTab(string id)
@@ -1138,7 +1139,7 @@ internal sealed class PageStrip : ToolStrip
                 notice.Show("Select a single page in OneNote's page list and try again.", this, 4, Height, 4000);
             }
             else if (SaveOpenedTab(page, request.Source, pin: request.Pin))
-                Console.WriteLine("OneNote page menu: {0} ({1} tabs).", request.Pin ? "pinned the selected page" : "opened a new tab", TabCount);
+                Console.WriteLine("OneNote page menu: {0} ({1} tabs).", request.Pin ? "pinned the selected page" : "activated the selected page", TabCount);
             return true;
         }
         finally { openingMenuPage = false; }
@@ -1153,13 +1154,11 @@ internal sealed class PageStrip : ToolStrip
                 if (source != null && source.Key == activeKey && followedFrom != null && followedFrom.Key == source.Key &&
                     followedFrom.Page.Matches(source.Page) && followedTo.Matches(page))
                     restored = s.UpdateTab(new SavedTab(source.Key, followedTo), source.Page);
-                if (pin) return s.PinPage(page, activeKey, out key) || restored;
-                key = Guid.NewGuid().ToString("N");
-                s.Tabs.Add(new SavedTab(key, page));
+                if (pin) return s.PinPage(page, out key) || restored;
+                bool changed = s.KeepTab(page, out key);
                 // The picked page can supply the first notebook ID for a group saved by name.
                 s.ResolveNotebookPins();
-                s.RememberGroupSelection(key);
-                return true;
+                return s.RememberGroupSelection(key) || changed || restored;
             }));
         }
         catch (System.IO.IOException) { ExplainUnsavedTab(); return false; }
@@ -1224,7 +1223,7 @@ internal sealed class PageStrip : ToolStrip
         if (state.Revision == null)
         {
             SavedPage page = CaptureCurrent();
-            if (page != null) ApplyState(store.Change(s => { string key; return s.Revision == null && s.KeepTab(page, null, out key); }));
+            if (page != null) ApplyState(store.Change(s => { string key; return s.Revision == null && s.KeepTab(page, out key); }));
         }
         RefreshActive();
         Console.WriteLine("Working set attached: {0} tab(s), {1} bookmark(s).", state.Tabs.Count, state.Bookmarks.Count);
@@ -1244,14 +1243,9 @@ internal sealed class PageStrip : ToolStrip
             try
             {
                 var caption = pages.Caption(id);
-                if (state.Tabs.Exists(t => t.Page.Matches(active.Page) && t.Page.Caption != caption) && pages.Current == id)
+                if ((active.Page.Id != id || active.Page.Caption != caption) && pages.Current == id)
                 {
-                    ApplyState(store.Change(s => {
-                        bool changed = false;
-                        foreach (var tab in s.Tabs.FindAll(t => t.Page.Matches(active.Page)))
-                            changed |= s.UpdateTab(tab, new SavedPage(tab.Page.Id, caption, tab.Page.Link));
-                        return changed;
-                    }));
+                    ApplyState(store.Change(s => s.UpdateTab(active, new SavedPage(id, caption, displayedPage.Link))));
                 }
             }
             catch (COMException) { /* Retry on the next tick if OneNote is busy with an edit. */ }
@@ -2204,18 +2198,48 @@ internal sealed class PageStrip : ToolStrip
 
     internal bool OpenSaved(SavedPage page, SavedTab target = null, bool newTab = false)
     {
-        pendingTab = null;
-        focusPending = false;
         openingSavedPage = true;
         try
         {
-            if (!NavigateSaved(page)) return false;
+            bool alreadyDisplayed = IsShowingPage(page);
+            pendingTab = null;
+            focusPending = false;
+            if (!alreadyDisplayed && !NavigateSaved(page)) return false;
+            if (target == null) page = ResolveOpenedReference(page);
             if (newTab) return SaveOpenedTab(page);
             ExpectNavigation(target ?? KeepTab(page), false);
             RefreshActive();
             return true;
         }
         finally { openingSavedPage = false; }
+    }
+    private SavedPage ResolveOpenedReference(SavedPage requested)
+    {
+        // A saved link can open the same page under a new OneNote ID. Confirm the
+        // destination before merging with open tabs; navigation can complete asynchronously.
+        if (requested.Link.Length == 0) return requested;
+        try
+        {
+            string id = pages.Current;
+            if (String.IsNullOrEmpty(id) || id == requested.Id) return requested;
+            string link = pages.LinkFor(id);
+            if (!new SavedPage(id, "", link).Matches(requested)) return requested;
+            BookmarkLocation owner;
+            pages.PageLocations(new[] { id }).TryGetValue(id, out owner);
+            var live = new SavedPage(id, pages.Caption(id), link, owner ?? requested.Location);
+            return pages.Current == id ? live : requested;
+        }
+        catch (COMException) { return requested; }
+    }
+    private bool IsShowingPage(SavedPage page)
+    {
+        if (pendingTab != null && !pendingTab.Page.Matches(page)) return false;
+        try
+        {
+            string current = pages.Current;
+            return current == page.Id || (displayedPage != null && current == displayedPage.Id && displayedPage.Matches(page));
+        }
+        catch (COMException) { return false; }
     }
     private bool NavigateSaved(SavedPage page)
     {
@@ -2240,7 +2264,7 @@ internal sealed class PageStrip : ToolStrip
     {
         ReanchorFloatie();
         // During an explicit tab switch OneNote can pump the timer before we have the destination slot.
-        if (openingSavedPage && pendingTab == null) return;
+        if ((openingSavedPage || openingMenuPage) && pendingTab == null) return;
         if (DateTime.UtcNow >= nextRead)
         {
             ApplyState(store.Read());
@@ -2275,21 +2299,28 @@ internal sealed class PageStrip : ToolStrip
         else if (moved && activeTab != null && activeTab.Page.Matches(displayedPage) && !activeTab.Page.Matches(visible))
         {
             focusPending = false;
-            try
+            followedFrom = null;
+            var source = activeTab;
+            activeTab = state.Tabs.Find(t => t.Page.Matches(visible));
+            // Native navigation to an open page selects its tab, including a pinned tab.
+            // An untracked page continues in the source tab unless another window just opened it.
+            if (activeTab == null)
             {
-                var next = new SavedPage(id, pages.Caption(id), visible.Link);
-                if (pages.Current != id || activeKey != activeTab.Key || pendingTab != null) return;
-                bool followed = false;
-                ApplyState(store.Change(s => followed = s.UpdateTab(activeTab, next)));
-                if (followed)
+                try
                 {
-                    followedFrom = activeTab;
-                    followedTo = next;
-                    followedAt = observedAt;
+                    var next = new SavedPage(id, pages.Caption(id), visible.Link);
+                    if (pages.Current != id || activeKey != source.Key || pendingTab != null) return;
+                    bool followed = false;
+                    ApplyState(store.Change(s => followed = s.UpdateTab(source, next)));
+                    if (followed)
+                    {
+                        followedFrom = source;
+                        followedTo = next;
+                        followedAt = observedAt;
+                    }
                 }
-                activeTab = state.Tabs.Find(t => t.Key == activeKey);
+                catch (COMException) { return; } // Retry the same transition once OneNote finishes loading the page.
             }
-            catch (COMException) { return; } // Retry the same transition once OneNote finishes loading the page.
         }
         if (activeTab == null || !activeTab.Page.Matches(visible))
             activeTab = state.Tabs.Find(t => t.Page.Matches(visible));

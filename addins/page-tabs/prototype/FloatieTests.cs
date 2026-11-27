@@ -341,6 +341,31 @@ internal static class FloatieTests
                             updated.Floaties.Any(page => page.Id == "b/grand"),
                             "Open in tab did not open a new active tab and preserve the original tab and Floatie.");
                     }
+                    string referenceKey = strip.ActiveTabKey;
+                    var order = store.Read().Tabs.Select(t => t.Key).ToArray();
+                    var referenceTab = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Key == referenceKey);
+                    foreach (bool pin in new[] { false, true })
+                    {
+                        if (pin) AppearanceTests.TogglePin(strip, referenceTab, true);
+                        current.PerformClick();
+                        Check(strip.ActiveTabKey == active, "The other page must be active before opening the Floatie.");
+                        // Also click the pill a second time while its own tab is already active.
+                        for (int click = 0; click < 2; click++)
+                        {
+                            int previousNavigations = navigations;
+                            var icon = pinned.Controls.OfType<FloatiePageButton>().Single(i =>
+                                i.Tag is SavedPage && ((SavedPage)i.Tag).Id == "b/grand");
+                            Click(icon);
+                            using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
+                                viewer.OpenTabButton.RaiseEvent(new Wpf.RoutedEventArgs(WpfControls.Button.ClickEvent, viewer.OpenTabButton));
+                            Application.DoEvents();
+                            var savedTabs = store.Read().Tabs;
+                            Check(navigations == previousNavigations + (click == 0 ? 1 : 0) &&
+                                savedTabs.Select(t => t.Key).SequenceEqual(order) && strip.ActiveTabKey == referenceKey &&
+                                savedTabs.Single(t => t.Page.Id == "b/grand").Pinned == pin && source.Current == "b/grand",
+                                "Reopening a Floatie must activate its existing tab and preserve its position and pin.");
+                        }
+                    }
                 }
             }
         }
@@ -426,6 +451,19 @@ internal static class FloatieTests
             !region.IsVisible(body.Left, body.Top) && !region.IsVisible(body.Right - 1, body.Top) &&
             !region.IsVisible(body.Left, body.Bottom - 1) && !region.IsVisible(body.Right - 1, body.Bottom - 1),
             "The Floatie's window region did not round all four body corners.");
+        var sheet = (Wpf.FrameworkElement)viewer.Viewport.Parent;
+        var sheetClip = sheet.Clip as Wpf.Media.RectangleGeometry;
+        var buttonFrame = (WpfControls.Border)viewer.OpenTabButton.Content;
+        int radius = TabRenderer.CornerRadius(96);
+        Check(sheetClip != null && sheetClip.RadiusX == radius && sheetClip.RadiusY == radius &&
+            buttonFrame.CornerRadius == new Wpf.CornerRadius(radius),
+            "The visible page and the bookmark pill must use the tab corner radius, independent of the page inset.");
+        float pixels = (float)(radius * Wpf.PresentationSource.FromVisual(sheet).CompositionTarget.TransformToDevice.M11);
+        // Check the frame's arc opposite the pointer, including the transition to the solid face.
+        float outside = pixels * .18f, inside = pixels * .42f;
+        Check(!region.IsVisible(body.Left + outside, bottom ? body.Top + outside : body.Bottom - outside) &&
+            region.IsVisible(body.Left + inside, bottom ? body.Top + inside : body.Bottom - inside),
+            "The native callout outline does not follow the tab radius at this display scale.");
         using (var painted = new Bitmap(viewer.ClientSize.Width, viewer.ClientSize.Height))
         {
             viewer.DrawToBitmap(painted, viewer.ClientRectangle);

@@ -257,7 +257,7 @@ internal static class AppearanceTests
         }
     }
 
-    // Inspect the exposed faces against the actual dropdown order, including duplicate page slots.
+    // Check the preview order against the dropdown, including distinct pages with the same title.
     internal static void CheckPreviewPages(NotebookTabLabel group)
     {
         var list = group.ListButton;

@@ -32,7 +32,7 @@ internal sealed class FloatieViewer : Form
     private readonly Color outline, paper;
     private GraphicsPath silhouette;
     private PointF[] pointer;
-    private int cornerRadius;
+    private uint shapeDpi;
 
     internal FloatieViewer(string pageXml, string fallbackTitle, TabRenderer palette,
         BookmarkLocation sourceLocation = null, Action openInTab = null, Func<string, Color, Color> readPaper = null)
@@ -51,8 +51,9 @@ internal sealed class FloatieViewer : Form
         };
         new FloatieSelection(Viewport, page.Body);
         var content = new Grid { Background = Viewport.Background };
-        // Keep the inset corners concentric with the surrounding balloon in WPF units.
-        double pageRadius = TabRenderer.CornerRadius(96) - Inset;
+        // The paper is a visible rounded surface beside the pill. Its padding and radius
+        // are independent so both keep the shared tab profile at every monitor scale.
+        double pageRadius = TabRenderer.CornerRadius(96);
         content.SizeChanged += delegate {
             content.Clip = new Wpf.Media.RectangleGeometry(new Wpf.Rect(content.RenderSize), pageRadius, pageRadius);
         };
@@ -124,11 +125,11 @@ internal sealed class FloatieViewer : Form
         var tip = new Point(Math.Max(0, Math.Min(bounds.Width - 1, icon.Left + icon.Width / 2 - bounds.Left)),
             atBottom ? bounds.Height - 1 : 0);
         if (Bounds != bounds) Bounds = bounds;
-        if (body == CalloutBody && tip == PointerTip && radius == cornerRadius) return true;
+        if (body == CalloutBody && tip == PointerTip && screenDpi == shapeDpi) return true;
 
         CalloutBody = body;
         PointerTip = tip;
-        cornerRadius = radius;
+        shapeDpi = screenDpi;
         var shape = CalloutShape(body, tip, radius, out pointer);
         if (silhouette != null) silhouette.Dispose();
         silhouette = shape;
@@ -142,8 +143,8 @@ internal sealed class FloatieViewer : Form
 
     private static GraphicsPath CalloutShape(Rectangle body, Point tip, int radius, out PointF[] pointer)
     {
-        float left = body.Left + .5f, right = body.Right - .5f;
-        float top = body.Top + .5f, bottom = body.Bottom - .5f;
+        float left = body.Left, right = body.Right;
+        float top = body.Top, bottom = body.Bottom;
         float r = Math.Min(radius, Math.Min((right - left) / 2, (bottom - top) / 2));
         float d = 2 * r;
         float half = Math.Min(radius, (right - left - d) / 2);
@@ -186,7 +187,10 @@ internal sealed class FloatieViewer : Form
         if (silhouette == null) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using (var fill = new SolidBrush(paper)) e.Graphics.FillPolygon(fill, pointer);
-        using (var pen = new Pen(outline)) e.Graphics.DrawPath(pen, silhouette);
+        // A native window region discards the outside half of a centered stroke.
+        // Paint a full one-DIP outline inside the region, just like the pill border.
+        using (var pen = new Pen(outline, shapeDpi / 96f) { Alignment = PenAlignment.Inset, LineJoin = LineJoin.Round })
+            e.Graphics.DrawPath(pen, silhouette);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
