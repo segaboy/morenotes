@@ -22,7 +22,7 @@ internal static class PrototypeTests
     {
         if (!condition) throw new InvalidOperationException(failure);
     }
-    private sealed class TestPages : IPages
+    internal sealed class TestPages : IPages, IFloatiePages
     {
         internal int NotesCreated;
         internal bool LocationUnavailable, FailNextNavigation, DelayNextNavigation;
@@ -35,6 +35,13 @@ internal static class PrototypeTests
         internal XElement[] ExtraNotebooks = new XElement[0];
         internal bool PickerUnavailable;
         internal Action DuringNavigation;
+        internal string FloatieXml;
+        internal readonly List<string> FloatieReads = new List<string>();
+        public string ReadFloatie(SavedPage page)
+        {
+            FloatieReads.Add(page.Id);
+            return FloatieXml;
+        }
         public IEnumerable<XElement> PickerChildren(string parentId)
         {
             PickerReads.Add(parentId);
@@ -98,6 +105,8 @@ internal static class PrototypeTests
         CheckLiveResize(false);
         CheckLiveResize(true);
         CheckPagePicker();
+        FloatieTests.Run();
+        StickyNotesTests.Run();
         using (var frame = new Form { Text = "MoreTabs layout test", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
             Location = new Point(-16000, -16000), ClientSize = new Size(730, 420) })
         using (var ribbon = new Panel())
@@ -434,7 +443,7 @@ internal static class PrototypeTests
         ClickCaptionButton(label, button);
     }
 
-    private static void ClickCaptionButton(NotebookTabLabel label, NotebookCaptionButton button)
+    internal static void ClickCaptionButton(NotebookTabLabel label, NotebookCaptionButton button)
     {
         var center = new Point(button.Width / 2, button.Height / 2);
         var grid = label.Buttons;
@@ -1067,7 +1076,7 @@ internal static class PrototypeTests
         item.ShowDropDown();
         return item;
     }
-    private static void PickWorkshopPage(PagePicker picker, string pageId)
+    internal static void PickWorkshopPage(ToolStripDropDownItem picker, string pageId)
     {
         var section = ExpandPickerItem(ExpandPickerItem(ExpandPickerItem(picker, "b"), "g"), "bs");
         LeftClickItem(PickerItem(section, pageId));
@@ -1150,7 +1159,8 @@ internal static class PrototypeTests
         var source = new TestPages();
         var store = new SessionStore(null);
         source.Navigate("a/1");
-        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-16000,-16000) })
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(700, 300) })
         using (var strip = new PageStrip(frame.Handle, source, delegate {}, e => { throw e; }, store))
         {
             frame.Show();
@@ -1848,6 +1858,16 @@ internal static class PrototypeTests
             for (int i = 0; i < pages.Count; i++)
             {
                 source.Navigate(pages[i]); WaitForPage(source, pages[i], "opening fixture page " + (i + 1));
+                if (i == 0)
+                {
+                    var reference = new SavedPage(pages[1], "Schedule", "");
+                    var xml = XElement.Parse(((IFloatiePages)source).ReadFloatie(reference));
+                    XNamespace ns = xml.Name.Namespace;
+                    Check((string)xml.Attribute("ID") == pages[1] && xml.Elements(ns + "Title").Descendants(ns + "T")
+                        .Any(t => t.Value.Contains("Schedule")) && source.Current == pages[0],
+                        "Reading a Floatie must return the other fixture page's title and keep the current editor page.");
+                    Console.WriteLine("PASS live OneNote Floatie read from an inactive disposable page without navigation.");
+                }
                 Check(source.Window.CurrentNotebookId == books[i == 2 ? 1 : 0], "Notebook mismatch.");
                 Check(layout.StillReserved(slot), "OneNote reclaimed the strip when navigating to a test page.");
                 strip.ClickKeepCurrent();

@@ -100,6 +100,14 @@ internal sealed class NativeLayout : IDisposable
             return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
         }
     }
+    internal static Rectangle ClientScreenBounds(IntPtr frame)
+    {
+        RECT r;
+        if (!GetClientRect(frame, out r)) return Rectangle.Empty;
+        var origin = Point.Empty;
+        MapWindowPoints(frame, IntPtr.Zero, ref origin, 1);
+        return new Rectangle(origin.X, origin.Y, r.Right - r.Left, r.Bottom - r.Top);
+    }
     internal bool StillReserved(Rectangle slot)
     {
         if (!Alive || slot.IsEmpty || DocumentBounds != applied || !SelectLandmark(applied)) return false;

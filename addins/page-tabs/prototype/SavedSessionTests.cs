@@ -70,6 +70,7 @@ internal static class SavedSessionTests
             }
             ExerciseEditorLifetime(Path.Combine(directory, "reattach.xml"));
             ExerciseLegacyTabs(Path.Combine(directory, "legacy.xml"));
+            ExerciseFloatieReferences(Path.Combine(directory, "floaties.xml"));
             string path = Path.Combine(directory, "race.xml");
             Parallel.For(0, 8, i => new SessionStore(path).Change(s =>
                 WorkingSet.Keep(s.Bookmarks, new SavedPage(i.ToString(), "Duplicate title", ""))));
@@ -85,6 +86,29 @@ internal static class SavedSessionTests
             foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
             Directory.Delete(directory);
         }
+    }
+
+    private static void ExerciseFloatieReferences(string path)
+    {
+        File.WriteAllText(path, "<workingSet version='3' revision='old'><tabs><page tabId='slot' pinned='true' id='a' caption='Reference'/></tabs>" +
+            "<bookmarks><page id='a' caption='Reference'/></bookmarks></workingSet>");
+        var store = new SessionStore(path);
+        var legacy = store.Read();
+        Check(legacy.Floaties.Count == 0, "Upgrading a session invented Floaties.");
+        var first = new SavedPage("a", "Reference", PageLink);
+        var second = new SavedPage("b", "Reference", "");
+        store.Change(s => WorkingSet.Keep(s.Floaties, first));
+        store.Change(s => WorkingSet.Keep(s.Floaties, second));
+        store.Change(s => WorkingSet.Keep(s.Floaties, new SavedPage("a2", "Renamed", PageLink)));
+        var reopened = new SessionStore(path).Read();
+        Check(reopened.Floaties.Select(f => f.Id).SequenceEqual(new[] { "a2", "b" }) && reopened.Floaties[0].Caption == "Renamed" &&
+            reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
+            "Saving a Floatie must retain reference order, separate same-title pages, reuse a changed ID, and preserve pins and bookmarks.");
+        store.Change(s => s.Floaties.RemoveAll(first.Matches) > 0);
+        reopened = new SessionStore(path).Read();
+        Check(reopened.Floaties.Single().Id == "b" && reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
+            "Removing a Floatie affected another reference.");
+        Console.WriteLine("PASS Floatie reference migration, order, stable links and independent removal.");
     }
 
     private static void ExerciseLegacyTabs(string path)

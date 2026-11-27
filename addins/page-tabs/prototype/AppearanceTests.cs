@@ -717,6 +717,8 @@ internal static class AppearanceTests
         var items = strip.Items.Cast<ToolStripItem>().Where(i => i.Available && i.Placement == ToolStripItemPlacement.Main &&
             (i is ToolStripSeparator || i is PageTabButton || i is PagePicker)).ToArray();
         var groups = items.OfType<PageTabButton>().Select(t => t.Group).Distinct().ToArray();
+        var emptyPinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().FirstOrDefault(
+            label => label.Pinned && label.Visible && !groups.Contains(label));
         Check(items.LastOrDefault() is PagePicker && (!expectedGroups.HasValue || groups.Length == expectedGroups.Value),
             "The visible tab groups must precede the page picker.");
         if (PrototypeTests.Option(strip, "Appearance", "Enable themes").Checked && strip.WantsCaptionRow && !((TabRenderer)strip.Renderer).HighContrast)
@@ -725,7 +727,8 @@ internal static class AppearanceTests
             var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
             int right = tools.Right;
             int gap = 2 * HostChrome.Px(1, ((TabRenderer)strip.Renderer).Dpi);
-            foreach (var group in groups)
+            var bands = emptyPinned == null ? groups : new[] { emptyPinned }.Concat(groups);
+            foreach (var group in bands)
             {
                 Check(group.Left - right == gap, "A hidden divider left excess space before " + group.Text + ".");
                 right = group.Right;
@@ -734,7 +737,7 @@ internal static class AppearanceTests
             Check(next.Bounds.Left - right >= gap, "The trailing controls must clear the last notebook band.");
             return;
         }
-        Check(items[0] is ToolStripSeparator && items.OfType<ToolStripSeparator>().Count() == 1 + groups.Length,
+        Check(items[0] is ToolStripSeparator && items.OfType<ToolStripSeparator>().Count() == 1 + groups.Length + (emptyPinned == null ? 0 : 1),
             "Tools, tab groups and the page picker must have dividers when colored labels are off.");
         for (int i = 1; i < items.Length - 1; i++)
         {
@@ -878,7 +881,8 @@ internal static class AppearanceTests
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
                         label.Settings.Location == Point.Empty && label.NewTab.Top == 0 && label.NewTab.Left == label.Settings.Right &&
                         label.Collapse.Left == 0 && label.Collapse.Top == label.Settings.Bottom && label.Collapse.Bottom == label.Buttons.Height &&
-                        (pinned ? label.Pin == null && label.Buttons.GetChildAtPoint(new Point(label.NewTab.Left + 1, label.Collapse.Top + 1)) == null :
+                        (pinned ? label.Pin == null && label.Floatie != null &&
+                            label.Buttons.GetChildAtPoint(new Point(label.NewTab.Left + 1, label.Collapse.Top + 1)) == label.Floatie :
                          label.Pin.Left == label.NewTab.Left && label.Pin.Top == label.Collapse.Top && label.Pin.Bottom == label.Buttons.Height) &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&

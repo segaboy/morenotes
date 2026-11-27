@@ -7,11 +7,10 @@ using System.Xml;
 using System.Xml.Linq;
 
 // Opening a branch reads just that level of the hierarchy.
-internal sealed class PagePicker : StripMenuButton
+internal class AnchoredPicker : StripMenuButton
 {
-    internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
     private Rectangle? groupAnchor;
-    private string hostGroup;
+    protected string hostGroup;
     private bool openAbove;
 
     internal void ShowFrom(Control button, bool above, string groupKey)
@@ -52,6 +51,12 @@ internal sealed class PagePicker : StripMenuButton
         groupAnchor = null;
         hostGroup = null;
     }
+
+}
+
+internal sealed class PagePicker : AnchoredPicker
+{
+    internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
 
     internal PagePicker(IPages pages, Action<SavedPage, string> open, Action quickNote, Action keepCurrent)
     {

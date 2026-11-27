@@ -84,6 +84,7 @@ internal sealed class WorkingSet
     internal bool GradientGroupColors = true;
     internal readonly List<SavedTab> Tabs = new List<SavedTab>();
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
+    internal readonly List<SavedPage> Floaties = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
     internal readonly Dictionary<string, GroupEffect> GroupEffects = new Dictionary<string, GroupEffect>(StringComparer.Ordinal);
@@ -404,7 +405,7 @@ internal sealed class SessionStore
         catch (DirectoryNotFoundException) { return new WorkingSet(); }
         catch (System.Xml.XmlException ex) { throw new InvalidDataException("Cannot read the saved MoreTabs file: " + path, ex); }
         string version = (string)root.Attribute("version");
-        if (root.Name != "workingSet" || (version != "1" && version != "2" && version != "3") ||
+        if (root.Name != "workingSet" || (version != "1" && version != "2" && version != "3" && version != "4") ||
             String.IsNullOrEmpty((string)root.Attribute("revision")))
             throw new InvalidDataException("Unrecognized MoreTabs file: " + path);
         var state = new WorkingSet { Revision = (string)root.Attribute("revision") };
@@ -474,11 +475,13 @@ internal sealed class SessionStore
             // Two processes reading the same unmigrated file must agree on each slot's identity.
             string key = version == "1" ? "legacy-" + page.Id : (string)element.Attribute("tabId");
             if (String.IsNullOrEmpty(key) || state.Tabs.Exists(t => t.Key == key)) throw new InvalidDataException("Invalid saved tab identity.");
-            string pin = version == "3" ? (string)element.Attribute("pinned") : null;
+            string pin = version == "3" || version == "4" ? (string)element.Attribute("pinned") : null;
             if (pin != null && pin != "true" && pin != "false") throw new InvalidDataException("Invalid saved tab pin.");
             state.Tabs.Add(new SavedTab(key, page, pin == "true"));
         }
         foreach (var element in Pages(root.Element("bookmarks"))) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
+        if (version == "4")
+            foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element));
         return state;
     }
     private static IEnumerable<XElement> Pages(XElement container)
@@ -511,7 +514,7 @@ internal sealed class SessionStore
             if (!edit(state)) return state;
             state.ResolveNotebookPins();
             state.Revision = Guid.NewGuid().ToString("N");
-            var root = new XElement("workingSet", new XAttribute("version", "3"), new XAttribute("revision", state.Revision),
+            var root = new XElement("workingSet", new XAttribute("version", "4"), new XAttribute("revision", state.Revision),
                 new XElement("options", new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
@@ -536,7 +539,8 @@ internal sealed class SessionStore
                     if (tab.Pinned) xml.SetAttributeValue("pinned", true);
                     return xml;
                 })),
-                new XElement("bookmarks", state.Bookmarks.Select(page => page.ToXml())));
+                new XElement("bookmarks", state.Bookmarks.Select(page => page.ToXml())),
+                new XElement("floaties", state.Floaties.Select(page => page.ToXml())));
             string temporary = path + "." + state.Revision + ".tmp";
             try
             {

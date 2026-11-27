@@ -2,7 +2,7 @@
 
 <img src="media/moretabs-logo.png" alt="MoreTabs logo" width="390">
 
-MoreTabs adds persistent page tabs, pins, and bookmarks to OneNote on Windows desktop. Pages from different notebooks open in the same editor. The prototype is part of [MoreNotes](../../README.md) and uses the release identifier `page-tabs`.
+MoreTabs adds persistent page tabs, pins, bookmarks, and read-only Floaties to OneNote on Windows desktop. Pages from different notebooks open in the same editor. The prototype is part of [MoreNotes](../../README.md) and uses the release identifier `page-tabs`.
 
 ![The dark tab strip with a pinned schedule, an active floor plan, and two Workshop pages](media/workspace.png)
 
@@ -31,7 +31,7 @@ The launcher uses the .NET Framework x64 compiler and the installed OneNote 15 i
 | `Verify` | Creates two disposable notebooks, keeps three pages, and picks a page from the second notebook through **+**. Checks that it opens in a new focused tab and the original tab returns to its page. Also checks two **New Quick Note** selections with the destination set to a test section. Attempts to restore the original page and close the test notebooks. The disposable notebook files stay in the temporary directory. |
 | `HandsOn` | Sets up the same three disposable tabs and keeps the strip open for mouse and keyboard input. On **Close prototype**, checks for a typing marker in the disposable B page, restores the original page and closes the test notebooks. |
 | `Run` | Restores the saved tabs in the matched editor and follows its current page. When that editor closes, the running prototype waits for another compatible OneNote editor. **Close prototype** exits the program. |
-| `SelfTest` | Exercises a controlled window and starts fresh prototype processes to verify disk persistence, bookmark reopening, and an intentionally empty session. Uses isolated temporary data. |
+| `SelfTest` | Exercises a controlled window and starts fresh prototype processes to verify disk persistence, bookmark reopening, and an intentionally empty session. Tests Floaties at both dock positions and reads synthetic Sticky Notes through the Outlook and Graph fixtures. Uses isolated temporary data. |
 
 `Bind`, `Verify`, `HandsOn` and `Run` enumerate the visible layouts, then compare each COM window's top-level ancestor to the measured frames. They prefer the current COM window when it matches. If it cannot identify an editor, a single matching COM window is sufficient. With several candidates, supply `-WindowHandle` with the decimal frame number from the current measurement. The handle selects the initial attachment. A restarted editor receives a new handle.
 
@@ -52,6 +52,18 @@ MoreTabs follows the background OneNote displays. In horizontal view it samples 
 ![MoreTabs docked at the bottom, with notebook captions above the tabs](appearance-bottom.png)
 
 The first rounded tab is labeled **Tools**. From left to right it holds Bookmarks, Settings, Back, Forward, Home, and New note. Back and Forward use OneNote's own page history in the associated window. With colored notebook labels on, a small gap separates Tools, Pinned, each notebook group, and the **+** page picker. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+
+### Floaties
+
+Use the **life ring** in the **Pinned** toolbox to pick a reference page from any open notebook. Its page icon appears to the right of **Pinned**. Click the icon to read the page while keeping your place in the editor. The viewer opens against the icon’s lower edge when the strip is at the top and its upper edge when the strip is at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
+
+The viewer displays formatted text, tables, embedded images and supported handwriting. File attachments appear by name. Press **Esc** or click outside the viewer to dismiss it. Right-click a page icon and choose **Remove Floatie** to take it off the shelf. MoreTabs saves the reference and reads the page again each time you open it. The strip’s overflow menu also includes **Floaties** when space is tight or group labels are hidden.
+
+The life-ring picker also supports **Microsoft Sticky Notes**. Choose **Microsoft Sticky Notes (classic Outlook)** to read note text from an account configured in classic Outlook. To use **Synced Microsoft Sticky Notes** directly, install the Graph authentication module once in Windows PowerShell 5.1, then pick that menu item and sign in with the account where your notes sync. MoreTabs requests read access (`ShortNotes.Read`). [Microsoft Sticky Notes sync](https://support.microsoft.com/en-us/windows/apps/stickynotes/see-your-sticky-notes-on-other-devices-and-the-web) · [Microsoft Graph notes permissions](https://learn.microsoft.com/en-us/graph/api/user-list-notes?view=graph-rest-1.0)
+
+```powershell
+Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
+```
 
 ### MoreTabs settings
 
@@ -179,7 +191,7 @@ Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop P
 - Click the star and choose **Bookmark current page**, or right-click a tab and choose **Bookmark this tab**. Left-click a saved page in the star menu to open it. To remove it from bookmarks, right-click its title or section name and choose **Remove bookmark**. The page and its open tabs stay in place.
 - Leave the prototype running when closing OneNote to let it attach when OneNote reopens. After exiting the prototype or restarting Windows, launch it again. The prototype has no installer or sign-in startup entry.
 
-Tabs and bookmarks share one user-local file at `%LOCALAPPDATA%\MoreNotes\MoreTabs\working-set.xml`. Each edit saves the page ID, caption and OneNote desktop hyperlink when available. File updates merge under a short write lock and replace the prior version atomically. Separate attached windows use the same saved working set. The saved file contains notebook metadata and belongs outside public diagnostics.
+Tabs, bookmarks and Floaties share one user-local file at `%LOCALAPPDATA%\MoreNotes\MoreTabs\working-set.xml`. Each edit saves the reference ID, caption and OneNote desktop hyperlink when available. Floatie contents are read into memory when opened. File updates merge under a short write lock and replace the prior version atomically. Separate attached windows use the same saved working set. The saved file contains notebook metadata and belongs outside public diagnostics.
 
 The launcher registers a per-user COM DLL for OneNote's native menus. On attachment MoreTabs asks OneNote to refresh its registered add-ins and connect the helper when enabled. If a native command is missing, use the MoreTabs **gear → Connect OneNote page menu**. This reconnects the helper and displays OneNote's response. If OneNote has disabled it, see **File → Options → Add-ins**. After upgrading a connected helper, a full OneNote restart may be necessary to load the new DLL. From the checkout, run `& .\addins\page-tabs\tools\Set-MoreTabsPageMenu.ps1 -Mode Status` to check registration and whether OneNote initialized this build's ribbon. Use `-Mode Remove` to unregister the helper and restart OneNote. The strip's own tab menu works independently of the helper.
 

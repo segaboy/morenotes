@@ -193,7 +193,7 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal enum CaptionIcon { Pin, Collapse, Settings, NewTab }
+internal enum CaptionIcon { Pin, Collapse, Settings, NewTab, Floatie }
 
 // A sibling of the strip and caption row so all buttons have a single, uninterrupted hit target.
 internal sealed class GroupButtonGrid : Panel
@@ -215,6 +215,7 @@ internal sealed class GroupButtonGrid : Panel
         Group.NewTab.Bounds = new Rectangle(cell, 0, Width - cell, mid);
         if (Group.Collapse != null) Group.Collapse.Bounds = new Rectangle(0, mid, cell, height - mid);
         if (Group.Pin != null) Group.Pin.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
+        if (Group.Floatie != null) Group.Floatie.Bounds = new Rectangle(cell, mid, Width - cell, height - mid);
     }
 
     // Extend the outline past the grid's clip so only its outside left corner is rounded.
@@ -255,7 +256,7 @@ internal sealed class NotebookCaptionButton : CheckBox
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         Cursor = Cursors.Hand;
-        AccessibleRole = icon == CaptionIcon.Settings || icon == CaptionIcon.NewTab ? AccessibleRole.ButtonMenu : AccessibleRole.CheckButton;
+        AccessibleRole = icon == CaptionIcon.Pin || icon == CaptionIcon.Collapse ? AccessibleRole.CheckButton : AccessibleRole.ButtonMenu;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -282,11 +283,25 @@ internal sealed class NotebookCaptionButton : CheckBox
             }
         }
         float scale = Math.Min((Width - 2) / 11f, Math.Min(Height - 3, captionInk.Height) / 13f);
+        if (icon == CaptionIcon.Floatie) scale = Math.Min(Width - 2, Height - 2) / 14f;
         if (scale <= 0) return;
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform((Width - 1) / 2f, (Height - 1) / 2f);
         g.ScaleTransform(scale, scale);
+        if (icon == CaptionIcon.Floatie)
+        {
+            // Four contrasting bands around the clear center of a life preserver.
+            using (var edge = new Pen(ForeColor, 1.2f))
+            using (var band = new Pen(ForeColor, 3f))
+            {
+                g.DrawEllipse(edge, -6, -6, 12, 12);
+                g.DrawEllipse(edge, -2.9f, -2.9f, 5.8f, 5.8f);
+                for (int angle = 30; angle < 360; angle += 90) g.DrawArc(band, -4.45f, -4.45f, 8.9f, 8.9f, angle, 30);
+            }
+            g.Restore(saved);
+            return;
+        }
         if (icon == CaptionIcon.NewTab)
         {
             g.TranslateTransform(-8, -8);
@@ -342,7 +357,8 @@ internal sealed class NotebookTabLabel : Label
     internal bool DropReady;
     internal string Representative;
     internal bool Pinned;
-    internal readonly NotebookCaptionButton Pin, Collapse, Settings, NewTab;
+    internal readonly NotebookCaptionButton Pin, Collapse, Settings, NewTab, Floatie;
+    internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
     internal GroupAnimation Animation;
     // The group rectangle in strip coordinates includes the separate caption window.
@@ -353,7 +369,7 @@ internal sealed class NotebookTabLabel : Label
     internal Color GroupFill { get; set; }
     private int cornerRadius;
     private const TextFormatFlags Flags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-    internal NotebookTabLabel(bool hasNotebookPin = false, bool canCollapse = false)
+    internal NotebookTabLabel(bool hasNotebookPin = false, bool canCollapse = false, bool pinned = false)
     {
         AccessibleRole = AccessibleRole.StaticText;
         AccessibleDescription = "Click to cycle all group labels through left, center, and right alignment.";
@@ -380,6 +396,11 @@ internal sealed class NotebookTabLabel : Label
             Buttons.Controls.Add(Settings);
             NewTab = new NotebookCaptionButton(CaptionIcon.NewTab);
             Buttons.Controls.Add(NewTab);
+        }
+        if (pinned)
+        {
+            Floatie = new NotebookCaptionButton(CaptionIcon.Floatie) { AccessibleName = "Add Floatie" };
+            Buttons.Controls.Add(Floatie);
         }
     }
     protected override void Dispose(bool disposing)
@@ -443,7 +464,7 @@ internal sealed class NotebookTabLabel : Label
         var host = Parent.Parent as StripHost;
         if (host != null) host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left + Parent.Left);
         PaintBand(e.Graphics, Height, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height);
-        var title = new Rectangle(Padding.Left, 0, Math.Max(0, Width - Padding.Horizontal), Height - Padding.Vertical);
+        var title = new Rectangle(Padding.Left, 0, Math.Max(0, Width - Padding.Horizontal - FloatieInset), Height - Padding.Vertical);
         TextFormatFlags horizontal = TextFormatFlags.Left;
         if (TextAlign == ContentAlignment.MiddleCenter)
             horizontal = TextFormatFlags.HorizontalCenter;
