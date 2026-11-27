@@ -175,6 +175,11 @@ internal static class SavedSessionTests
     {
         for (int attachment = 0; attachment < 2; attachment++)
         {
+            if (attachment != 0)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
             var source = new Pages();
             source.Navigate(attachment == 0 ? "a1" : "untracked");
             using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
@@ -196,9 +201,15 @@ internal static class SavedSessionTests
                 using (var strip = new PageStrip(frame.Handle, source, Application.ExitThread, e => { throw e; }, new SessionStore(path)))
                 using (var closeHost = new Timer { Interval = 600 })
                 {
-                    strip.Attach(layout.Reserve(false, attachment == 1), layout);
+                    strip.Attach(layout.Reserve(false, false), layout);
                     strip.RestoreOrSeed();
                     Check(strip.TabCount == 1 && strip.IsSelected("a1") == (attachment == 0), "New editor lost the prior working set.");
+                    if (attachment == 1)
+                    {
+                        PrototypeTests.CheckReattachedTabRow(strip, layout);
+                        strip.Attach(layout.Reserve(false, true), layout);
+                        PrototypeTests.CheckReattachedTabRow(strip, layout);
+                    }
                     int phase = 0;
                     bool hidden = false, backstage = false, modal = false, resumed = false, reusedDocument = false;
                     var selected = strip.ActiveTabKey;

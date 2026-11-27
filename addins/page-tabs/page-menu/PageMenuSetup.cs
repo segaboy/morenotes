@@ -16,27 +16,45 @@ internal static class PageMenuSetup
         using (var key = user.CreateSubKey(path))
             for (int i = 0; i < pairs.Length; i += 2) key.SetValue((string)pairs[i], pairs[i + 1]);
     }
+    private static string RegisteredClass(RegistryKey user)
+    {
+        using (var link = user.OpenSubKey(ProgKey + @"\CLSID"))
+        {
+            Guid clsid;
+            return link != null && Guid.TryParse(link.GetValue("") as string, out clsid) ? clsid.ToString("B") : null;
+        }
+    }
+    private static void RemoveClass(RegistryKey user, string id)
+    {
+        if (id == null) return;
+        string cls = @"Software\Classes\CLSID\" + id;
+        using (var owner = user.OpenSubKey(cls + @"\ProgID"))
+            if (owner == null || !Object.Equals(owner.GetValue(""), ProgId)) return;
+        using (var registration = user.OpenSubKey(cls))
+            if (String.Equals(registration.GetValue("AppID") as string, id, StringComparison.OrdinalIgnoreCase))
+                user.DeleteSubKeyTree(@"Software\Classes\AppID\" + id, false);
+        user.DeleteSubKeyTree(cls, false);
+    }
     private static void Register(RegistryKey user)
     {
-        SetValues(user, ProgKey + @"\CLSID", "", Id);
+        string previous = RegisteredClass(user);
+        bool replacing = previous != null && previous != Id;
         SetValues(user, AppKey, "DllSurrogate", "");
         SetValues(user, ClassKey, "", Menu.FullName, "AppID", Id);
         SetValues(user, ClassKey + @"\ProgID", "", ProgId);
         SetValues(user, ClassKey + @"\InprocServer32", "", "mscoree.dll", "ThreadingModel", "Both",
             "Class", Menu.FullName, "Assembly", Menu.Assembly.FullName, "RuntimeVersion", Menu.Assembly.ImageRuntimeVersion, "CodeBase", CodeBase);
+        SetValues(user, ProgKey + @"\CLSID", "", Id);
         using (var office = user.CreateSubKey(OfficeKey))
         {
             office.SetValue("FriendlyName", "MoreTabs page menu");
             office.SetValue("Description", "Open a OneNote page in a new MoreTabs tab or pin it.");
             office.SetValue("CommandLineSafe", 0);
-            using (var previous = user.OpenSubKey(ClassKey + @"\LocalServer32"))
-            {
-                object load = office.GetValue("LoadBehavior");
-                if (load == null || (previous != null && Object.Equals(load, 2))) office.SetValue("LoadBehavior", 3);
-            }
+            office.SetValue("MoreTabsRibbonSignal", NativePageMenu.RibbonSignal);
+            object load = office.GetValue("LoadBehavior");
+            if (load == null || (replacing && Object.Equals(load, 2))) office.SetValue("LoadBehavior", 3);
         }
-        // Windows gives an EXE server precedence over the DLL surrogate for the same CLSID.
-        user.DeleteSubKeyTree(ClassKey + @"\LocalServer32", false);
+        if (replacing) RemoveClass(user, previous);
     }
     private static int Status(RegistryKey user)
     {
@@ -49,25 +67,31 @@ internal static class PageMenuSetup
         {
             if (prog == null || cls == null || server == null || office == null || app == null || legacy != null ||
                 !Object.Equals(prog.GetValue(""), Id) || !Object.Equals(cls.GetValue("AppID"), Id) ||
-                !Object.Equals(server.GetValue("CodeBase"), CodeBase) ||
+                !Object.Equals(server.GetValue("CodeBase"), CodeBase) || !Object.Equals(server.GetValue("Assembly"), Menu.Assembly.FullName) ||
+                !Object.Equals(office.GetValue("MoreTabsRibbonSignal"), NativePageMenu.RibbonSignal) ||
                 !Object.Equals(app.GetValue("DllSurrogate"), ""))
             {
                 Console.WriteLine("The current MoreTabs page-menu DLL is not registered for this user."); return 1;
             }
-            Console.WriteLine("OneNote page menu LoadBehavior = {0}.", office.GetValue("LoadBehavior"));
-            if (!Object.Equals(office.GetValue("LoadBehavior"), 3))
+            object load = office.GetValue("LoadBehavior");
+            Console.WriteLine("OneNote page menu LoadBehavior = {0}.", load);
+            if (!Object.Equals(load, 2) && !Object.Equals(load, 3))
             {
                 Console.WriteLine("Check MoreTabs page menu in OneNote File > Options > Add-ins > Manage COM Add-ins > Go.");
                 return 1;
             }
             try
             {
-                using (EventWaitHandle.OpenExisting(NativePageMenu.RibbonSignal))
+                using (EventWaitHandle.OpenExisting(NativePageMenu.RibbonSignal, System.Security.AccessControl.EventWaitHandleRights.Synchronize))
                     Console.WriteLine("OneNote initialized this build's ribbon customization.");
             }
             catch (WaitHandleCannotBeOpenedException)
             {
-                Console.WriteLine("Registered. Ribbon initialization has not been observed for this build. Start MoreTabs to connect the page menu.");
+                Console.WriteLine("Registered. Start MoreTabs to connect the menu and check this build's ribbon initialization.");
+            }
+            catch (UnauthorizedAccessException)
+            {
+                Console.WriteLine("Registered. This process cannot verify OneNote's ribbon initialization.");
             }
             return 0;
         }
@@ -76,17 +100,29 @@ internal static class PageMenuSetup
     {
         try
         {
+            using (var gate = new Mutex(false, @"Local\MoreNotes.MoreTabs.PageMenu.Setup"))
             using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
             {
                 if (args.Length != 1) return 2;
-                if (args[0] == "--unregister")
+                bool acquired;
+                try { acquired = gate.WaitOne(TimeSpan.FromSeconds(15)); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) { Console.Error.WriteLine("Another MoreTabs page-menu setup is still running."); return 1; }
+                try
                 {
-                    foreach (string path in new[] { OfficeKey, ProgKey, ClassKey, AppKey }) user.DeleteSubKeyTree(path, false);
-                    return 0;
+                    if (args[0] == "--unregister")
+                    {
+                        string current = RegisteredClass(user);
+                        user.DeleteSubKeyTree(OfficeKey, false);
+                        user.DeleteSubKeyTree(ProgKey, false);
+                        RemoveClass(user, current);
+                        return 0;
+                    }
+                    if (args[0] == "--register") Register(user);
+                    else if (args[0] != "--status") return 2;
+                    return Status(user);
                 }
-                if (args[0] == "--register") Register(user);
-                else if (args[0] != "--status") return 2;
-                return Status(user);
+                finally { gate.ReleaseMutex(); }
             }
         }
         catch (UnauthorizedAccessException e) { Console.Error.WriteLine(e.Message); return 1; }

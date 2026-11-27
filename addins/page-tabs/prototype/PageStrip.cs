@@ -567,6 +567,7 @@ internal sealed class PageStrip : ToolStrip
         Host.Place(row, slot);
         Host.Show();
         if (!attachedLayout.FileRowIsVisible(slot)) attachedLayout.ShowStripWithoutActivating();
+        Host.RestoreTabRow();
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -711,6 +712,7 @@ internal sealed class PageStrip : ToolStrip
         Host.Enabled = true;
         Host.Show();
         if (layout != null) layout.KeepStripVisible(slot);
+        Host.RestoreTabRow();
     }
     internal void FollowResize(Rectangle slot, NativeLayout layout)
     {
@@ -718,6 +720,7 @@ internal sealed class PageStrip : ToolStrip
         if (appearance.Dpi != layout.Dpi) ApplyAppearance(layout.Appearance());
         if (!Host.Visible) Host.Show();
         layout.KeepStripVisible(slot);
+        Host.RestoreTabRow();
         ReanchorFloatie();
     }
     private void MoveStrip()
@@ -1175,11 +1178,12 @@ internal sealed class PageStrip : ToolStrip
     internal string ActiveTabKey { get { return activeKey; } }
     internal void ConnectNativePageMenu(One.Application app)
     {
+        var connection = new PageMenuConnection(app);
+        Disposed += delegate { connection.Dispose(); };
         options.DropDownItems.Add(new ToolStripSeparator());
         options.DropDownItems.Add("Connect OneNote page menu", null, delegate {
-            MessageBox.Show(Host, PageMenuConnection.Connect(app, true), "MoreTabs");
+            MessageBox.Show(Host, connection.Reconnect(), "MoreTabs");
         });
-        Console.WriteLine(PageMenuConnection.Connect(app, false));
     }
     internal void RestoreOrSeed(string preferredKey = null)
     {

@@ -16,12 +16,12 @@ public interface IPageMenuActions
     [DispId(5)] void PinCurrentTab([MarshalAs(UnmanagedType.IDispatch)] object control);
 }
 
-[ComVisible(true), Guid("32CA472B-C9FF-467B-8836-C98BC8DCB8A8"), ProgId(PageMenuCommand.ProgId),
+[ComVisible(true), Guid(PageMenuBuild.ClassId), ProgId(PageMenuCommand.ProgId),
  ClassInterface(ClassInterfaceType.None), ComDefaultInterface(typeof(IPageMenuActions))]
 public sealed class NativePageMenu : IDTExtensibility2, IRibbonExtensibility, IPageMenuActions
 {
     private EventWaitHandle ribbonLoaded;
-    public static string RibbonSignal { get { return @"Local\MoreTabs.Ribbon." + typeof(NativePageMenu).Module.ModuleVersionId; } }
+    public static string RibbonSignal { get { return @"Local\MoreTabs.Ribbon." + PageMenuBuild.ClassId; } }
     public string GetCustomUI(string ribbonId)
     {
         return @"<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui' onLoad='RibbonLoaded'>

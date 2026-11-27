@@ -8,6 +8,7 @@ using System.Windows.Forms;
 internal sealed class StripHost : Panel
 {
     private readonly IntPtr frame;
+    private readonly ToolStrip tabRow;
     private Rectangle reservedRow;
     private bool settingBounds;
     private NavigationBackdrop backdrop;
@@ -43,6 +44,7 @@ internal sealed class StripHost : Panel
     internal StripHost(IntPtr frame, ToolStrip strip)
     {
         this.frame = frame;
+        tabRow = strip;
         SetStyle(ControlStyles.ResizeRedraw, true);
         Text = PageMenuCommand.HostName;
         Visible = false;
@@ -52,6 +54,38 @@ internal sealed class StripHost : Panel
         Controls.Add(Captions);
         Controls.Add(MoveButton);
         Captions.Paint += delegate(object sender, PaintEventArgs e) { PaintBackdrop(e.Graphics, e.ClipRectangle, Captions.Left); };
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    internal void RestoreTabRow()
+    {
+        if (!Visible || !IsHandleCreated || !IsWindowVisible(Handle) || tabRow.IsDisposed) return;
+        // The captions and grids are sibling windows. They can survive an Office startup
+        // layout that hid, froze or resized just the ToolStrip inside the reserved host.
+        var area = DisplayRectangle;
+        area.Width = Math.Max(0, area.Width - MoveButton.Width);
+        if (Captions.Visible)
+        {
+            area.Height = Math.Max(0, area.Height - Captions.Height);
+            if (Captions.Dock == DockStyle.Top) area.Y += Captions.Height;
+        }
+        if (area.Width == 0 || area.Height == 0) return;
+        var window = tabRow.Handle;
+        bool hidden = !IsWindowVisible(window);
+        if (!hidden && NativeLayout.Bounds(window, Handle) == area) return;
+        if (hidden)
+        {
+            // WM_SETREDRAW(FALSE) removes WS_VISIBLE even when WinForms still reports Visible.
+            SendMessage(window, 0x000B, (IntPtr)1, IntPtr.Zero);
+            tabRow.Show();
+        }
+        const uint showWithoutActivatingOrReordering = 0x0040 | 0x0010 | 0x0004;
+        SetWindowPos(window, IntPtr.Zero, area.X, area.Y, area.Width, area.Height, showWithoutActivatingOrReordering);
+        tabRow.PerformLayout();
+        tabRow.Invalidate();
     }
     internal void SetBackdrop(NavigationBackdrop profile, Rectangle nativeBounds)
     {

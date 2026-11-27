@@ -52,7 +52,8 @@ try {
         & $exe $Mode $WindowHandle
     } elseif ($Mode -eq 'SelfTest') {
         $setup = & (Join-Path $PSScriptRoot 'Set-MoreTabsPageMenu.ps1') -Mode Build
-        & $exe $Mode (Join-Path (Split-Path -Parent $setup) 'MoreTabs.PageMenu.dll')
+        $helperDirectory = Split-Path -Parent $setup
+        & $exe $Mode (Join-Path $helperDirectory ('MoreTabs.PageMenu.{0}.dll' -f (Split-Path -Leaf $helperDirectory)))
     } else {
         & $exe $Mode
     }

@@ -15,7 +15,11 @@ internal static class PrototypeTests
     internal static void CheckNativePageMenu(string dll)
     {
         var assembly = System.Reflection.Assembly.LoadFrom(dll);
-        var ribbon = (Microsoft.Office.Core.IRibbonExtensibility)Activator.CreateInstance(assembly.GetType("NativePageMenu", true));
+        var type = assembly.GetType("NativePageMenu", true);
+        Check(assembly.GetName().Name != "MoreTabs.PageMenu" && type.GUID != new Guid("32CA472B-C9FF-467B-8836-C98BC8DCB8A8") &&
+            System.Runtime.InteropServices.Marshal.GenerateProgIdForType(type) == PageMenuCommand.ProgId,
+            "The native menu must retain its public ProgID and use separate managed and COM identities from the legacy helper.");
+        var ribbon = (Microsoft.Office.Core.IRibbonExtensibility)Activator.CreateInstance(type);
         var actions = assembly.GetType("IPageMenuActions", true);
         var root = XElement.Parse(ribbon.GetCustomUI(""));
         XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
@@ -36,6 +40,21 @@ internal static class PrototypeTests
                 callbacks.All(name => actions.GetMethod(name) != null), "Incorrect COM callbacks in " + context);
         }
         Console.WriteLine("PASS compiled OneNote MoreTabs submenus, placement, labels and COM callback bindings.");
+        string marker = @"Local\MoreTabs.Ribbon.Test." + Guid.NewGuid().ToString("N");
+        using (var loaded = new EventWaitHandle(true, EventResetMode.ManualReset, marker))
+        {
+            Check(PageMenuConnection.RibbonReady(marker) == true && PageMenuConnection.RibbonReady(marker + ".new") == false &&
+                PageMenuConnection.RibbonReady(null) == null, "Page menu readiness must identify the exact build's ribbon callback.");
+        }
+        Check(PageMenuConnection.NeedsConnection(false, false, 2, 1, false) &&
+            PageMenuConnection.NeedsConnection(false, false, 3, 1, false) &&
+            !PageMenuConnection.NeedsConnection(false, false, 0, 1, false), "Page-menu startup did not honor Office load behavior.");
+        Check(!PageMenuConnection.NeedsConnection(true, false, 3, 1, false) &&
+            PageMenuConnection.NeedsConnection(true, false, 3, 3, false) &&
+            !PageMenuConnection.NeedsConnection(true, false, 3, 4, true) &&
+            !PageMenuConnection.NeedsConnection(true, true, 3, 4, false) &&
+            !PageMenuConnection.NeedsConnection(true, null, 3, 4, false), "MoreTabs reloaded the wrong ribbon or retried a completed request.");
+        Console.WriteLine("PASS build-specific ribbon readiness, delayed activation, one stale-helper reload and disabled add-in handling.");
     }
 
     internal static ToolStripMenuItem Option(PageStrip strip, string category, string choice = null)
@@ -1617,6 +1636,36 @@ internal static class PrototypeTests
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern void NotifyWinEvent(uint kind, IntPtr window, int obj, int child);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    internal static void CheckReattachedTabRow(PageStrip strip, NativeLayout layout)
+    {
+        var expected = strip.Bounds;
+        var tab = strip.Items.OfType<PageTabButton>().Single();
+        var center = new Point(tab.Bounds.Left + tab.Width / 2, tab.Bounds.Top + tab.Height / 2);
+        Action<string> checkRow = delegate(string stage)
+        {
+            var hostPoint = new Point(expected.Left + center.X, expected.Top + center.Y);
+            Check(expected.Contains(hostPoint) && NativeLayout.Bounds(strip.Handle, strip.Host.Handle) == expected &&
+                strip.Host.GetChildAtPoint(hostPoint, GetChildAtPointSkip.Invisible | GetChildAtPointSkip.Disabled) == strip &&
+                strip.GetItemAt(center) == tab, "Restored page tab lost its native hit target " + stage + ".");
+            using (var row = new Bitmap(strip.Host.Width, strip.Host.Height))
+            {
+                strip.Host.DrawToBitmap(row, strip.Host.ClientRectangle);
+                int stripeY = strip.AtBottom ? tab.Bounds.Bottom - 2 : tab.Bounds.Top + 1;
+                Check(row.GetPixel(hostPoint.X, expected.Top + stripeY).ToArgb() == ((TabRenderer)strip.Renderer).MarkerFor(tab).ToArgb(),
+                    "Restored page tab did not paint its section stripe " + stage + ".");
+            }
+        };
+        checkRow("on the new frame");
+        // Apply the native redraw and positioning operations used by the resize fixture to the
+        // tab HWND itself. Sibling toolbox and caption HWNDs stay intact throughout this cycle.
+        SendMessage(strip.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero); // WM_SETREDRAW(FALSE)
+        strip.Attach(layout.Reserve(true), layout);
+        checkRow("after native redraw suppression");
+        Check(SetWindowPos(strip.Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0094), "Could not hide and zero the fixture tab row.");
+        strip.Attach(layout.Reserve(true), layout);
+        checkRow("after a native hide and resize");
+        Console.WriteLine("PASS reopened editor restores visible, clickable page tabs after native child redraw and size changes.");
+    }
     private static void CheckLiveResize(bool bottom)
     {
         using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
