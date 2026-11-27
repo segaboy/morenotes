@@ -404,13 +404,14 @@ internal static class PrototypeTests
         Application.DoEvents();
     }
 
-    internal static void ClickCaption(NotebookTabLabel label, bool right = false)
+    internal static void ClickCaption(NotebookTabLabel label, bool right = false, Point? location = null)
     {
-        var center = label.PointToScreen(new Point(label.Width / 2, label.Height / 2));
+        Point target = location ?? new Point(label.Width / 2, label.Height / 2);
+        var center = label.PointToScreen(target);
         var screenPoint = (IntPtr)((center.Y << 16) | (center.X & 0xffff));
         Check(SendMessage(label.Handle, 0x0084, IntPtr.Zero, screenPoint) == (IntPtr)1,
             "Windows must recognize the " + label.Text + " label as a mouse target.");
-        var point = (IntPtr)(((label.Height / 2) << 16) | (label.Width / 2));
+        var point = (IntPtr)((target.Y << 16) | (target.X & 0xffff));
         SendMessage(label.Handle, right ? 0x0204 : 0x0201, (IntPtr)(right ? 2 : 1), point);
         SendMessage(label.Handle, right ? 0x0205 : 0x0202, IntPtr.Zero, point);
     }

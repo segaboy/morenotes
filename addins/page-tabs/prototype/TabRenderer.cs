@@ -7,6 +7,15 @@ internal class StripMenuButton : ToolStripDropDownButton
 {
     internal int TabWidth;
 
+    protected Point MenuLocation(Rectangle anchor, bool openAbove)
+    {
+        var work = Screen.FromPoint(anchor.Location).WorkingArea;
+        var size = DropDown.GetPreferredSize(Size.Empty);
+        int below = work.Bottom - anchor.Bottom, above = anchor.Top - work.Top;
+        bool up = openAbove ? above >= size.Height || above >= below : below < size.Height && above > below;
+        return new Point(Math.Max(work.Left, Math.Min(anchor.Left, work.Right - size.Width)),
+            Math.Max(work.Top, Math.Min(up ? anchor.Top - size.Height : anchor.Bottom, work.Bottom - size.Height)));
+    }
     public override Size GetPreferredSize(Size constrainingSize)
     {
         var size = base.GetPreferredSize(constrainingSize);
@@ -32,6 +41,31 @@ internal sealed class BookmarkButton : StripMenuButton
 
 internal sealed class GroupListButton : StripMenuButton
 {
+    private Color lastFace;
+    protected override Point DropDownLocation
+    {
+        get
+        {
+            var group = (NotebookTabLabel)Tag;
+            var strip = Owner as PageStrip;
+            if (strip == null || !group.Visible) return base.DropDownLocation;
+            var anchor = new Rectangle(Bounds.Left, group.EffectBounds.Top, Width, group.EffectBounds.Height);
+            return MenuLocation(strip.RectangleToScreen(anchor), strip.AtBottom);
+        }
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var group = (NotebookTabLabel)Tag;
+        var palette = Owner.Renderer as TabRenderer;
+        if (group == null || !group.Visible || palette == null) return;
+        Color face = palette.Background(this);
+        if (face == lastFace) return;
+        lastFace = face;
+        group.Invalidate();
+    }
+
     internal GroupListButton()
     {
         ShowDropDownArrow = false;
@@ -314,12 +348,22 @@ internal sealed class NotebookTabLabel : Label
     }
     internal void PaintBand(Graphics graphics, int height, int patternTop)
     {
-        if (GroupFill.IsEmpty && Animation == null) return;
+        if (GroupFill.IsEmpty && Animation == null && ListButton == null) return;
         var saved = graphics.Save();
         using (var shape = TabRenderer.TabOutline(Width, height, cornerRadius, Parent.Dock == DockStyle.Top))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            if (ListButton != null && ListButton.Owner != null)
+            {
+                int split = ListButton.Bounds.Left - Left;
+                var clip = graphics.Save();
+                graphics.SetClip(new Rectangle(split, 0, ListButton.Width, height), CombineMode.Intersect);
+                var palette = (TabRenderer)ListButton.Owner.Renderer;
+                using (var face = new SolidBrush(palette.Background(ListButton))) graphics.FillPath(face, shape);
+                graphics.Restore(clip);
+                graphics.SetClip(new Rectangle(0, 0, Math.Max(0, split), height), CombineMode.Intersect);
+            }
             if (!GroupFill.IsEmpty)
                 using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
             graphics.SetClip(shape, CombineMode.Intersect);
@@ -328,6 +372,28 @@ internal sealed class NotebookTabLabel : Label
                 PaintEffect(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
         }
         graphics.Restore(saved);
+    }
+    internal bool InListButton(Point point)
+    {
+        return ListButton != null && ClientRectangle.Contains(point) && point.X + Left >= ListButton.Bounds.Left;
+    }
+    internal bool ListHovered { get; private set; }
+    private void SetListHover(bool hover)
+    {
+        if (ListHovered == hover) return;
+        ListHovered = hover;
+        if (ListButton != null) ListButton.Invalidate();
+        Invalidate();
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        SetListHover(InListButton(e.Location));
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        SetListHover(false);
     }
     internal void PaintEffect(Graphics graphics, Rectangle area, Point origin)
     {
@@ -389,8 +455,9 @@ internal sealed class NotebookTabLabel : Label
         int bandLeft = Math.Max(0, left - endPadding - buttonSpace);
         // The menu font leaves more space above its visible glyphs than below them.
         int inset = cornerRadius + left - bandLeft;
-        Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
-        Bounds = Rectangle.FromLTRB(bandLeft, 0, right + endPadding, height);
+        int bandRight = ListButton == null ? right + endPadding : ListButton.Bounds.Right;
+        Padding = new Padding(inset, 0, cornerRadius + bandRight - right, 2 * HostChrome.Px(1, dpi));
+        Bounds = Rectangle.FromLTRB(bandLeft, 0, bandRight, height);
     }
 }
 
@@ -507,7 +574,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         var button = item as ToolStripButton;
         return item.Selected || item.Pressed || (button != null && button.Checked);
     }
-    private Color Background(ToolStripItem item)
+    internal Color Background(ToolStripItem item)
     {
         var page = item as PageTabButton;
         if (page != null) return PageFill(page.SectionColor, page.SectionName, page.Checked, item.Selected, item.Pressed);
@@ -517,7 +584,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             var bands = group.BandColors;
             var band = bands == null ? group.GroupFill : bands[bands.Length - 1];
             var face = GroupButtonFill(band);
-            return item.Pressed ? Blend(face, Color.Black, 12) : item.Selected ? Blend(face, Color.White, 10) : face;
+            return item.Pressed ? Blend(face, Color.Black, 12) : item.Selected || group.ListHovered ? Blend(face, Color.White, 10) : face;
         }
         var button = item as ToolStripButton;
         if (item.Pressed || (button != null && button.Checked)) return Active;
@@ -773,6 +840,14 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e)
     {
         if (!(e.Item is StripMenuButton)) { PaintCommand(e); return; }
+        if (e.Item is GroupListButton && ((NotebookTabLabel)e.Item.Tag).Visible)
+        {
+            // The rounded outer corner is on the caption row. This half has square edges.
+            using (var face = new SolidBrush(Background(e.Item)))
+                e.Graphics.FillRectangle(face, new Rectangle(Point.Empty, e.Item.Size));
+            DrawToolIcon(e, ToolIcon.GroupList);
+            return;
+        }
         PaintTab(e, null);
         var strip = e.ToolStrip as PageStrip;
         if (strip != null && e.Item == strip.MoreTabs) return;

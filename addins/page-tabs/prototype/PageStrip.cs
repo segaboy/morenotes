@@ -422,8 +422,15 @@ internal sealed class PageStrip : ToolStrip
     private void AddCaption(NotebookTabLabel label)
     {
         if (label.Pin != null) groupDrag.Attach(label);
+        label.MouseDown += delegate(object sender, MouseEventArgs e) {
+            if (e.Button != MouseButtons.Left || !label.InListButton(e.Location)) return;
+            Perform(delegate {
+                if (label.ListButton.DropDown.Visible) label.ListButton.HideDropDown();
+                else label.ListButton.ShowDropDown();
+            });
+        };
         label.MouseClick += delegate(object sender, MouseEventArgs e) {
-            if (e.Button == MouseButtons.Left && (label.Pin == null || !groupDrag.SuppressClick))
+            if (e.Button == MouseButtons.Left && !label.InListButton(e.Location) && (label.Pin == null || !groupDrag.SuppressClick))
                 Perform(delegate { ApplyState(store.Change(s => s.CycleLabelAlignment())); });
         };
         if (label.Pin != null)
@@ -855,7 +862,6 @@ internal sealed class PageStrip : ToolStrip
             }).ToArray();
             label.BandInks = label.BandColors == null ? null : label.BandColors.Select(appearance.NotebookInk).ToArray();
             label.Gradient = state.GradientGroupColors;
-            label.ListButton.TabWidth = HostChrome.Px(30, appearance.Dpi);
             label.ListButton.DropDown.Renderer = appearance;
             label.Invalidate(true);
             Invalidate();
@@ -1390,16 +1396,17 @@ internal sealed class PageStrip : ToolStrip
             var first = tabs.FirstOrDefault();
             if (label.Buttons != null && (first == null || !WantsCaptionRow)) label.Buttons.Hide();
             if (first == null) { label.Hide(); continue; }
-            int right = label.ListButton != null ? label.ListButton.Bounds.Right : tabs.Last().Bounds.Right;
+            int lastTabRight = tabs.Last().Bounds.Right;
             int pad = GroupEndPadding(label);
             int captionHeight = WantsCaptionRow ? Host.Captions.Height : 0;
             int buttonSpace = GroupButtonSpace(label);
             int left = Math.Max(0, first.Bounds.Left - pad - buttonSpace);
-            label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right + pad - left, Height + captionHeight);
+            int right = label.ListButton == null ? lastTabRight + pad : label.ListButton.Bounds.Right;
+            label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right - left, Height + captionHeight);
             label.Dpi = appearance.Dpi;
             if (label.Animation != null) animatedGroups.Add(label);
             if (!WantsCaptionRow) { label.Hide(); continue; }
-            label.Align(first.Bounds.Left, right, captionHeight, appearance.Dpi, pad, buttonSpace);
+            label.Align(first.Bounds.Left, lastTabRight, captionHeight, appearance.Dpi, pad, buttonSpace);
             label.Show();
             if (label.Buttons != null)
             {
@@ -1437,6 +1444,7 @@ internal sealed class PageStrip : ToolStrip
             foreach (var tab in group) { tab.WidthLimit = 0; tab.CaptionWidth = 0; }
             var label = group.Key;
             if (label.ListButton == null) { tabs.AddRange(group); continue; }
+            label.ListButton.TabWidth = HostChrome.Px(30, appearance.Dpi) + GroupEndPadding(label);
             var face = group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == activeKey) ??
                 group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == label.Representative) ?? group.First();
             if (WantsCaptionRow)
@@ -1444,7 +1452,7 @@ internal sealed class PageStrip : ToolStrip
                 var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
                 int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
                 face.CaptionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
-                    + HostChrome.Px(10, appearance.Dpi) - label.ListButton.TabWidth);
+                    + TabRenderer.CornerRadius(appearance.Dpi));
             }
             tabs.Add(face);
             foreach (var tab in group.Where(t => t != face)) tab.Available = false;
@@ -1470,8 +1478,8 @@ internal sealed class PageStrip : ToolStrip
         int space = DisplayRectangle.Width - options.TabWidth - toolsEndMargin - dividerWidth - ItemWidth(add) - commandWidth;
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
-        var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) + GroupButtonSpace(g.Key) +
-            (g.Key.ListButton == null ? 0 : g.Key.ListButton.TabWidth + margin.Horizontal));
+        var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + GroupEndPadding(g.Key) + GroupButtonSpace(g.Key) +
+            (g.Key.ListButton == null ? GroupEndPadding(g.Key) : g.Key.ListButton.TabWidth + margin.Horizontal));
         var tools = toolGroup.OfType<ToolButton>().Where(t => t.Available).ToArray();
         int toolsWidth = tools.Sum(tool => tool.TabWidth);
         var preferred = tabs.ToDictionary(t => t, t => t.StripSize(Size.Empty).Width);
@@ -1558,7 +1566,7 @@ internal sealed class PageStrip : ToolStrip
             if (list != null)
             {
                 list.Available = first != null;
-                list.Margin = new Padding(margin.Left, 0, margin.Right + pad, margin.Bottom + pad);
+                list.Margin = new Padding(margin.Left, 0, margin.Right, margin.Bottom);
             }
             foreach (var tab in group)
             {

@@ -134,6 +134,10 @@ Click the **stacked tabs** icon at the bottom left of a notebook group or **Pinn
 
 ![A collapsed Open Studio notebook with its page list open beside the expanded Workshop notebook](media/collapsed-notebook.png)
 
+With notebook labels visible, the shaded list button spans the full height of the group. Click anywhere in its column to open the list. Its inner edge is straight, and its outer corner follows the group. The notebook name aligns within the space between the left toolbox and the list button, with equal padding on both sides.
+
+![The same collapsed group with its notebook name aligned left, center, and right between the two controls](media/collapsed-alignment.png)
+
 To combine notebook groups, drag one notebook's **label** onto another group, hold for half a second until the destination label is outlined, then release. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. The group shows one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
 ![Collapsed Pinned group beside Open Studio and Workshop, with flames behind the selected Workshop tab and a solid button face in a darker shade of Open Studio purple](media/combined-notebooks.png)

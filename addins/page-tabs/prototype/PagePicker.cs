@@ -35,13 +35,7 @@ internal sealed class PagePicker : StripMenuButton
         get
         {
             if (!groupAnchor.HasValue) return base.DropDownLocation;
-            var anchor = groupAnchor.Value;
-            var work = Screen.FromPoint(anchor.Location).WorkingArea;
-            var size = DropDown.GetPreferredSize(Size.Empty);
-            int below = work.Bottom - anchor.Bottom, above = anchor.Top - work.Top;
-            bool up = openAbove ? above >= size.Height || above >= below : below < size.Height && above > below;
-            return new Point(Math.Max(work.Left, Math.Min(anchor.Left, work.Right - size.Width)),
-                Math.Max(work.Top, Math.Min(up ? anchor.Top - size.Height : anchor.Bottom, work.Bottom - size.Height)));
+            return MenuLocation(groupAnchor.Value, openAbove);
         }
     }
 
