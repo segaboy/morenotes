@@ -725,6 +725,7 @@ internal sealed class PageStrip : ToolStrip
     internal void ApplyAppearance(HostChrome chrome)
     {
         currentChrome = chrome;
+        Host.SetBackdrop(chrome.HighContrast ? null : chrome.Backdrop, chrome.NavigationBounds);
         if (allowAnimation != chrome.AllowAnimation)
         {
             allowAnimation = chrome.AllowAnimation;
@@ -1352,6 +1353,7 @@ internal sealed class PageStrip : ToolStrip
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
+        Host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left);
         if (appearance != null && appearance.UsesCustomColors && !highContrast)
         {
             // Use only spare space. The ornament never takes width from a tab or covers a command.

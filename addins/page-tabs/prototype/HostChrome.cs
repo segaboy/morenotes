@@ -12,6 +12,9 @@ internal sealed class HostChrome
     internal uint Dpi;
     internal int Inset;
     internal Color Surface;
+    internal NavigationBackdrop Backdrop;
+    internal Rectangle NavigationBounds;
+    internal bool InsetMeasured { get; private set; }
     internal Color SectionBand;
     private bool? nativeDark;
     internal bool DarkSections { get { return nativeDark ?? (Surface.GetBrightness() < 0.5f); } }
@@ -21,6 +24,7 @@ internal sealed class HostChrome
     private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
     private DateTime nextRead;
     private bool verticalTabs;
+    private IntPtr previousHeader, previousPane;
     private Size ribbonSize;
     private uint ribbonDpi;
     private Size ribbonInsets;
@@ -131,10 +135,17 @@ internal sealed class HostChrome
         return 0;
     }
 
-    internal void Update(IntPtr navigation, uint dpi, bool force = false, bool vertical = false)
+    internal void InvalidateAppearance()
+    {
+        nextRead = nextRibbonRead = DateTime.MinValue;
+    }
+
+    internal void Update(IntPtr navigation, uint dpi, bool force = false, bool vertical = false,
+        IntPtr pinnedPane = default(IntPtr))
     {
         bool contrast = SystemInformation.HighContrast;
-        if (!force && Dpi == dpi && HighContrast == contrast && verticalTabs == vertical && DateTime.UtcNow < nextRead) return;
+        bool layoutChanged = verticalTabs != vertical || previousHeader != navigation || previousPane != pinnedPane;
+        if (!force && Dpi == dpi && HighContrast == contrast && !layoutChanged && DateTime.UtcNow < nextRead) return;
         nextRead = DateTime.UtcNow.AddSeconds(2);
         int animations;
         AllowAnimation = SystemParametersInfo(0x1042, 0, out animations, 0) && animations != 0; // SPI_GETCLIENTAREAANIMATION
@@ -144,30 +155,209 @@ internal sealed class HostChrome
             Inset = Dpi == 0 ? Px(25, dpi) : (int)Math.Round(Inset * (double)dpi / Dpi);
             if (HighContrast != contrast) Measured = false;
         }
-        if (verticalTabs != vertical) Inset = Px(25, dpi);
+        if (layoutChanged)
+        {
+            Inset = Px(25, dpi);
+            InsetMeasured = false;
+        }
+        previousHeader = navigation;
+        previousPane = pinnedPane;
         verticalTabs = vertical;
         Dpi = dpi;
         HighContrast = contrast;
-        Color background, band;
-        int left;
         SectionBand = Color.Empty;
-        if (!vertical && navigation != IntPtr.Zero && TryRead(navigation, dpi, out background, out left, out band))
+        if (contrast)
         {
-            if (Surface.ToArgb() != background.ToArgb()) nativeDark = null;
-            Surface = background;
-            Inset = left;
-            Measured = true;
-            SectionBand = band;
-            nativeDark = SectionPalette.DarkPalette(band) ?? nativeDark;
+            Surface = SystemColors.Window;
+            Backdrop = null;
+            nativeDark = null;
+            return;
         }
-        else if (vertical && navigation != IntPtr.Zero && TryReadNavigationSurface(navigation, dpi, out background))
+        Color background;
+        Rectangle bounds = Rectangle.Empty;
+        NavigationBackdrop profile;
+        bool sampledBand = false;
+        if (navigation != IntPtr.Zero && TryReadNavigationBand(navigation, pinnedPane, dpi, out bounds, out background, out profile))
+        {
+            sampledBand = true;
+            if (background.ToArgb() != Surface.ToArgb()) nativeDark = null;
+            NavigationBounds = bounds;
+            Backdrop = profile;
+            Surface = background;
+            Measured = true;
+        }
+        else if (vertical && navigation != IntPtr.Zero && (layoutChanged || Backdrop == null) &&
+            TryReadNavigationSurface(navigation, dpi, out background))
         {
             Surface = background;
+            Backdrop = null;
             nativeDark = null;
             Measured = true;
         }
-        else if (!Measured) Surface = FallbackSurface();
-        if (contrast) Surface = SystemColors.Window;
+        else if (!layoutChanged && Backdrop != null && !bounds.IsEmpty)
+        {
+            // Keep the last good tint aligned to the window while its navigation is covered.
+            NavigationBounds = bounds;
+        }
+        if (navigation != IntPtr.Zero && !vertical)
+        {
+            Color iconSurface, band;
+            int left;
+            if (TryRead(navigation, dpi, pinnedPane == IntPtr.Zero, out iconSurface, out left, out band))
+            {
+                if (left >= 0)
+                {
+                    Inset = left;
+                    InsetMeasured = true;
+                    if (!sampledBand && Backdrop == null)
+                    {
+                        if (Surface.ToArgb() != iconSurface.ToArgb()) nativeDark = null;
+                        Surface = iconSurface;
+                        Measured = true;
+                    }
+                }
+                SectionBand = band;
+                nativeDark = SectionPalette.DarkPalette(band) ?? nativeDark;
+            }
+        }
+        if (!Measured) Surface = FallbackSurface();
+    }
+
+    private static Rectangle ScreenBounds(IntPtr window)
+    {
+        var origin = Point.Empty;
+        RECT rect;
+        return window != IntPtr.Zero && ClientToScreen(window, ref origin) && GetClientRect(window, out rect)
+            ? new Rectangle(origin, new Size(rect.Right, rect.Bottom)) : Rectangle.Empty;
+    }
+
+    // Read only the upper margin, above the colored section tabs. A pinned notebook pane
+    // occupies the left end of the same band. Window ownership is checked at every station.
+    private static bool TryReadNavigationBand(IntPtr header, IntPtr pinnedPane, uint dpi, out Rectangle bounds,
+        out Color surface, out NavigationBackdrop profile)
+    {
+        var row = ScreenBounds(header);
+        var pane = ScreenBounds(pinnedPane);
+        bounds = row;
+        surface = Color.Empty;
+        profile = null;
+        int margin = Math.Max(1, Px(3, dpi)), depth = Math.Max(5, Px(7, dpi));
+        if (row.Width < 2 * margin + 1 || row.Height <= depth) return false;
+        if (pane.Width > 2 * margin && pane.Top == row.Top && pane.Right == row.Left && pane.Height >= row.Height)
+            bounds = Rectangle.FromLTRB(pane.Left, row.Top, row.Right, row.Bottom);
+        var samples = new Color[17];
+        var columns = new int[samples.Length];
+        var owners = new IntPtr[samples.Length];
+        using (var region = new Region())
+        {
+            region.MakeEmpty();
+            int visible = 0;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                int x = bounds.Left + (int)((long)(bounds.Width - 1) * i / (samples.Length - 1));
+                bool inPane = x < row.Left;
+                var source = inPane ? pane : row;
+                x = Math.Max(source.Left + margin, Math.Min(x, source.Right - margin - 1));
+                var point = new Point(x, row.Top + 1);
+                IntPtr owner = inPane ? pinnedPane : header;
+                if (!OwnsPoint(owner, point) || !OwnsPoint(owner, new Point(x, point.Y + depth / 2)) ||
+                    !OwnsPoint(owner, new Point(x, point.Y + depth - 1))) continue;
+                columns[i] = x - bounds.Left;
+                owners[i] = owner;
+                region.Union(new Rectangle(columns[i], 0, 1, depth));
+                visible++;
+            }
+            if (visible * 3 < 2 * samples.Length) return false;
+            using (var band = new Bitmap(bounds.Width, depth))
+            {
+                var origin = new Point(bounds.Left, row.Top + 1);
+                if (!CopyColumns(band, region, origin)) return false;
+                var colors = new List<int>(depth);
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    if (owners[i] == IntPtr.Zero ||
+                        !OwnsPoint(owners[i], new Point(origin.X + columns[i], origin.Y + depth / 2))) continue;
+                    colors.Clear();
+                    for (int y = 0; y < depth; y++) colors.Add(ColorTranslator.ToWin32(band.GetPixel(columns[i], y)));
+                    Color station;
+                    if (NavigationSurface(colors, out station)) samples[i] = station;
+                }
+            }
+        }
+        return ResolveNavigationBand(samples, out surface, out profile);
+    }
+
+    // Copy all verified columns in one desktop readback. The destination clip excludes
+    // everything between stations, including any unrelated windows over the navigation.
+    private static bool CopyColumns(Bitmap image, Region columns, Point origin)
+    {
+        IntPtr desktop = GetDC(IntPtr.Zero);
+        if (desktop == IntPtr.Zero) return false;
+        try
+        {
+            using (var g = Graphics.FromImage(image))
+            {
+                IntPtr clip = columns.GetHrgn(g);
+                try
+                {
+                    IntPtr target = g.GetHdc();
+                    try
+                    {
+                        return SelectClipRgn(target, clip) != 0 &&
+                            BitBlt(target, 0, 0, image.Width, image.Height, desktop, origin.X, origin.Y, 0x00CC0020);
+                    }
+                    finally { g.ReleaseHdc(target); }
+                }
+                finally { columns.ReleaseHrgn(clip); }
+            }
+        }
+        finally { ReleaseDC(IntPtr.Zero, desktop); }
+    }
+
+    private static bool OwnsPoint(IntPtr owner, Point point)
+    {
+        IntPtr hit = WindowFromPoint(point);
+        return hit == owner || IsChild(owner, hit);
+    }
+
+    internal static bool ResolveNavigationBand(Color[] samples, out Color surface, out NavigationBackdrop profile)
+    {
+        surface = Color.Empty;
+        profile = null;
+        if (samples.Length < 3) return false;
+        var clean = (Color[])samples.Clone();
+        // A native glyph can cover a single station even when every hit belongs to OneNote.
+        for (int i = 0; i < clean.Length; i++)
+        {
+            if (samples[i].IsEmpty) continue;
+            int a = i == 0 ? 1 : i - 1;
+            int b = i == 0 ? 2 : i == clean.Length - 1 ? i - 2 : i + 1;
+            if (!samples[a].IsEmpty && !samples[b].IsEmpty && Distance(samples[a], samples[b]) <= 24 &&
+                Distance(samples[i], samples[a]) > 24 && Distance(samples[i], samples[b]) > 24)
+                clean[i] = Color.Empty;
+        }
+        int valid = 0, gap = 0;
+        Color previous = Color.Empty;
+        foreach (Color color in clean)
+        {
+            if (color.IsEmpty)
+            {
+                if (++gap > Math.Max(1, samples.Length / 4)) return false;
+                continue;
+            }
+            if (!previous.IsEmpty && Distance(color, previous) > 36 * (gap + 1)) return false;
+            previous = color;
+            valid++;
+            gap = 0;
+        }
+        if (valid * 3 < 2 * clean.Length) return false;
+        profile = NavigationBackdrop.FromSamples(clean, out surface);
+        return true;
+    }
+
+    private static int Distance(Color a, Color b)
+    {
+        return Math.Max(Math.Abs(a.R - b.R), Math.Max(Math.Abs(a.G - b.G), Math.Abs(a.B - b.B)));
     }
 
     private static bool TryReadNavigationSurface(IntPtr header, uint dpi, out Color surface)
@@ -197,17 +387,27 @@ internal sealed class HostChrome
     }
     internal static bool NavigationSurface(List<int> colors, out Color surface)
     {
-        var counts = new Dictionary<int, int>();
-        int best = 0, peak = 0;
-        foreach (int rgb in colors)
+        var pixels = colors.ConvertAll(ColorTranslator.FromWin32);
+        int best = 0, minError = Int32.MaxValue;
+        surface = Color.Empty;
+        foreach (Color candidate in pixels)
         {
-            int count;
-            counts.TryGetValue(rgb, out count);
-            counts[rgb] = ++count;
-            if (count > peak) { best = rgb; peak = count; }
+            int count = 0, error = 0;
+            foreach (Color pixel in pixels)
+            {
+                int distance = Distance(candidate, pixel);
+                if (distance > 6) continue;
+                count++;
+                error += distance;
+            }
+            if (count > best || (count == best && error < minError))
+            {
+                surface = candidate;
+                best = count;
+                minError = error;
+            }
         }
-        surface = ColorTranslator.FromWin32(best);
-        return peak >= 3 && peak * 2 > colors.Count;
+        return best >= 3 && best * 2 > pixels.Count;
     }
 
     private static Color FallbackSurface()
@@ -227,11 +427,11 @@ internal sealed class HostChrome
         return SystemColors.Control;
     }
 
-    private static bool TryRead(IntPtr navigation, uint dpi, out Color surface, out int left, out Color band)
+    private static bool TryRead(IntPtr navigation, uint dpi, bool lookForIcon, out Color surface, out int left, out Color band)
     {
         surface = Color.Empty;
         band = Color.Empty;
-        left = 0;
+        left = -1;
         Point origin = Point.Empty;
         RECT client;
         if (!ClientToScreen(navigation, ref origin) || !GetClientRect(navigation, out client)) return false;
@@ -250,7 +450,8 @@ internal sealed class HostChrome
         {
             try { graphics.CopyFromScreen(origin, Point.Empty, size); }
             catch (Win32Exception) { return false; }
-            if (!FindIcon(image, dpi, out surface, out left)) return false;
+            if (lookForIcon && !FindIcon(image, dpi, out surface, out left)) left = -1;
+            if (left < 0) surface = image.GetPixel(margin, margin);
             if (size.Height == client.Bottom) band = ReadSectionBand(image, dpi, surface);
             return true;
         }
@@ -311,4 +512,7 @@ internal sealed class HostChrome
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);
     [DllImport("gdi32.dll")] private static extern int GetPixel(IntPtr dc, int x, int y);
+    [DllImport("gdi32.dll")] private static extern int SelectClipRgn(IntPtr dc, IntPtr region);
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr dest, int x, int y, int width, int height,
+        IntPtr source, int sourceX, int sourceY, uint operation);
 }

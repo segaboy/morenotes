@@ -10,6 +10,8 @@ internal sealed class StripHost : Panel
     private readonly IntPtr frame;
     private Rectangle reservedRow;
     private bool settingBounds;
+    private NavigationBackdrop backdrop;
+    private int backdropLeft, backdropWidth;
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowPos { public IntPtr Window, After; public int X, Y, Width, Height; public uint Flags; }
     internal event Action<string> OpenPage;
@@ -41,6 +43,7 @@ internal sealed class StripHost : Panel
     internal StripHost(IntPtr frame, ToolStrip strip)
     {
         this.frame = frame;
+        SetStyle(ControlStyles.ResizeRedraw, true);
         Text = PageMenuCommand.HostName;
         Visible = false;
         MoveButton.FlatAppearance.BorderSize = 0;
@@ -48,6 +51,33 @@ internal sealed class StripHost : Panel
         Controls.Add(strip);
         Controls.Add(Captions);
         Controls.Add(MoveButton);
+        Captions.Paint += delegate(object sender, PaintEventArgs e) { PaintBackdrop(e.Graphics, e.ClipRectangle, Captions.Left); };
+    }
+    internal void SetBackdrop(NavigationBackdrop profile, Rectangle nativeBounds)
+    {
+        int left = 0, width = ClientSize.Width;
+        if (profile != null && nativeBounds.Width > 0)
+        {
+            left = PointToClient(nativeBounds.Location).X;
+            width = nativeBounds.Width;
+        }
+        if (Object.Equals(backdrop, profile) && (profile == null || (left == backdropLeft && width == backdropWidth))) return;
+        backdrop = profile;
+        backdropLeft = left;
+        backdropWidth = width;
+        Invalidate(true);
+    }
+    // offsetX is the start of the drawing control in host client coordinates.
+    internal bool PaintBackdrop(Graphics graphics, Rectangle area, int offsetX)
+    {
+        if (backdrop == null || backdropWidth <= 0) return false;
+        backdrop.Paint(graphics, area, backdropLeft - offsetX, backdropWidth);
+        return true;
+    }
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        base.OnPaintBackground(e);
+        PaintBackdrop(e.Graphics, e.ClipRectangle, 0);
     }
     protected override CreateParams CreateParams
     {
@@ -123,7 +153,11 @@ internal sealed class DockArrow : Button
         base.OnPaint(e);
         float scale = Width / 32f;
         float x = Width / 2f, y = Height / 2f, step = (PointsUp ? -1 : 1) * scale;
-        bool highlighted = SystemInformation.HighContrast && ClientRectangle.Contains(PointToClient(Cursor.Position));
+        bool hovered = ClientRectangle.Contains(PointToClient(Cursor.Position));
+        bool highlighted = SystemInformation.HighContrast && hovered;
+        var host = Parent as StripHost;
+        if (host != null && !hovered && host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left) && Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2), ForeColor, BackColor);
         using (var pen = new Pen(highlighted ? SystemColors.HighlightText : ForeColor, 1.6f * scale))
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;

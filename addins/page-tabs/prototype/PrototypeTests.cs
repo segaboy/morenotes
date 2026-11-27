@@ -93,6 +93,7 @@ internal static class PrototypeTests
     }
     internal static void ControlledWindow()
     {
+        NavigationBackdropTests.Run();
         CheckVerticalTabs();
         CheckLiveResize(false);
         CheckLiveResize(true);
@@ -1265,7 +1266,8 @@ internal static class PrototypeTests
         }
         Color unknown;
         Check(!HostChrome.NavigationSurface(new List<int>(), out unknown) &&
-            !HostChrome.NavigationSurface(new List<int> { 1, 2, 3, 4, 5 }, out unknown), "An obscured or ambiguous navigation header produced a theme.");
+            !HostChrome.NavigationSurface(new List<int> { 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x000000 }, out unknown),
+            "An obscured or ambiguous navigation header produced a theme.");
         using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
             Location = new Point(-16000, -16000), ClientSize = new Size(800, 500) })
         using (var ribbon = new Panel { Bounds = new Rectangle(0, 0, 800, 80) })
@@ -1297,6 +1299,25 @@ internal static class PrototypeTests
                             "A vertical notebook pane or the page editor lost its click target.");
                 }
                 var vertical = editor.Bounds;
+                row.Dock = DockStyle.None;
+                row.Bounds = new Rectangle(218, 0, body.Width - 218, 36);
+                books.Bounds = new Rectangle(0, 0, 218, body.Height);
+                pages.Hide();
+                editor.Bounds = new Rectangle(218, row.Bottom, row.Width, body.Height - row.Height);
+                strip.Attach(layout.Reserve(), layout);
+                layout.CheckHitTargets(strip.Host.Handle, strip.Host.StripBounds);
+                Check(!layout.VerticalTabs && layout.NavigationHeader == row.Handle && layout.PinnedNavigationPane == books.Handle &&
+                    layout.LandmarkBounds.Left == 218,
+                    "A horizontal tab row beside a pinned notebook pane was misidentified as a vertical editor.");
+                using (var blocker = new Panel { Bounds = row.Bounds })
+                {
+                    body.Controls.Add(blocker);
+                    blocker.BringToFront();
+                    Check(layout.Reserve(true).IsEmpty, "An unrelated pane covering the shortened tab row was accepted as navigation.");
+                }
+                row.Dock = DockStyle.Top;
+                books.Bounds = new Rectangle(0, 36, 124, 384);
+                pages.Show();
                 editor.Top = row.Height;
                 row.BringToFront();
                 strip.Attach(layout.Reserve(), layout);
@@ -1304,6 +1325,7 @@ internal static class PrototypeTests
                     "Switching to horizontal tabs lost the dock or the native navigation row.");
                 // This fixture is off-screen. Seed the last horizontal reading before hiding its header.
                 var chrome = layout.Appearance();
+                CheckAppearanceNotification(layout);
                 var previousColor = chrome.HighContrast ? SystemColors.Window : Color.FromArgb(0x52, 0x4f, 0x4c);
                 chrome.Surface = previousColor;
                 chrome.Measured = true;
@@ -1335,6 +1357,27 @@ internal static class PrototypeTests
             Check(body.Bounds == original, "Closing vertical tabs did not restore the document.");
         }
         Console.WriteLine("PASS vertical tabs with overlapping navigation, expanded and collapsed panes, both docks, orientation changes and cleanup.");
+    }
+
+    private static void CheckAppearanceNotification(NativeLayout layout)
+    {
+        // The synthetic navigation window is offscreen. A new reading returns to the fallback surface.
+        var chrome = layout.Appearance(true);
+        Color fallback = chrome.Surface;
+        Color sentinel = Color.FromArgb(fallback.R ^ 255, fallback.G ^ 255, fallback.B ^ 255);
+        using (var activity = new NativeEditorActivity(layout, delegate {}, delegate {}))
+        {
+            Check(NativeLayout.GetParent(activity.Handle) == IntPtr.Zero,
+                "The appearance receiver must be a top-level window to receive the system theme broadcast.");
+            foreach (int message in new[] { 0x031A, 0x001A }) // WM_THEMECHANGED, WM_SETTINGCHANGE
+            {
+                chrome.Measured = false;
+                chrome.Surface = sentinel;
+                Check(layout.Appearance().Surface.ToArgb() == sentinel.ToArgb(), "The pre-notification measurement was not cached.");
+                SendMessage(activity.Handle, message, IntPtr.Zero, IntPtr.Zero);
+                Check(layout.Appearance().Surface.ToArgb() == fallback.ToArgb(), "A Windows appearance notification did not expire the cached measurement.");
+            }
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -1629,6 +1672,7 @@ internal static class PrototypeTests
         using (var left = new Panel { Bounds = new Rectangle(0, slot.Top, 4, slot.Height) })
         using (var right = new Panel { Bounds = new Rectangle(frame.ClientSize.Width - 6, slot.Top, 6, slot.Height) })
         {
+            NavigationBackdropTests.CheckBottomGutters(strip);
             frame.Controls.Add(left);
             frame.Controls.Add(right);
             strip.Attach(layout.Reserve(), layout);

@@ -13,6 +13,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private readonly WinEvent callback;
     private readonly IntPtr hook, locationHook, frame, document;
     private readonly Action wakeLayout;
+    private readonly Action invalidateAppearance;
     private bool movingOrSizing;
     private Size clientSize;
     private DateTime settleUntil;
@@ -28,6 +29,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
         document = layout.Document;
         this.markGesture = markGesture;
         this.wakeLayout = wakeLayout;
+        invalidateAppearance = layout.InvalidateAppearance;
         clientSize = layout.ClientBounds.Size;
         uint process;
         thread = GetWindowThreadProcessId(frame, out process);
@@ -38,7 +40,8 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
             locationHook = SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, callback, process, thread, 0);
         }
         // Observe the secondary press before OneNote switches pages. Its custom popup can appear later.
-        CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE
+        // Broadcast theme and wallpaper changes reach top-level windows. Keep this receiver hidden.
+        CreateHandle(new CreateParams { Style = unchecked((int)0x80000000), ExStyle = 0x08000080 }); // POPUP, NOACTIVATE, TOOLWINDOW
         mouseRegistered = RegisterMouse(0x100, Handle); // RIDEV_INPUTSINK
     }
     private void OnEvent(IntPtr handle, uint kind, IntPtr window, int obj, int child, uint threadId, uint time)
@@ -62,6 +65,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
         else if (window == frame && (kind == MoveSizeStart || kind == MoveSizeEnd))
         {
             movingOrSizing = kind == MoveSizeStart;
+            if (!movingOrSizing) invalidateAppearance();
             settleUntil = DateTime.UtcNow.AddMilliseconds(120);
             wakeLayout();
         }
@@ -78,6 +82,14 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     }
     protected override void WndProc(ref Message m)
     {
+        const int settingChange = 0x001A, sysColorChange = 0x0015, displayChange = 0x007E, themeChanged = 0x031A;
+        const int dwmCompositionChanged = 0x031E, dwmColorizationColorChanged = 0x0320;
+        if (m.Msg == settingChange || m.Msg == themeChanged || m.Msg == sysColorChange || m.Msg == displayChange ||
+            m.Msg == dwmCompositionChanged || m.Msg == dwmColorizationColorChanged)
+        {
+            invalidateAppearance();
+            wakeLayout();
+        }
         if (m.Msg == 0x00ff && GetForegroundWindow() == frame) // WM_INPUT
         {
             MouseInput mouse;

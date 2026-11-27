@@ -14,12 +14,17 @@ internal sealed class NativeLayout : IDisposable
     private readonly IntPtr knownRow, knownWorkspace;
     private IntPtr landmark;
     private readonly HostChrome chrome = new HostChrome();
+    private bool foreground;
+    internal void InvalidateAppearance() { chrome.InvalidateAppearance(); }
     internal IntPtr NavigationHeader { get; private set; }
+    internal IntPtr PinnedNavigationPane { get; private set; }
     internal bool VerticalTabs { get; private set; }
     internal string WaitReason { get; private set; }
     internal HostChrome Appearance(bool force = false)
     {
-        chrome.Update(NavigationHeader, Dpi, force, VerticalTabs);
+        bool active = GetForegroundWindow() == Frame;
+        chrome.Update(NavigationHeader, Dpi, force || active != foreground, VerticalTabs, PinnedNavigationPane);
+        foreground = active;
         return chrome;
     }
     private Rectangle original, applied, editorSlot;
@@ -242,20 +247,32 @@ internal sealed class NativeLayout : IDisposable
         var rows = knownRow == IntPtr.Zero ? Children(Document, "OneNote::NavigationUI") : new[] { knownRow };
         int rowBottom = body.Top;
         NavigationHeader = IntPtr.Zero;
+        PinnedNavigationPane = IntPtr.Zero;
         foreach (var row in rows)
         {
             if (!IsWindowVisible(row) || GetParent(row) != Document) continue;
             var area = Bounds(row, Frame);
-            if (area.Top != body.Top || area.Left != body.Left ||
+            if (area.Top != body.Top || area.Left < body.Left ||
                 area.Height < 12 || area.Height > dpi || area.Height >= body.Height) continue;
             // In vertical view the editor can cover most of this row, leaving its notebook header at the left.
-            if (ChildWindowFromPointEx(Document, new Point(HostChrome.Px(6, dpi), HostChrome.Px(6, dpi)), 7) == row)
+            if (area.Left == body.Left && ChildWindowFromPointEx(Document, new Point(HostChrome.Px(6, dpi), HostChrome.Px(6, dpi)), 7) == row)
                 NavigationHeader = row;
-            if (area.Width != body.Width) continue;
+            if (area.Right != body.Right || area.Width < HostChrome.Px(48, dpi)) continue;
             rowBottom = Math.Max(rowBottom, area.Bottom);
+            IntPtr pane = IntPtr.Zero;
+            if (area.Left > body.Left)
+            {
+                // Pinning the notebook list gives it a separate NavigationUI sibling.
+                // Only accept the shortened section row when that pane accounts for the missing width.
+                pane = ChildWindowFromPointEx(Document, new Point((area.Left - body.Left) / 2, area.Height / 2), 7);
+                if (GetParent(pane) != Document || !HasClass(pane, WindowClass(row))) continue;
+                Rectangle sidebar = Bounds(pane, Frame);
+                if (sidebar.Left != body.Left || sidebar.Top != body.Top || sidebar.Right != area.Left || sidebar.Bottom <= area.Bottom) continue;
+            }
             if (TryUseLandmark(row, area, false, dpi))
             {
                 NavigationHeader = row;
+                PinnedNavigationPane = pane;
                 return true;
             }
         }
@@ -371,11 +388,12 @@ internal sealed class NativeLayout : IDisposable
             if (other.Width > 0 && other.Height > 0) yield return other;
         }
     }
-    private static bool HasClass(IntPtr child, string expected)
+    private static string WindowClass(IntPtr child)
     {
         var name = new StringBuilder(64);
-        return GetClassName(child, name, name.Capacity) > 0 && name.ToString() == expected;
+        return GetClassName(child, name, name.Capacity) > 0 ? name.ToString() : null;
     }
+    private static bool HasClass(IntPtr child, string expected) { return expected != null && WindowClass(child) == expected; }
     private Rectangle Unavailable(bool waitForEditor, string reason)
     {
         WaitReason = reason;
@@ -451,6 +469,7 @@ internal sealed class NativeLayout : IDisposable
     [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point point, uint flags);
     [DllImport("user32.dll")] private static extern int MapWindowPoints(IntPtr from, IntPtr to, ref Point point, uint count);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);

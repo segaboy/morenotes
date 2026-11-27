@@ -66,9 +66,10 @@ internal static class Program
             {
                 Console.WriteLine("Bottom strip horizontal bounds for this ribbon: {0}", candidate.RibbonFaceBounds);
                 var chrome = candidate.Appearance();
-                Console.WriteLine("Strip appearance: surface #{0:X6}, bookmark icon inset {1}px ({2}).",
-                    chrome.Surface.ToArgb() & 0xffffff, chrome.Inset, !chrome.Measured ? "fallback" :
-                    candidate.VerticalTabs ? "measured notebook navigation, default inset" : "measured notebook icon");
+                Console.WriteLine("Strip appearance: {0}, center #{1:X6}, bookmark icon inset {2}px ({3}).",
+                    chrome.HighContrast ? "Windows high contrast" : !chrome.Measured ? "Office fallback" :
+                    chrome.Backdrop == null ? "sampled solid navigation background" : "sampled navigation gradient",
+                    chrome.Surface.ToArgb() & 0xffffff, chrome.Inset, chrome.InsetMeasured ? "measured" : "default");
                 if (!chrome.SectionBand.IsEmpty)
                     Console.WriteLine("Native navigation section band: #{0:X6}.", chrome.SectionBand.ToArgb() & 0xffffff);
                 try

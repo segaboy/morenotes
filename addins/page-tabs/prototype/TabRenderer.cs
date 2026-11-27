@@ -184,6 +184,8 @@ internal sealed class GroupButtonGrid : Panel
         graphics.Clear(Group.BackColor);
         var state = graphics.Save();
         graphics.TranslateTransform(-offset.X, -offset.Y);
+        var host = Parent as StripHost;
+        if (host != null) host.PaintBackdrop(graphics, ClientRectangle, Left);
         int radius = TabRenderer.CornerRadius(Group.Dpi);
         bool bottomDock = Group.Parent.Dock == DockStyle.Top;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -431,6 +433,8 @@ internal sealed class NotebookTabLabel : Label
     }
     protected override void OnPaint(PaintEventArgs e)
     {
+        var host = Parent.Parent as StripHost;
+        if (host != null) host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left + Parent.Left);
         PaintBand(e.Graphics, Height, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height);
         var title = new Rectangle(Padding.Left, 0, Math.Max(0, Width - Padding.Horizontal), Height - Padding.Vertical);
         TextFormatFlags horizontal = TextFormatFlags.Left;
