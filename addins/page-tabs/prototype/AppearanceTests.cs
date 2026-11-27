@@ -1031,19 +1031,22 @@ internal static class AppearanceTests
             standard.Text = "Atlas";
             combined.Text = "My projects / Drawings"; // Includes ascenders and descenders.
             pinned.Text = "Pinned";
+            var palette = new TabRenderer(Color.White, dpi, false, false, MoreTabsTheme.NotebookColors);
             foreach (var label in new[] { standard, combined, pinned })
             {
                 band.Controls.Add(label);
                 band.Controls.Add(label.Buttons);
                 label.Dpi = dpi;
+                label.Palette = palette;
                 label.Font = font;
                 label.BackColor = label.Buttons.BackColor = Color.White;
                 label.Buttons.ForeColor = Color.Black;
                 label.Buttons.Place(new Rectangle(0, 0, label.Buttons.GridWidth(dpi), HostChrome.StripHeight(dpi)));
             }
-            Check(new[]{standard, combined, pinned}.All(g => g.Buttons.Controls.Count == 1 &&
-                g.Buttons.Width == HostChrome.Px(16, dpi) && g.Buttons.Controls[0].Bounds == g.Buttons.ClientRectangle),
-                "Each toolbox must give its pin or Floatie the entire hit target.");
+            Check(new[]{standard, combined, pinned}.All(g => g.Buttons.Width == HostChrome.Px(16, dpi) && HasToolboxHitTargets(g)),
+                "Notebook toolboxes must stack Close above Pin, with one full-height Floatie target on the Pinned shelf.");
+            Check(GlyphSize(standard.CloseGroup) == GlyphSize(combined.CloseGroup),
+                "The close icon changed size in a combined group at " + dpi + " DPI.");
             Size pin = GlyphSize(standard.Pin);
             Check(pin == GlyphSize(combined.Pin), "The notebook pin changed size in a combined group at " + dpi + " DPI.");
             Size ring = GlyphSize(pinned.Floatie);
@@ -1051,6 +1054,20 @@ internal static class AppearanceTests
             Check(pin.Width >= HostChrome.Px(5, dpi) && Math.Abs(ring.Width - pin.Width) <= tolerance &&
                 Math.Abs(ring.Height - pin.Height) <= tolerance, "The Pinned float ring is out of scale with the pin at " + dpi + " DPI.");
         }
+    }
+
+    internal static bool HasToolboxHitTargets(NotebookTabLabel label)
+    {
+        var grid = label.Buttons;
+        if (label.Pinned)
+            return grid.Controls.Count == 1 && label.Pin == null && label.CloseGroup == null &&
+                label.Floatie != null && label.Floatie.Bounds == grid.ClientRectangle;
+        if (grid.Controls.Count != 2 || label.Floatie != null || label.CloseGroup == null || label.Pin == null) return false;
+        var close = label.CloseGroup.Bounds;
+        var pin = label.Pin.Bounds;
+        return close.Location == Point.Empty && close.Width == grid.Width && close.Height > 0 &&
+            pin.Left == 0 && pin.Width == grid.Width && close.Bottom == pin.Top && pin.Bottom == grid.Height &&
+            Math.Abs(close.Height - pin.Height) <= 1;
     }
 
     private static Size GlyphSize(Control button)
@@ -1079,7 +1096,7 @@ internal static class AppearanceTests
         var control = pin.Bounds;
         var grid = label.Buttons;
         int difference = Math.Abs(grid.ForeColor.R - grid.BackColor.R) + Math.Abs(grid.ForeColor.G - grid.BackColor.G) + Math.Abs(grid.ForeColor.B - grid.BackColor.B);
-        Check(control == grid.ClientRectangle && control.Width >= HostChrome.Px(16, dpi), "The pin must occupy the entire toolbox.");
+        Check(HasToolboxHitTargets(label) && control.Width >= HostChrome.Px(16, dpi), "The pin must span the lower toolbox row.");
         using (var band = new Bitmap(pin.Width, pin.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
@@ -1199,12 +1216,11 @@ internal static class AppearanceTests
                     bool pinned = group.All(t => ((SavedTab)t.Tag).Pinned);
                     bool colored = !chrome.HighContrast && (pinned || label.Notebook != null && !label.Notebook.Color.IsEmpty);
                     int pad = colored ? 2 * edge : 0;
-                    var groupButton = pinned ? label.Floatie : label.Pin;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
                         label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left &&
                         label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
-                        label.Buttons.Controls.Count == 1 && groupButton.Bounds == label.Buttons.ClientRectangle &&
+                        HasToolboxHitTargets(label) &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&

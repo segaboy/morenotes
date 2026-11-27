@@ -39,8 +39,7 @@ internal sealed class FloatieContent
         // The OneNote COM schema stores authored paper on PageSettings, independently of section and text colors.
         string paperColor = (string)page.Elements(ns + "PageSettings").Attributes("color").FirstOrDefault();
         var paper = ReadPaperColor(paperColor);
-        if (readPaper != null && (paper.IsEmpty || paper.ToArgb() == GdiColor.White.ToArgb()))
-            paper = readPaper((string)page.Attribute("lastModifiedTime"), paper);
+        if (readPaper != null) paper = readPaper((string)page.Attribute("lastModifiedTime"), paper);
         if (!paper.IsEmpty)
         {
             Background = paper;

@@ -40,61 +40,69 @@ internal static class FloatieTests
 
     private static void CheckPaperResolver()
     {
-        const string reference = "ref", other = "other";
+        const string id = "ref", other = "other";
+        var state = new WorkingSet();
+        state.Floaties.Add(new SavedPage(id, "Reference", "onenote:#page-id={10000000-0000-0000-0000-000000000001}"));
+        Func<SavedPage> reference = () => state.Floaties.Single();
+        Action<Color, string> save = (color, stamp) => state.SetFloatiePaper(reference(), color, stamp);
         string current = other, lastExport = null;
-        int samples = 0, exports = 0;
+        int samples = 0, exports = 0, now = 0;
         bool switchDuringSample = false;
         Color canvas = Color.LimeGreen, exported = Color.SkyBlue;
         var resolver = new FloatiePaperResolver(() => current, delegate {
             samples++;
             if (switchDuringSample) current = other;
             return canvas;
-        }, id => { lastExport = id; exports++; return exported; });
+        }, pageId => { lastExport = pageId; exports++; return exported; }, () => now);
 
-        resolver.Observe(reference, () => { throw new InvalidOperationException("An inactive page requested the active editor's revision."); });
-        Check(resolver.Read(reference, "r0", Color.Empty) == exported && lastExport == reference && samples == 0 && exports == 1,
+        resolver.Observe(reference(), id, () => { throw new InvalidOperationException("An inactive page requested the active editor's revision."); }, save);
+        Check(resolver.Read(reference(), "r0", Color.Empty, save) == exported && lastExport == id && samples == 0 && exports == 1,
             "An inactive page must export its own paper without sampling the active page.");
-        current = reference;
-        resolver.Observe(reference, () => "r1");
+        current = id;
+        resolver.Observe(reference(), id, () => "r1", save);
         current = other;
-        Check(resolver.Read(reference, "r1", Color.Empty) == canvas && samples == 1 && exports == 1,
+        Check(resolver.Read(reference(), "r1", Color.Empty, save) == canvas && samples == 1 && exports == 1,
             "An inactive reference did not reuse its own observed green paper at the same revision.");
-        Check(resolver.Read(reference, "r2", Color.Empty) == exported && exports == 2 && samples == 1,
-            "A new revision reused the old observed page color.");
+        exported = Color.Empty;
+        Check(resolver.Read(reference(), "r2", Color.Empty, save) == canvas &&
+            resolver.Read(reference(), "r2", Color.White, save) == canvas && exports == 2 && samples == 1,
+            "A missing paper projection after a text edit must retain the observed color without re-exporting.");
+        exported = Color.SkyBlue;
+        Check(resolver.Read(reference(), "r3", Color.Empty, save) == exported && reference().PaperColor == exported &&
+            reference().PaperRevision == "r3" && exports == 3, "An updated export did not replace the saved observation.");
 
         // Both observation paths may outlive the editor selection while OneNote processes messages.
-        current = reference;
+        current = id;
         switchDuringSample = true;
-        resolver.Observe(reference, () => "r3");
-        Check(resolver.Read(reference, "r3", Color.Empty) == exported && exports == 3,
+        resolver.Observe(reference(), id, () => "r4", save);
+        Check(reference().PaperColor == exported && reference().PaperRevision == "r3",
             "A page switch during observation cached another page's color.");
-        current = reference;
-        Check(resolver.Read(reference, "r4", Color.Empty) == exported && current == other && exports == 4,
+        current = id;
+        Check(resolver.Read(reference(), "r4", Color.Empty, save) == exported && current == other && exports == 4,
             "A page switch during a Floatie read leaked the editor color into the reference.");
 
-        current = reference;
+        exported = Color.Empty;
         switchDuringSample = false;
-        resolver.Observe(reference, () => "r5");
+        // OneNote can issue a different runtime ID for the same saved hyperlink.
+        current = "live-alias";
+        resolver.Observe(reference(), current, () => "r5", save);
+        Check(reference().Id == id && reference().PaperColor == canvas && reference().PaperRevision == "r5",
+            "Observing the live ID did not save paper for the original Floatie.");
         canvas = Color.White;
-        resolver.Observe(reference, () => "r5");
+        resolver.Observe(reference(), current, () => "r6", save);
+        now += 100;
+        resolver.Observe(reference(), current, () => "r6", save);
+        Check(reference().PaperColor == Color.LimeGreen, "A transient Office background erased the saved paper.");
+        now += 1000;
+        resolver.Observe(reference(), current, () => "r6", save);
+        Check(reference().PaperColor.IsEmpty, "A confirmed return to automatic paper retained the previous green.");
         current = other;
-        Check(resolver.Read(reference, "r5", Color.Empty).IsEmpty && exports == 4,
-            "Returning the page to automatic paper retained its previous green background.");
-
-        canvas = Color.LimeGreen;
-        Check(resolver.Read(reference, "r6", Color.White) == Color.White && exports == 4,
-            "A different green editor or an export overrode an explicitly white reference.");
-        current = reference;
-        Check(resolver.Read(reference, "r6", Color.White) == canvas,
-            "An explicitly white XML projection concealed the known green canvas of the same page.");
-        current = other;
-        Check(resolver.Read(reference, "r6", Color.White) == canvas &&
-            resolver.Read(reference, "r7", Color.White) == Color.White && exports == 4,
-            "White paper must keep a matching observed color only for the same page revision, without exporting.");
-        current = reference;
-        canvas = Color.White;
-        Check(resolver.Read(reference, "r7", Color.White) == Color.White && exports == 4,
-            "An explicitly white page with a neutral editor canvas lost its authored white color.");
+        Check(resolver.Read(reference(), "r6", Color.Empty, save).IsEmpty &&
+            resolver.Read(reference(), "r6", Color.White, save) == Color.White,
+            "Default or explicitly white paper must keep its own appearance when the reference has no observed color.");
+        Check(resolver.Read(reference(), "r7", Color.Coral, save) == Color.Coral &&
+            reference().PaperColor == Color.Coral && reference().PaperRevision == "r7",
+            "An authored paper color did not replace the saved color of the page.");
         Console.WriteLine("PASS page-specific Floatie paper observations, revision changes, editor switches and return to automatic.");
     }
 
@@ -260,6 +268,7 @@ internal static class FloatieTests
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&
                     strip.ActiveTabKey == active && source.NotesCreated == 0 &&
                     !File.ReadAllText(path).Contains("fixture-only reference"), "Viewing a Floatie changed pages or saved page content.");
+                CheckPaperAcrossRestart(path, strip, source, icons[1], bottom);
                 if (!bottom)
                 {
                     CheckReferencePaper(strip, source, icons[1]);
@@ -400,25 +409,26 @@ internal static class FloatieTests
         var palette = (TabRenderer)strip.Renderer;
         var automatic = new FloatieContent(PageXml(false), "", palette).Background;
         var green = Color.FromArgb(50, 205, 50);
+        var pink = Color.FromArgb(255, 204, 230);
         var anchor = icon.RectangleToScreen(icon.ClientRectangle);
         Check(active != pageId, "The paper test requires a different page in the main editor.");
         foreach (var example in new[] {
-            new { Xml = "automatic", Declared = Color.Empty, Resolved = green, Expected = green, Reads = 1 },
-            new { Xml = (string)null, Declared = Color.Empty, Resolved = Color.Empty, Expected = automatic, Reads = 1 },
-            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = Color.White, Expected = Color.White, Reads = 1 },
-            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = green, Expected = green, Reads = 1 },
-            new { Xml = "#FFCCE6", Declared = Color.Empty, Resolved = green, Expected = Color.FromArgb(255, 204, 230), Reads = 0 }
+            new { Xml = "automatic", Declared = Color.Empty, Resolved = green, Expected = green },
+            new { Xml = (string)null, Declared = Color.Empty, Resolved = Color.Empty, Expected = automatic },
+            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = Color.White, Expected = Color.White },
+            new { Xml = "#FFFFFF", Declared = Color.White, Resolved = green, Expected = green },
+            new { Xml = "#FFCCE6", Declared = pink, Resolved = pink, Expected = pink }
         })
         {
             int reads = 0;
             string requestedPage = null, requestedRevision = null;
             Color requestedColor = Color.Empty;
-            source.FloatiePaper = (id, lastModified, declared) => {
+            source.FloatiePaper = (page, lastModified, declared, save) => {
                 reads++;
-                requestedPage = id;
+                requestedPage = page.Id;
                 requestedRevision = lastModified;
                 requestedColor = declared;
-                return id == pageId ? example.Resolved : Color.Magenta;
+                return page.Id == pageId ? example.Resolved : Color.Magenta;
             };
             var xml = XElement.Parse(PageXml(false, example.Xml));
             xml.SetAttributeValue("ID", pageId);
@@ -427,8 +437,8 @@ internal static class FloatieTests
             Click(icon);
             using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
             {
-                Check(reads == example.Reads && (reads == 0 || requestedPage == pageId && requestedRevision == revision &&
-                    requestedColor.ToArgb() == example.Declared.ToArgb()) && source.Current == active,
+                Check(reads == 1 && requestedPage == pageId && requestedRevision == revision &&
+                    requestedColor.ToArgb() == example.Declared.ToArgb() && source.Current == active,
                     "The Floatie requested paper with a mismatched page, revision or declared color.");
                 Check(viewer.BackColor.ToArgb() == palette.Surface.ToArgb(), "A Floatie's page color leaked into the Office frame.");
                 CheckCallout(viewer, anchor, strip.AtBottom, example.Expected);
@@ -437,6 +447,48 @@ internal static class FloatieTests
         }
         source.FloatiePaper = null;
         Console.WriteLine("PASS Floatie paper on an inactive page: independent green, Office default, confirmed or contradicted white, and explicit pink.");
+    }
+
+    // The two passes use separate test editors, PageStrips, resolvers and stores sharing only the session file.
+    private static void CheckPaperAcrossRestart(string path, PageStrip strip, PrototypeTests.TestPages source,
+        FloatiePageButton icon, bool restored)
+    {
+        string id = ((SavedPage)icon.Tag).Id;
+        string original = source.Current, originalXml = source.FloatieXml;
+        const string observedAt = "2024-06-12T16:27:30.000Z";
+        const string editedAt = "2024-06-13T08:00:00.000Z";
+        var green = Color.FromArgb(50, 205, 50);
+        int samples = 0, exports = 0;
+        var resolver = new FloatiePaperResolver(() => source.Current,
+            () => { samples++; return restored ? Color.Magenta : green; },
+            pageId => { exports++; Check(pageId == id, "The wrong Floatie was exported."); return Color.Empty; });
+        source.FloatiePaper = resolver.Read;
+        try
+        {
+            if (!restored) source.Navigate(id);
+            else Check(source.Current != id, "The cold-start test requires an unrelated active page.");
+            var xml = XElement.Parse(PageXml(false, restored ? "automatic" : "#FFFFFF"));
+            xml.SetAttributeValue("lastModifiedTime", restored ? editedAt : observedAt);
+            if (restored) xml.Descendants(xml.Name.Namespace + "T").First().Value = "An edit to the text only.";
+            source.FloatieXml = xml.ToString();
+            Click(icon);
+            using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
+            {
+                CheckCallout(viewer, icon.RectangleToScreen(icon.ClientRectangle), strip.AtBottom, green);
+                viewer.Close();
+            }
+            var saved = new SessionStore(path).Read().Floaties.Single(page => page.Id == id);
+            Check(saved.PaperColor.ToArgb() == green.ToArgb() && saved.PaperRevision == observedAt &&
+                (restored ? samples == 0 && exports == 1 && source.Current == original : samples == 1 && exports == 0),
+                "The active canvas color must survive a cold restart and text edit when the inactive page omits its paper.");
+        }
+        finally
+        {
+            source.FloatiePaper = null;
+            source.FloatieXml = originalXml;
+            if (!restored) source.Navigate(original);
+        }
+        if (restored) Console.WriteLine("PASS cold-start Floatie renders saved green paper and pointer after an unrelated edit.");
     }
 
     private static void CheckCallout(FloatieViewer viewer, Rectangle anchor, bool bottom, Color paper)

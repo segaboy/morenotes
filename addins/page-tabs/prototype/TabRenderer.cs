@@ -235,9 +235,9 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal enum CaptionIcon { Pin, Floatie }
+internal enum CaptionIcon { Pin, Floatie, Close }
 
-// Span the strip and caption rows so the group's button has one uninterrupted hit target.
+// The toolbox shares one painted backing across the strip and caption rows.
 internal sealed class GroupButtonGrid : Panel
 {
     internal readonly NotebookTabLabel Group;
@@ -252,7 +252,14 @@ internal sealed class GroupButtonGrid : Panel
     internal void Place(Rectangle bounds)
     {
         Bounds = bounds;
-        (Group.Pin ?? Group.Floatie).Bounds = ClientRectangle;
+        if (Group.CloseGroup == null)
+        {
+            Group.Floatie.Bounds = ClientRectangle;
+            return;
+        }
+        int topHeight = Height / 2;
+        Group.CloseGroup.Bounds = new Rectangle(0, 0, Width, topHeight);
+        Group.Pin.Bounds = new Rectangle(0, topHeight, Width, Height - topHeight);
     }
 
     // Extend the outline past the grid's clip so only its outside left corner is rounded.
@@ -295,7 +302,9 @@ internal sealed class NotebookCaptionButton : CheckBox
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
         Cursor = Cursors.Hand;
-        AccessibleRole = icon == CaptionIcon.Pin ? AccessibleRole.CheckButton : AccessibleRole.ButtonMenu;
+        AccessibleRole = icon == CaptionIcon.Close ? AccessibleRole.PushButton :
+            icon == CaptionIcon.Pin ? AccessibleRole.CheckButton : AccessibleRole.ButtonMenu;
+        if (icon == CaptionIcon.Close) AccessibleDefaultActionDescription = "Close group";
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -303,7 +312,13 @@ internal sealed class NotebookCaptionButton : CheckBox
         var grid = (GroupButtonGrid)Parent;
         var g = e.Graphics;
         grid.PaintBacking(g, Location);
-        PaintIcon(g, grid.Group.Dpi);
+        if (icon == CaptionIcon.Close)
+        {
+            if (grid.Group.Palette != null)
+                grid.Group.Palette.PaintCloseGlyph(g, ClientRectangle, ForeColor, grid.BackColor,
+                    ClientRectangle.Contains(PointToClient(Cursor.Position)));
+        }
+        else PaintIcon(g, grid.Group.Dpi);
         if (grid.Group.DropFrame != null) grid.Group.DropFrame.Paint(g, new Point(-Left, -Top));
     }
 
@@ -364,7 +379,7 @@ internal sealed class NotebookTabLabel : Label
     internal event Action<BookmarkNotebook> DetachHoverChanged;
     private string pressedBook, hoverBook;
     private bool justDetached;
-    internal readonly NotebookCaptionButton Pin, Floatie;
+    internal readonly NotebookCaptionButton CloseGroup, Pin, Floatie;
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
     internal GroupAnimation Animation;
@@ -390,7 +405,9 @@ internal sealed class NotebookTabLabel : Label
         Buttons = new GroupButtonGrid(this);
         if (hasNotebookPin)
         {
+            CloseGroup = new NotebookCaptionButton(CaptionIcon.Close);
             Pin = new NotebookCaptionButton(CaptionIcon.Pin);
+            Buttons.Controls.Add(CloseGroup);
             Buttons.Controls.Add(Pin);
         }
         else

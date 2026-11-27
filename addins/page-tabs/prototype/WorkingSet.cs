@@ -10,14 +10,19 @@ internal sealed class SavedPage
 {
     internal readonly string Id, Caption, Link;
     internal readonly BookmarkLocation Location;
+    internal readonly Color PaperColor;
+    internal readonly string PaperRevision;
     internal BookmarkNotebook Notebook { get { return Location == null ? null : Location.Notebook; } }
     internal readonly Guid PageGuid;
 
-    internal SavedPage(string id, string caption, string link, BookmarkLocation location = null)
+    internal SavedPage(string id, string caption, string link, BookmarkLocation location = null,
+        Color paperColor = default(Color), string paperRevision = null)
     {
         Id = id;
         Caption = caption;
         Location = location;
+        PaperColor = paperColor;
+        PaperRevision = paperColor.IsEmpty || String.IsNullOrEmpty(paperRevision) ? null : paperRevision;
         Link = !String.IsNullOrEmpty(link) && link.StartsWith("onenote:", StringComparison.OrdinalIgnoreCase) ? link : "";
         // OneNote desktop hyperlinks carry a page-id in the fragment after the section path.
         foreach (var part in Link.Split('#', '&', '?'))
@@ -48,9 +53,11 @@ internal sealed class SavedPage
         int split = Caption.LastIndexOf(" / ", StringComparison.Ordinal);
         return new BookmarkNotebook("", split > 0 ? Caption.Substring(split + 3) : "Unknown notebook", Color.Empty);
     }
-    internal XElement ToXml()
+    internal XElement ToXml(bool includePaper = false)
     {
         return new XElement("page", new XAttribute("id", Id), new XAttribute("caption", Caption), new XAttribute("link", Link),
+            includePaper && !PaperColor.IsEmpty ? new XAttribute("paperColor", "#" + (PaperColor.ToArgb() & 0xffffff).ToString("X6")) : null,
+            includePaper && PaperRevision != null ? new XAttribute("paperRevision", PaperRevision) : null,
             Notebook != null ? Notebook.ToXml() : null, Location == null ? null : Location.SectionXml());
     }
 }
@@ -220,6 +227,19 @@ internal sealed class WorkingSet
     internal CombinedGroup GroupFor(string book)
     {
         return CombinedGroups.Find(group => group.Books.Contains(book));
+    }
+
+    internal bool CloseGroup(string key)
+    {
+        if (!GroupByNotebook || String.IsNullOrEmpty(key) || key == PinnedGroupKey) return false;
+        var known = KnownNotebooks();
+        if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, known);
+        return Tabs.RemoveAll(tab => {
+            if (tab.Pinned) return false;
+            string book = BookFor(tab, known).GroupKey;
+            var combined = GroupFor(book);
+            return (combined == null ? book : combined.Key) == key;
+        }) > 0;
     }
 
     internal bool SetGroupCollapsed(string key, bool collapsed, string selected = null)
@@ -460,10 +480,27 @@ internal sealed class WorkingSet
         int index = list.FindIndex(page.Matches);
         if (index < 0) { list.Add(page); return true; }
         var old = list[index];
-        page = new SavedPage(page.Id, page.Caption, page.Link.Length == 0 ? old.Link : page.Link, page.Location ?? old.Location);
+        page = new SavedPage(page.Id, page.Caption, page.Link.Length == 0 ? old.Link : page.Link, page.Location ?? old.Location,
+            page.PaperColor.IsEmpty ? old.PaperColor : page.PaperColor,
+            page.PaperColor.IsEmpty ? old.PaperRevision : page.PaperRevision);
         if (old.Id == page.Id && old.Caption == page.Caption && old.Link == page.Link &&
+            old.PaperColor.ToArgb() == page.PaperColor.ToArgb() && old.PaperRevision == page.PaperRevision &&
             (old.Location == page.Location || (old.Location != null && old.Location.SameAs(page.Location)))) return false;
         list[index] = page;
+        return true;
+    }
+
+    // Update the saved reference in place: observing a page must never recreate a removed Floatie.
+    internal bool SetFloatiePaper(SavedPage target, Color paper, string revision)
+    {
+        int index = Floaties.FindIndex(target.Matches);
+        if (index < 0) return false;
+        var saved = Floaties[index];
+        if (paper.IsEmpty || String.IsNullOrEmpty(revision)) revision = null;
+        if (saved.PaperColor.ToArgb() == paper.ToArgb() && saved.PaperRevision == revision) return false;
+        // The canvas read may have started before another window recorded a new paper.
+        if (saved.PaperColor.ToArgb() != target.PaperColor.ToArgb() || saved.PaperRevision != target.PaperRevision) return false;
+        Floaties[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, paper, revision);
         return true;
     }
 }
@@ -588,7 +625,7 @@ internal sealed class SessionStore
         }
         foreach (var element in Pages(root.Element("bookmarks"))) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
         if (version == "4")
-            foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element));
+            foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element, true));
         repaired = state.MergeDuplicateTabs();
         return state;
     }
@@ -597,11 +634,13 @@ internal sealed class SessionStore
         if (container == null) throw new InvalidDataException("Missing MoreTabs page list.");
         return container.Elements("page");
     }
-    private static SavedPage ReadPage(XElement element)
+    private static SavedPage ReadPage(XElement element, bool includePaper = false)
     {
         string id = (string)element.Attribute("id"), caption = (string)element.Attribute("caption");
         if (String.IsNullOrEmpty(id) || caption == null) throw new InvalidDataException("Invalid saved page reference.");
-        return new SavedPage(id, caption, (string)element.Attribute("link"), BookmarkLocation.FromXml(element));
+        return new SavedPage(id, caption, (string)element.Attribute("link"), BookmarkLocation.FromXml(element),
+            includePaper ? BookmarkNotebook.ReadColor((string)element.Attribute("paperColor")) : Color.Empty,
+            includePaper ? (string)element.Attribute("paperRevision") : null);
     }
 
     internal WorkingSet Change(Func<WorkingSet, bool> edit)
@@ -653,7 +692,7 @@ internal sealed class SessionStore
                     return xml;
                 })),
                 new XElement("bookmarks", state.Bookmarks.Select(page => page.ToXml())),
-                new XElement("floaties", state.Floaties.Select(page => page.ToXml())));
+                new XElement("floaties", state.Floaties.Select(page => page.ToXml(true))));
             string temporary = path + "." + state.Revision + ".tmp";
             try
             {

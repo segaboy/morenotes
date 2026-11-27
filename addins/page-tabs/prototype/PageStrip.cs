@@ -23,7 +23,7 @@ internal interface IPages
 internal interface IFloatiePages
 {
     string ReadFloatie(SavedPage page);
-    Color ReadFloatiePaper(string pageId, string lastModified, Color declared);
+    Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save);
 }
 
 internal sealed class NotebookPages : IPages, IFloatiePages
@@ -166,18 +166,18 @@ internal sealed class NotebookPages : IPages, IFloatiePages
         App.GetPageContent(page.Id, out xml, One.PageInfo.piBinaryData, One.XMLSchema.xs2013);
         return xml;
     }
-    public Color ReadFloatiePaper(string pageId, string lastModified, Color declared)
+    public Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save)
     {
-        return floatiePaper.Read(pageId, lastModified, declared);
+        return floatiePaper.Read(page, lastModified, declared, save);
     }
 
-    internal void ObserveFloatiePaper(string pageId)
+    internal void ObserveFloatiePaper(SavedPage reference, string liveId, Action<Color, string> save)
     {
         // The hierarchy provides the revision without reading or copying the page body.
-        floatiePaper.Observe(pageId, delegate {
-            var page = HierarchyObject(pageId);
+        floatiePaper.Observe(reference, liveId, delegate {
+            var page = HierarchyObject(liveId);
             return page == null ? null : (string)page.Attribute("lastModifiedTime");
-        });
+        }, save);
     }
     public string LinkFor(string id)
     {
@@ -364,6 +364,9 @@ internal sealed class PageStrip : ToolStrip
             delegate { Perform(delegate { CreateNote(null); }); }, delegate { Perform(AddCurrent); });
         floaties = new FloatieShelf(this, pages, notice, page => Perform(delegate {
             ApplyState(this.store.Change(s => WorkingSet.Keep(s.Floaties, page)));
+            // Capture already-visible paper as soon as its reference is added.
+            nextPaperObservation = DateTime.MinValue;
+            RefreshActive();
         }), (page, anchor) => Perform(delegate { OpenFloatie(page, anchor); }), page => Perform(delegate {
             ApplyState(this.store.Change(s => s.Floaties.RemoveAll(page.Matches) > 0));
         }), ShowStickyPicker);
@@ -476,6 +479,8 @@ internal sealed class PageStrip : ToolStrip
         if (label.Pin != null)
         {
             groupDrag.Attach(label);
+            label.CloseGroup.Click += delegate { Perform(delegate { CloseNotebookGroup(label.GroupKey); }); };
+            label.Pin.Click += delegate { Perform(delegate { SetNotebookPinned(label.GroupKey, !label.Pin.Checked); }); };
             label.DetachRequested += bookKey => Perform(delegate { SeparateNotebook(label.GroupKey, bookKey); });
             label.DetachHoverChanged += book => notice.SetToolTip(label, book == null ?
                 label.Text + Environment.NewLine + label.AccessibleDescription : "Separate " + book.Name + " from group");
@@ -484,8 +489,6 @@ internal sealed class PageStrip : ToolStrip
             if (e.Button == MouseButtons.Left && (label.Pin == null || !groupDrag.SuppressClick))
                 Perform(delegate { ApplyState(store.Change(s => s.CycleLabelAlignment())); });
         };
-        if (label.Pin != null)
-            label.Pin.Click += delegate { Perform(delegate { SetNotebookPinned(label.GroupKey, !label.Pin.Checked); }); };
         if (label.Buttons != null)
         {
             label.AccessibleDescription += " Right-click for group effects.";
@@ -1389,6 +1392,12 @@ internal sealed class PageStrip : ToolStrip
                 }
                 if (label.Pin != null)
                 {
+                    string close = "Close all tabs in " + caption;
+                    if (label.CloseGroup.AccessibleName != close)
+                    {
+                        label.CloseGroup.AccessibleName = close;
+                        notice.SetToolTip(label.CloseGroup, close);
+                    }
                     label.Pin.Checked = state.NotebookPinOrder(groupKey) != Int32.MaxValue;
                     string action = (label.Pin.Checked ? "Unpin " : "Pin ") + caption + " notebook group";
                     if (label.Pin.AccessibleName != action)
@@ -2002,6 +2011,13 @@ internal sealed class PageStrip : ToolStrip
         ApplyState(store.Change(s => s.Tabs.RemoveAll(t => t.Key == tab.Key) > 0));
         RefreshActive();
     }
+    private void CloseNotebookGroup(string groupKey)
+    {
+        ApplyState(store.Change(s => s.CloseGroup(groupKey)));
+        // OneNote may still navigate to a just-closed tab. Let RefreshActive finish
+        // that request so the arriving page cannot replace a surviving tab.
+        RefreshActive();
+    }
     internal void SaveBookmark(SavedPage page)
     {
         if (page == null) return;
@@ -2122,9 +2138,14 @@ internal sealed class PageStrip : ToolStrip
             {
                 var source = pages as IFloatiePages;
                 if (source == null) throw new InvalidOperationException();
+                // The canvas may have been observed just before the user changed pages,
+                // or in another OneNote window, ahead of the normal shelf refresh.
+                var reference = store.Read().Floaties.Find(page.Matches) ?? page;
+                page = ResolveOpenedReference(reference);
                 xml = source.ReadFloatie(page);
-                string sourceId = page.Id;
-                readPaper = (revision, declared) => source.ReadFloatiePaper(sourceId, revision, declared);
+                var paperPage = page;
+                readPaper = (revision, declared) => source.ReadFloatiePaper(paperPage, revision, declared,
+                    (color, stamp) => SaveFloatiePaper(reference, color, stamp));
                 BookmarkLocation owner;
                 if (pages.PageLocations(new[] { page.Id }).TryGetValue(page.Id, out owner))
                     page = new SavedPage(page.Id, page.BookmarkTitle + " / " + owner.Notebook.Name, page.Link, owner);
@@ -2179,6 +2200,17 @@ internal sealed class PageStrip : ToolStrip
             floatieViewer.Reanchor(NativeLayout.ClientScreenBounds(frame), floatieAnchor(), AtBottom);
     }
 
+    private void SaveFloatiePaper(SavedPage reference, Color color, string revision)
+    {
+        if (reference.PaperColor.ToArgb() == color.ToArgb() &&
+            (color.IsEmpty || reference.PaperRevision == revision)) return;
+        // Persist only the observation, merging with the latest working set. The next
+        // refresh will update the shelf without disturbing the popup being opened.
+        try { store.Change(s => s.SetFloatiePaper(reference, color, revision)); }
+        catch (System.IO.IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     private void CloseFloatieViewer()
     {
         var read = floatieRead;
@@ -2226,7 +2258,8 @@ internal sealed class PageStrip : ToolStrip
             if (!new SavedPage(id, "", link).Matches(requested)) return requested;
             BookmarkLocation owner;
             pages.PageLocations(new[] { id }).TryGetValue(id, out owner);
-            var live = new SavedPage(id, pages.Caption(id), link, owner ?? requested.Location);
+            var live = new SavedPage(id, pages.Caption(id), link, owner ?? requested.Location,
+                requested.PaperColor, requested.PaperRevision);
             return pages.Current == id ? live : requested;
         }
         catch (COMException) { return requested; }
@@ -2279,14 +2312,16 @@ internal sealed class PageStrip : ToolStrip
             return;
         }
         bool moved = displayedPage == null || displayedPage.Id != id;
+        var visible = moved ? new SavedPage(id, "", pages.LinkFor(id)) : displayedPage;
         if (moved) nextPaperObservation = DateTime.UtcNow.AddMilliseconds(750);
         else if (floatieViewer == null && floatieRead == null && DateTime.UtcNow >= nextPaperObservation)
         {
             nextPaperObservation = DateTime.UtcNow.AddSeconds(4);
             var desktop = pages as NotebookPages;
-            if (desktop != null && state.Floaties.Any(p => p.Id == id)) desktop.ObserveFloatiePaper(id);
+            var reference = state.Floaties.Find(visible.Matches);
+            if (desktop != null && reference != null)
+                desktop.ObserveFloatiePaper(reference, id, (color, revision) => SaveFloatiePaper(reference, color, revision));
         }
-        var visible = moved ? new SavedPage(id, "", pages.LinkFor(id)) : displayedPage;
         var activeTab = state.Tabs.Find(t => t.Key == activeKey);
         if (pendingTab != null)
         {

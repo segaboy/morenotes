@@ -57,15 +57,16 @@ internal static class SavedSessionTests
         Directory.CreateDirectory(directory);
         try
         {
-            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins" })
+            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins", "close-group" })
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath, "sessiontest " + run.ToString("D") + " " + phase) {
-                    UseShellExecute = false, CreateNoWindow = true
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
                 };
                 using (var child = Process.Start(start))
                 {
+                    var errors = child.StandardError.ReadToEndAsync();
                     if (!child.WaitForExit(30000)) { child.Kill(); child.WaitForExit(); throw new TimeoutException("Session test timed out: " + phase); }
-                    Check(child.ExitCode == 0, "Session test failed: " + phase);
+                    Check(child.ExitCode == 0, "Session test failed: " + phase + Environment.NewLine + errors.Result.Trim());
                 }
             }
             ExerciseEditorLifetime(Path.Combine(directory, "reattach.xml"));
@@ -100,16 +101,41 @@ internal static class SavedSessionTests
         var second = new SavedPage("b", "Reference", "");
         store.Change(s => WorkingSet.Keep(s.Floaties, first));
         store.Change(s => WorkingSet.Keep(s.Floaties, second));
+        var green = Color.FromArgb(50, 205, 50);
+        const string paperRevision = "2026-02-12T08:00:00.000Z";
+        Check(store.Read().Floaties.All(p => p.PaperColor.IsEmpty), "A Floatie without saved paper should follow Office.");
+        var observed = store.Change(s => s.SetFloatiePaper(first, green, paperRevision));
+        Check(store.Change(s => s.SetFloatiePaper(first, green, paperRevision)).Revision == observed.Revision,
+            "Reading the same paper repeatedly rewrote the session.");
         store.Change(s => WorkingSet.Keep(s.Floaties, new SavedPage("a2", "Renamed", PageLink)));
-        var reopened = new SessionStore(path).Read();
+        var otherWindow = new SessionStore(path);
+        var reopened = otherWindow.Read();
         Check(reopened.Floaties.Select(f => f.Id).SequenceEqual(new[] { "a2", "b" }) && reopened.Floaties[0].Caption == "Renamed" &&
             reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
             "Saving a Floatie must retain reference order, separate same-title pages, reuse a changed ID, and preserve pins and bookmarks.");
+        var reference = reopened.Floaties[0];
+        Check(reference.PaperColor.ToArgb() == green.ToArgb() && reference.PaperRevision == paperRevision &&
+            reopened.Floaties[1].PaperColor.IsEmpty && reopened.Tabs[0].Page.PaperColor.IsEmpty && reopened.Bookmarks[0].PaperColor.IsEmpty,
+            "A restart or new runtime page ID lost confirmed paper or applied it to another reference.");
+        var savedXml = System.Xml.Linq.XElement.Load(path);
+        Check((string)savedXml.Element("floaties").Element("page").Attribute("paperColor") == "#32CD32" &&
+            savedXml.Descendants("page").Count(p => p.Attribute("paperColor") != null) == 1, "Only the matching Floatie should store paper.");
+        const string newerRevision = "2026-02-12T09:00:00.000Z";
+        var newer = otherWindow.Change(s => s.SetFloatiePaper(observed.Floaties[0], Color.Orchid, newerRevision));
+        var delayed = store.Change(s => s.SetFloatiePaper(reference, Color.Empty, paperRevision));
+        Check(newer.Floaties[0].Id == "a2" && delayed.Revision == newer.Revision &&
+            delayed.Floaties[0].PaperColor.ToArgb() == Color.Orchid.ToArgb() && delayed.Floaties[0].PaperRevision == newerRevision,
+            "A late automatic-paper observation from another window erased the newer custom color.");
+        reference = otherWindow.Read().Floaties[0];
+        var cleared = store.Change(s => s.SetFloatiePaper(reference, Color.Empty, newerRevision));
+        Check(cleared.Floaties[0].Id == "a2" && cleared.Floaties[0].PaperRevision == null &&
+            new SessionStore(path).Read().Floaties[0].PaperColor.IsEmpty, "Confirmed automatic paper did not clear the stored color.");
         store.Change(s => s.Floaties.RemoveAll(first.Matches) > 0);
+        store.Change(s => s.SetFloatiePaper(first, green, paperRevision));
         reopened = new SessionStore(path).Read();
         Check(reopened.Floaties.Single().Id == "b" && reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
             "Removing a Floatie affected another reference.");
-        Console.WriteLine("PASS Floatie reference migration, order, stable links and independent removal.");
+        Console.WriteLine("PASS Floatie reference migration, stable links, durable paper, automatic reset and independent removal.");
     }
 
     private static void ExerciseLegacyTabs(string path)
@@ -343,6 +369,11 @@ internal static class SavedSessionTests
     }
     private static void RunPhase(Guid run, string phase)
     {
+        if (phase == "close-group")
+        {
+            PrototypeTests.CheckCloseNotebookGroups(new SessionStore(Path.Combine(DirectoryFor(run), "close-group.xml")));
+            return;
+        }
         if (phase == "collapse-pins" || phase == "reopen-collapsed-pins")
         {
             PrototypeTests.CheckCollapsedPins(new SessionStore(Path.Combine(DirectoryFor(run), "pinned-stack.xml")), phase == "reopen-collapsed-pins");

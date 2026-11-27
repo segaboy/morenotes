@@ -81,16 +81,16 @@ internal static class PrototypeTests
         internal bool PickerUnavailable;
         internal Action DuringNavigation;
         internal string FloatieXml;
-        internal Func<string, string, Color, Color> FloatiePaper;
+        internal Func<SavedPage, string, Color, Action<Color, string>, Color> FloatiePaper;
         internal readonly List<string> FloatieReads = new List<string>();
         public string ReadFloatie(SavedPage page)
         {
             FloatieReads.Add(page.Id);
             return FloatieXml;
         }
-        public Color ReadFloatiePaper(string pageId, string lastModified, Color declared)
+        public Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save)
         {
-            return FloatiePaper == null ? declared : FloatiePaper(pageId, lastModified, declared);
+            return FloatiePaper == null ? declared : FloatiePaper(page, lastModified, declared, save);
         }
         public IEnumerable<XElement> PickerChildren(string parentId)
         {
@@ -640,6 +640,66 @@ internal static class PrototypeTests
         finally { picker.HideDropDown(); strip.Host.Location = origin; }
     }
 
+    internal static void CheckCloseNotebookGroups(SessionStore store)
+    {
+        var pages = new TestPages();
+        pages.Navigate("personal/1");
+        string[] unrelated = { "personal/1", "personal/2", "personal/3", "personal/4" };
+        store.Change(s => {
+            foreach (string id in new[] { "a/1", "b/1", "a/2", "a/pin" }.Concat(unrelated))
+            {
+                var page = new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id]);
+                s.Tabs.Add(new SavedTab(id, page, id == "a/pin"));
+                if (id == "a/1") s.Bookmarks.Add(page);
+                if (id == "b/1") s.Floaties.Add(page);
+            }
+            return s.Combine("id:a", "id:b", "b/1");
+        });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(1400, 300) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 1400, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed(pages.Current);
+            int navigations = 0;
+            pages.DuringNavigation = delegate { navigations++; };
+            var combined = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.IsCombined);
+            Check(combined.Visible && combined.Collapsed && strip.Items.OfType<PageTabButton>().Count(t => t.Group == combined && t.Available) == 1,
+                "The close-group fixture must show just one page in the combined notebook group.");
+            Check(combined.CloseGroup.AccessibleRole == AccessibleRole.PushButton && combined.CloseGroup.AccessibleName.Contains(combined.Text),
+                "The close button must identify the notebook group it will close.");
+            pages.DelayNextNavigation = true;
+            strip.ClickTab("b/1");
+            Check(pages.PendingPage == "b/1" && pages.Current == "personal/1", "The destination must still be loading when its group closes.");
+            ClickCaptionButton(combined, combined.CloseGroup);
+            var survivors = store.Read().Tabs;
+            Check(survivors.Select(t => t.Key).SequenceEqual(new[] { "a/pin" }.Concat(unrelated)) && survivors[0].Pinned &&
+                strip.TabCount == survivors.Count && strip.ActiveTabKey == pages.Current && navigations == 0,
+                "Closing an inactive combined group must remove its hidden members and preserve the active page, pin, and tab order.");
+            pages.Navigate(pages.PendingPage);
+            strip.RefreshActive();
+            Check(strip.ActiveTabKey == null && store.Read().Tabs.Select(t => t.Page.Id).SequenceEqual(survivors.Select(t => t.Page.Id)),
+                "A late OneNote navigation to a closed group replaced a surviving tab.");
+            strip.ClickTab("personal/1");
+            navigations = 0;
+
+            strip.CloseTab(survivors[0]);
+            strip.Host.Width = 390;
+            var personal = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.GroupKey == "id:personal");
+            Check(personal.Visible && !personal.Collapsed && strip.MoreTabs.Available &&
+                strip.Items.OfType<PageTabButton>().Any(t => t.Group == personal && !t.Available),
+                "The last group must have an accessible toolbox and a page in overflow.");
+            ClickCaptionButton(personal, personal.CloseGroup);
+            strip.RefreshActive();
+            var closed = store.Read();
+            Check(closed.Tabs.Count == 0 && strip.TabCount == 0 && strip.ActiveTabKey == null &&
+                pages.Current == "personal/1" && navigations == 0, "Closing the last group left an overflow tab or changed the editor page.");
+            Check(closed.Bookmarks.Single().Id == "a/1" && closed.Floaties.Single().Id == "b/1",
+                "Closing a notebook group removed a bookmark or Floatie saved from the group.");
+        }
+    }
+
     internal static void CheckCollapsedNotebook(SessionStore store, bool reopen)
     {
         var pages = new TestPages();
@@ -668,8 +728,8 @@ internal static class PrototypeTests
             {
                 Check(label("Tools").Buttons == null && atlas.Animation == null, "Groups must start without decoration.");
                 var pinned = label("Pinned");
-                Check(pinned.Pin == null && pinned.Buttons.Controls.Count == 1 && pinned.Buttons.Controls[0] == pinned.Floatie &&
-                    atlas.Buttons.Controls.Count == 1 && atlas.Buttons.Controls[0] == atlas.Pin, "Each toolbox must contain just its Floatie or Pin.");
+                Check(AppearanceTests.HasToolboxHitTargets(pinned) && AppearanceTests.HasToolboxHitTargets(atlas),
+                    "Notebook and Pinned toolboxes lost their individual hit targets.");
                 PickGroupEffect(pinned.Floatie, "Flames");
                 Check(atlas.Animation == null && pinned.Animation != null, "A right-click in Pinned changed another group's effect.");
                 PickGroupEffect(label("Pinned"), "None");
@@ -780,7 +840,7 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapsed && combined.ListButton.Available && combined.Pin.Checked, "Combined group lost its list or pin.");
-            Check(combined.Buttons.Controls.Count == 1 && combined.Pin.Bounds == combined.Buttons.ClientRectangle &&
+            Check(AppearanceTests.HasToolboxHitTargets(combined) &&
                 combined.Animation.Kind == GroupEffect.FallingLeaves, "The combined group must keep its destination effect and pin.");
             var combinedKey = combined.GroupKey;
             ClickDisclosure(strip, combined);
@@ -1228,7 +1288,8 @@ internal static class PrototypeTests
             using (var tile = new Bitmap(group.Buttons.Width, group.Buttons.Height))
             {
                 group.Buttons.DrawToBitmap(tile, group.Buttons.ClientRectangle);
-                Check(tile.GetPixel(tile.Width / 2, tile.Height / 4).ToArgb() == expected.ToArgb(),
+                Check(tile.GetPixel(1, group.CloseGroup.Bounds.Bottom - 1).ToArgb() == expected.ToArgb() &&
+                    tile.GetPixel(1, group.Pin.Top).ToArgb() == expected.ToArgb(),
                     "Combined group buttons must use a solid shade of their leftmost notebook, including with gradients enabled.");
             }
             int previous = -1;

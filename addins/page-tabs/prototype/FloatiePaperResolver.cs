@@ -3,84 +3,100 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 
-// OneNote can paint custom paper that its XML/HTML projection leaves automatic.
-// A visual observation belongs to one page and revision. Only RGB values are retained.
 internal sealed class FloatiePaperResolver
 {
-    private sealed class Entry
-    {
-        internal string Revision;
-        internal Color Paper;
-        internal bool FromCanvas;
-    }
-
     private readonly Func<string> currentPage;
     private readonly Func<Color> canvas;
     private readonly Func<string, Color> exportPaper;
-    private readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>(StringComparer.Ordinal);
+    private readonly Func<int> ticks;
+    private readonly Dictionary<string, string> exportMisses = new Dictionary<string, string>(StringComparer.Ordinal);
+    private string neutralPage, neutralRevision;
+    private int neutralSince;
 
-    internal FloatiePaperResolver(Func<string> currentPage, Func<Color> canvas, Func<string, Color> exportPaper)
+    internal FloatiePaperResolver(Func<string> currentPage, Func<Color> canvas, Func<string, Color> exportPaper,
+        Func<int> ticks = null)
     {
         this.currentPage = currentPage;
         this.canvas = canvas;
         this.exportPaper = exportPaper;
+        this.ticks = ticks ?? (() => Environment.TickCount);
     }
 
-    internal void Observe(string id, Func<string> revision)
+    internal void Observe(SavedPage reference, string liveId, Func<string> revision, Action<Color, string> save)
     {
         try
         {
-            if (currentPage() != id) return;
-            var paper = canvas();
-            if (paper.IsEmpty) return;
-            string stamp = revision();
-            if (currentPage() == id) Remember(id, stamp, ObservedPaper(paper), true);
+            if (currentPage() != liveId) return;
+            var sample = canvas();
+            if (sample.IsEmpty) return;
+            var stamp = revision();
+            if (currentPage() == liveId) AcceptCanvas(reference, liveId, stamp, sample, save);
         }
-        catch (COMException) { } // The window or its selected page can disappear between calls.
+        catch (COMException) { } // OneNote can close or switch pages during observation.
     }
 
-    internal Color Read(string id, string revision, Color declared = default(Color))
+    internal Color Read(SavedPage reference, string revision, Color declared, Action<Color, string> save)
     {
-        if (String.IsNullOrEmpty(id)) return declared;
+        if (!declared.IsEmpty && declared.ToArgb() != Color.White.ToArgb())
+        {
+            save(declared, revision);
+            return declared;
+        }
+        string id = reference.Id;
         try
         {
             if (currentPage() == id)
             {
-                var color = canvas();
-                if (!color.IsEmpty && currentPage() == id)
+                var sample = canvas();
+                if (!sample.IsEmpty && currentPage() == id)
                 {
-                    color = ObservedPaper(color);
-                    Remember(id, revision, color, true);
-                    return color.IsEmpty ? declared : color;
+                    Color paper = AcceptCanvas(reference, id, revision, sample, save);
+                    return paper.IsEmpty ? declared : paper;
                 }
             }
         }
         catch (COMException) { }
-        Entry entry;
-        if (!String.IsNullOrEmpty(revision) && cache.TryGetValue(id, out entry) && revision == entry.Revision &&
-            (entry.FromCanvas || declared.IsEmpty))
-            return entry.Paper.IsEmpty ? declared : entry.Paper;
-        // Preserve authored white unless the exact page's native canvas shows colored paper.
-        if (!declared.IsEmpty) return declared;
-        Color exported = exportPaper(id);
-        Remember(id, revision, exported, false);
-        return exported;
+
+        // A general edit changes lastModifiedTime even when paper hasn't changed. An export
+        // that supplies a color can update the saved observation. An omission cannot erase it.
+        Color saved = reference.PaperColor;
+        if (!saved.IsEmpty && revision == reference.PaperRevision) return saved;
+        string previous;
+        if (String.IsNullOrEmpty(revision) || !exportMisses.TryGetValue(id, out previous) || previous != revision)
+        {
+            Color exported = exportPaper(id);
+            if (!exported.IsEmpty)
+            {
+                save(exported, revision);
+                return exported;
+            }
+            if (exportMisses.Count >= 128) exportMisses.Clear();
+            exportMisses[id] = revision;
+        }
+        return saved.IsEmpty ? declared : saved;
     }
 
-    private static Color ObservedPaper(Color paper)
+    private Color AcceptCanvas(SavedPage reference, string id, string revision, Color sample, Action<Color, string> save)
     {
-        // An automatic canvas can switch between these colors without changing the page revision.
-        // When XML explicitly requests white, Read retains it on neutral canvases.
-        if (paper.ToArgb() == SystemColors.Window.ToArgb() || paper.ToArgb() == Color.White.ToArgb() ||
-            paper.ToArgb() == Color.Black.ToArgb() || paper.ToArgb() == Color.FromArgb(32, 31, 30).ToArgb())
-            return Color.Empty;
+        int rgb = sample.ToArgb();
+        bool neutral = rgb == SystemColors.Window.ToArgb() || rgb == Color.White.ToArgb() ||
+            rgb == Color.Black.ToArgb() || rgb == Color.FromArgb(32, 31, 30).ToArgb();
+        if (neutral && !reference.PaperColor.IsEmpty)
+        {
+            // A newly displayed canvas can briefly paint the Office background. Confirm a
+            // reset on a second, settled observation before discarding a known custom color.
+            if (neutralPage != id || neutralRevision != revision)
+            {
+                neutralPage = id;
+                neutralRevision = revision;
+                neutralSince = ticks();
+                return reference.PaperColor;
+            }
+            if (unchecked((uint)(ticks() - neutralSince)) < 650) return reference.PaperColor;
+        }
+        neutralPage = null;
+        Color paper = neutral ? Color.Empty : sample;
+        save(paper, revision);
         return paper;
-    }
-
-    private void Remember(string id, string revision, Color paper, bool fromCanvas)
-    {
-        if (String.IsNullOrEmpty(revision)) return;
-        if (cache.Count >= 128 && !cache.ContainsKey(id)) cache.Clear();
-        cache[id] = new Entry { Revision = revision, Paper = paper, FromCanvas = fromCanvas };
     }
 }
