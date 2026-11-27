@@ -20,6 +20,7 @@ internal static class FloatieTests
     internal static void Run()
     {
         CheckAnchorLimits();
+        CheckPageColors();
         string path = Path.Combine(Path.GetTempPath(), "MoreTabs-floaties-" + Guid.NewGuid().ToString("N") + ".xml");
         try
         {
@@ -31,7 +32,30 @@ internal static class FloatieTests
             File.Delete(path);
             File.Delete(path + ".lock");
         }
-        Console.WriteLine("PASS Floaties: pinless picker, duplicate picks, saved references, both dock positions, read-only content, scrolling and removal.");
+        Console.WriteLine("PASS Floaties: saved references, page colors, anchored callouts at both docks, scrolling, removal and opening an active tab.");
+    }
+
+    private static void CheckPageColors()
+    {
+        Color pink = Color.FromArgb(255, 204, 230);
+        foreach (bool dark in new[] { false, true })
+        {
+            var palette = new TabRenderer(dark ? Color.Black : Color.WhiteSmoke, 96, false, dark, MoreTabsTheme.NotebookColors);
+            var page = new FloatieContent(PageXml(false, "#FFCCE6"), "", palette, dark);
+            Check(page.Background.ToArgb() == pink.ToArgb() && page.Foreground.GetBrightness() < .45f,
+                "A colored reference lost its stored pink background or legible text.");
+            Color automatic = dark ? Color.FromArgb(32, 31, 30) : Color.White;
+            foreach (string setting in new[] { "automatic", null })
+                Check(new FloatieContent(PageXml(false, setting), "", palette, dark).Background.ToArgb() == automatic.ToArgb(),
+                    "An automatic reference did not follow the current Office canvas.");
+        }
+        var contrast = new TabRenderer(SystemColors.Window, 96, true, false, MoreTabsTheme.NotebookColors);
+        var accessible = new FloatieContent(PageXml(false, "#FFCCE6"), "", contrast);
+        Check(accessible.Background.ToArgb() == SystemColors.Window.ToArgb() &&
+            accessible.Foreground.ToArgb() == SystemColors.WindowText.ToArgb(), "High-contrast Floaties lost the system page colors.");
+        var notes = new StickyNotesTests.Session();
+        using (var reference = new FloatieViewer(StickyNotes.Read(notes, StickyNotes.List(notes).Single()), "Sticky Note", contrast))
+            Check(reference.OpenTabButton == null, "A Sticky Note exposed a OneNote page-tab action.");
     }
 
     private static void CheckAnchorLimits()
@@ -110,7 +134,7 @@ internal static class FloatieTests
                     Check(current.Group == pinned && pinned.Floatie.Visible && icons.All(i => i.Visible) && active == strip.ActiveTabKey,
                         "Pinning a page hid the Floaties or replaced the active tab.");
                 }
-                source.FloatieXml = PageXml(bottom);
+                source.FloatieXml = PageXml(bottom, "#FFCCE6");
                 Click(icons[0]);
                 using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
                 {
@@ -118,7 +142,18 @@ internal static class FloatieTests
                     Check(frame.RectangleToScreen(frame.ClientRectangle).Contains(viewer.Bounds) &&
                         (bottom ? viewer.Bottom == anchor.Top : viewer.Top == anchor.Bottom) &&
                         !anchor.IntersectsWith(viewer.Bounds), "The Floatie crossed its anchor or the OneNote frame.");
+                    CheckCallout(viewer, anchor, bottom);
                     viewer.Viewport.UpdateLayout();
+                    var action = viewer.OpenTabButton;
+                    Check(action != null, "A OneNote Floatie did not offer to open its page in a tab.");
+                    var actionCorner = action.PointToScreen(new Wpf.Point(action.ActualWidth, 0));
+                    double topInset = actionCorner.Y - (viewer.Top + viewer.CalloutBody.Top);
+                    double rightInset = viewer.Right - actionCorner.X;
+                    Check(topInset >= 1 && rightInset >= 1 && Math.Abs(topInset - rightInset) <= 2 &&
+                        rightInset < HostChrome.Px(24, layout.Dpi), "The tab action did not have consistent insets at the top right.");
+                    var paper = viewer.Viewport.Background as Wpf.Media.SolidColorBrush;
+                    Check(paper != null && paper.Color == Wpf.Media.Color.FromRgb(255, 204, 230),
+                        "The painted Floatie viewport ignored its page's explicit pink background.");
                     bool horizontal = viewer.Viewport.ComputedHorizontalScrollBarVisibility == Wpf.Visibility.Visible;
                     bool vertical = viewer.Viewport.ComputedVerticalScrollBarVisibility == Wpf.Visibility.Visible;
                     Check(bottom == horizontal && bottom == vertical && (bottom || viewer.Width < frame.ClientSize.Width / 2),
@@ -136,6 +171,11 @@ internal static class FloatieTests
                     strip.RefreshActive();
                     Check(viewer.Visible && viewer.Location == originalLocation + movement,
                         "Moving the editor detached a Floatie from its icon.");
+                    var host = frame.RectangleToScreen(frame.ClientRectangle);
+                    var edgeIcon = new Rectangle(host.Right - anchor.Width, anchor.Y + movement.Height, anchor.Width, anchor.Height);
+                    viewer.Reanchor(host, edgeIcon, bottom);
+                    Check(viewer.Right == host.Right, "A right-aligned Floatie failed to stay inside the editor.");
+                    CheckCallout(viewer, edgeIcon, bottom);
                     viewer.Close();
                 }
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&
@@ -172,9 +212,60 @@ internal static class FloatieTests
                     Check(StickyNotes.IsSticky(note) && note.BookmarkTitle == "Trip / supplies" &&
                         strip.ActiveTabKey == active && source.Current == "a/1",
                         "Selecting a Sticky Note from the float ring did not preserve its reference and active tab.");
+                    var referenceIcon = pinned.Controls.OfType<FloatiePageButton>().Single(icon =>
+                        icon.Tag is SavedPage && ((SavedPage)icon.Tag).Id == "b/grand");
+                    Click(referenceIcon);
+                    using (var unavailable = Application.OpenForms.OfType<FloatieViewer>().Single())
+                    {
+                        source.FailNextNavigation = true;
+                        unavailable.OpenTabButton.RaiseEvent(new Wpf.RoutedEventArgs(WpfControls.Button.ClickEvent, unavailable.OpenTabButton));
+                        Check(store.Read().Tabs.Count == 1 && source.Current == "a/1" && strip.ActiveTabKey == active,
+                            "A failed Floatie navigation created a tab or changed the source page.");
+                    }
+                    Click(referenceIcon);
+                    using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
+                    {
+                        var pill = viewer.OpenTabButton;
+                        var palette = (TabRenderer)strip.Renderer;
+                        var book = source.PageLocations(new[] { "b/grand" })["b/grand"].Notebook;
+                        var notebookFill = palette.NotebookFill(palette.NotebookCover(book.Color, book.GroupKey));
+                        var text = VisualChildren(pill).OfType<WpfControls.TextBlock>().ToArray();
+                        var notebook = text.Single(t => t.Text == "Workshop");
+                        var action = text.Single(t => t.Text == "Open in tab");
+                        var chip = (WpfControls.Border)notebook.Parent;
+                        var paint = (Wpf.Media.SolidColorBrush)chip.Background;
+                        Check(pill.Focusable && notebook.PointToScreen(new Wpf.Point(0, 0)).X < action.PointToScreen(new Wpf.Point(0, 0)).X &&
+                            paint.Color == Wpf.Media.Color.FromRgb(notebookFill.R, notebookFill.G, notebookFill.B) &&
+                            VisualChildren(pill).OfType<WpfControls.Border>().Any(border =>
+                                border.CornerRadius == new Wpf.CornerRadius(TabRenderer.CornerRadius(96))),
+                            "The tab action lost its notebook chip, shared corner radius or keyboard focus.");
+                        source.DuringNavigation = delegate { navigations++; strip.RefreshActive(); };
+                        pill.RaiseEvent(new Wpf.RoutedEventArgs(WpfControls.Button.ClickEvent, pill));
+                        Application.DoEvents();
+                        var updated = store.Read();
+                        Check(!viewer.Visible && source.Current == "b/grand" && navigations == 1 && updated.Tabs.Count == 2 &&
+                            updated.Tabs.Single(t => t.Key == active).Page.Id == "a/1" && strip.ActiveTabKey != active &&
+                            updated.Tabs.Single(t => t.Key == strip.ActiveTabKey).Page.Id == "b/grand" &&
+                            updated.Floaties.Any(page => page.Id == "b/grand"),
+                            "Open in tab did not open a new active tab and preserve the original tab and Floatie.");
+                    }
                 }
             }
         }
+    }
+
+    private static void CheckCallout(FloatieViewer viewer, Rectangle anchor, bool bottom)
+    {
+        var tip = viewer.PointerTip;
+        var body = viewer.CalloutBody;
+        Check(Math.Abs(viewer.Left + tip.X - (anchor.Left + anchor.Width / 2)) <= 1 &&
+            (bottom ? tip.Y > body.Bottom - 1 : tip.Y < body.Top),
+            "The Floatie callout did not point from the page toward the clicked icon.");
+        var region = viewer.Region;
+        Check(region != null && region.IsVisible(body.Left + body.Width / 2, body.Top + body.Height / 2) &&
+            !region.IsVisible(body.Left, body.Top) && !region.IsVisible(body.Right - 1, body.Top) &&
+            !region.IsVisible(body.Left, body.Bottom - 1) && !region.IsVisible(body.Right - 1, body.Bottom - 1),
+            "The Floatie's window region did not round all four body corners.");
     }
 
     private static void PickSticky(ToolStripMenuItem command)
@@ -212,7 +303,7 @@ internal static class FloatieTests
         }
     }
 
-    private static string PageXml(bool large)
+    private static string PageXml(bool large, string color = null)
     {
         XNamespace one = "http://schemas.microsoft.com/office/onenote/2013/onenote";
         Func<string, XElement> paragraph = s => new XElement(one + "OE", new XElement(one + "T", new XCData(s)));
@@ -226,7 +317,8 @@ internal static class FloatieTests
             body.Add(paragraph(new string('W', 1600)));
             for (int i = 0; i < 90; i++) body.Add(paragraph("Reference line " + i));
         }
-        return new XElement(one + "Page", new XAttribute("name", "Field card"), new XElement(one + "Outline", body)).ToString();
+        return new XElement(one + "Page", new XAttribute("name", "Field card"),
+            color == null ? null : new XElement(one + "PageSettings", new XAttribute("color", color)), new XElement(one + "Outline", body)).ToString();
     }
 
     private static IEnumerable<Wpf.DependencyObject> VisualChildren(Wpf.DependencyObject parent)

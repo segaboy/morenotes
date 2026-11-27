@@ -14,7 +14,9 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml;
 using System.Xml.Linq;
+using Microsoft.Win32;
 using GdiColor = System.Drawing.Color;
+using GdiSystemColors = System.Drawing.SystemColors;
 
 // Project OneNote objects into inert visual elements. Page HTML is text markup only:
 // no web engine, XAML loader, external image source or attachment activation.
@@ -22,16 +24,35 @@ internal sealed class FloatieContent
 {
     internal readonly FrameworkElement Body;
     internal readonly string Title;
+    internal readonly GdiColor Background, Foreground;
     private readonly TabRenderer palette;
     private readonly XNamespace ns;
     private const double PointsToDip = 96.0 / 72;
 
-    internal FloatieContent(string xml, string fallbackTitle, TabRenderer palette)
+    internal FloatieContent(string xml, string fallbackTitle, TabRenderer palette, bool? darkCanvas = null)
     {
         this.palette = palette;
         var page = ParseXml(xml);
         if (page.Name.LocalName != "Page") throw new InvalidDataException("Expected a OneNote page.");
         ns = page.Name.Namespace;
+        var settings = page.Element(ns + "PageSettings");
+        var paper = BookmarkNotebook.ReadColor(settings == null ? null : (string)settings.Attribute("color"));
+        if (palette.HighContrast)
+        {
+            Background = GdiSystemColors.Window;
+            Foreground = GdiSystemColors.WindowText;
+        }
+        else if (!paper.IsEmpty)
+        {
+            Background = paper;
+            Foreground = palette.NotebookInk(paper);
+        }
+        else
+        {
+            bool dark = darkCanvas ?? UsesDarkPaper(palette.DarkSections);
+            Background = dark ? GdiColor.FromArgb(32, 31, 30) : GdiColor.White;
+            Foreground = dark ? GdiColor.FromArgb(237, 235, 233) : GdiColor.Black;
+        }
         var title = new TextBlock { FontSize = 18, FontWeight = FontWeights.SemiBold };
         var titleNode = page.Element(ns + "Title");
         if (titleNode != null)
@@ -45,8 +66,8 @@ internal sealed class FloatieContent
         }
         Title = caption;
 
-        var body = new StackPanel { Margin = new Thickness(10, 8, 10, 8) };
-        TextElement.SetForeground(body, Brush(palette.Ink));
+        var body = new StackPanel { Margin = new Thickness(10, 8, 10, 8), Background = Brush(Background) };
+        TextElement.SetForeground(body, Brush(Foreground));
         TextElement.SetFontFamily(body, new FontFamily("Segoe UI"));
         TextElement.SetFontSize(body, 14);
         body.Children.Add(title);
@@ -73,6 +94,34 @@ internal sealed class FloatieContent
         body.Children.Add(positioned);
         body.Children.Add(sequential);
         Body = body;
+    }
+
+    private static bool UsesDarkPaper(bool dark)
+    {
+        // OneNote's Dark Gray theme has a light page. Its Black theme can also use
+        // light paper when View > Switch Background is on. Navigation tint alone
+        // cannot distinguish these choices. Re-read when an automatic page opens.
+        const string office = @"HKEY_CURRENT_USER\Software\Microsoft\Office\16.0";
+        const string windows = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        try
+        {
+            var theme = Registry.GetValue(office + @"\Common", "UI Theme", null) as int?;
+            switch (theme)
+            {
+                case 0: case 3: case 5: case 7: return false; // Colorful, Dark Gray, White
+                case 4: dark = true; break; // Black
+                case 6: // Use system setting
+                    var light = Registry.GetValue(windows, "AppsUseLightTheme", null) as int?;
+                    if (light.HasValue) dark = light.Value == 0;
+                    break;
+            }
+            if (dark && Object.Equals(Registry.GetValue(office + @"\OneNote\General", "DarkModeCanvasLightsOn", null), 1))
+                dark = false;
+        }
+        catch (SecurityException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (IOException) { }
+        return dark;
     }
 
     private static XElement ParseXml(string xml)
@@ -203,7 +252,7 @@ internal sealed class FloatieContent
                 if (index >= grid.ColumnDefinitions.Count)
                     grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var box = new Border {
-                    BorderBrush = Brush(palette.MutedInk), BorderThickness = borders ?
+                    BorderBrush = Brush(palette.HighContrast ? Foreground : GdiColor.FromArgb(128, Foreground)), BorderThickness = borders ?
                         new Thickness(index == 0 ? 1 : 0, y == 0 ? 1 : 0, 1, 1) : new Thickness(0),
                     Padding = new Thickness(4, 2, 4, 2), Child = Paragraphs(cell)
                 };
@@ -352,9 +401,12 @@ internal sealed class FloatieContent
                     break;
                 case "color":
                     var color = BookmarkNotebook.ReadColor(value);
-                    if (!palette.HighContrast && !color.IsEmpty &&
-                        Math.Abs(color.GetBrightness() - palette.Surface.GetBrightness()) > .25)
-                        span.Foreground = Brush(color);
+                    if (!palette.HighContrast && !color.IsEmpty)
+                    {
+                        double ink = TabRenderer.Luminance(color), paper = TabRenderer.Luminance(Background);
+                        if ((Math.Max(ink, paper) + .05) / (Math.Min(ink, paper) + .05) >= 4.5)
+                            span.Foreground = Brush(color);
+                    }
                     break;
             }
         }

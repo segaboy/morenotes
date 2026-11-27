@@ -1959,6 +1959,8 @@ internal sealed class PageStrip : ToolStrip
         try
         {
             string xml;
+            BookmarkNotebook sourceNotebook = null;
+            Action openInTab = null;
             if (CloudStickyNotes.IsNote(page)) xml = await CloudStickyNotes.ReadAsync(page, read.Token);
             else if (StickyNotes.IsSticky(page)) xml = await StickyNotes.RunAsync(() => StickyNotes.Read(page), read.Token);
             else
@@ -1966,10 +1968,15 @@ internal sealed class PageStrip : ToolStrip
                 var source = pages as IFloatiePages;
                 if (source == null) throw new InvalidOperationException();
                 xml = source.ReadFloatie(page);
+                BookmarkLocation owner;
+                if (pages.PageLocations(new[] { page.Id }).TryGetValue(page.Id, out owner))
+                    page = new SavedPage(page.Id, page.BookmarkTitle + " / " + owner.Notebook.Name, page.Link, owner);
+                sourceNotebook = page.NotebookForMenu();
+                openInTab = delegate { Perform(delegate { OpenPickedPage(page, null); }); };
             }
             // Both Windows COM and a cloud sign-in may dispatch host/strip events while reading.
             if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) return;
-            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance);
+            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceNotebook, openInTab);
             floatieViewer = viewer;
             viewer.FormClosed += delegate {
                 if (GetAsyncKeyState(1) < 0 && anchor().Contains(Cursor.Position))

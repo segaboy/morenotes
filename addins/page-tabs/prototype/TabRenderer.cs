@@ -645,7 +645,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if ((Math.Max(bg, fg) + 0.05) / (Math.Min(bg, fg) + 0.05) >= 4.5) return text;
         return bg > 0.179 ? Color.Black : Color.White;
     }
-    private static double Luminance(Color c)
+    internal static double Luminance(Color c)
     {
         return 0.2126 * Linear(c.R) + 0.7152 * Linear(c.G) + 0.0722 * Linear(c.B);
     }
