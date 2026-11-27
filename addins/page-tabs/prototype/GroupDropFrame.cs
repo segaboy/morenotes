@@ -36,7 +36,7 @@ internal sealed class GroupDropFrame
                 primary = palette.NotebookCover(source.Notebook.Color, source.Notebook.GroupKey);
             if (primary.IsEmpty) primary = palette.ActiveMarker;
             if (palette.HighContrast) { primary = SystemColors.Highlight; bands = null; }
-            else if (bands == null && !source.Collapsed && source.Books.Length > 1)
+            else if (bands == null && source.IsCombined && source.Books.Length > 1)
                 bands = source.Books.Select(book => {
                     Color cover = palette.NotebookCover(book.Color, book.GroupKey);
                     return cover.IsEmpty ? palette.ActiveMarker : cover;

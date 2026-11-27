@@ -70,6 +70,7 @@ internal sealed class CombinedGroup
     internal readonly string Key;
     internal readonly List<string> Books;
     internal string SelectedTab;
+    internal bool Expanded;
     internal CombinedGroup(string key, IEnumerable<string> books, string selected)
     {
         Key = key;
@@ -129,21 +130,6 @@ internal sealed class WorkingSet
         return RememberGroupSelection(key) || changed;
     }
 
-    internal void AddOpenedTab(SavedTab tab, string pickerGroup)
-    {
-        Tabs.Add(tab);
-        if (pickerGroup == null || !GroupByNotebook || tab.Page.Notebook == null) return;
-        // The newly opened page may supply the first native ID for a previously saved notebook.
-        ResolveNotebookPins();
-        if (pickerGroup.StartsWith("name:", StringComparison.Ordinal))
-            pickerGroup = ResolveNamedPin(pickerGroup, KnownNotebooks());
-        string book = tab.Page.Notebook.GroupKey;
-        var combined = GroupFor(book);
-        string pickedGroup = combined == null ? book : combined.Key;
-        if (pickedGroup == pickerGroup) RememberGroupSelection(tab.Key);
-        else Combine(pickerGroup, pickedGroup, tab.Key);
-    }
-
     internal bool UpdateTab(SavedTab expected, SavedPage page)
     {
         int index = Tabs.FindIndex(t => t.Key == expected.Key);
@@ -180,6 +166,15 @@ internal sealed class WorkingSet
     {
         if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, KnownNotebooks());
         if (key != PinnedGroupKey && (!GroupByNotebook || GroupFor(key) != null)) return false;
+        if (key.StartsWith("group:", StringComparison.Ordinal))
+        {
+            var group = CombinedGroups.Find(g => g.Key == key);
+            bool expand = !collapsed;
+            if (group == null || group.Expanded == expand) return false;
+            group.Expanded = expand;
+            if (collapsed && selected != null) group.SelectedTab = selected;
+            return true;
+        }
         if (!collapsed) return CollapsedGroups.Remove(key);
         if (CollapsedGroups.ContainsKey(key)) return false;
         CollapsedGroups.Add(key, selected);
@@ -443,7 +438,9 @@ internal sealed class SessionStore
                 if (key == null || !key.StartsWith("group:", StringComparison.Ordinal) || !claimed.Add(key) ||
                     books.Count < 2 || books.Any(book => String.IsNullOrEmpty(book) || !claimed.Add(book)))
                     throw new InvalidDataException("Invalid combined notebook group.");
-                state.CombinedGroups.Add(new CombinedGroup(key, books, (string)element.Attribute("selected")));
+                state.CombinedGroups.Add(new CombinedGroup(key, books, (string)element.Attribute("selected")) {
+                    Expanded = (bool?)element.Attribute("expanded") ?? false
+                });
             }
             foreach (var element in options.Elements("groupEffect"))
             {
@@ -537,6 +534,7 @@ internal sealed class SessionStore
                             pair.Key == WorkingSet.PinnedGroupKey ? null : new XAttribute("key", pair.Key),
                             pair.Value == null ? null : new XAttribute("selected", pair.Value))),
                     state.CombinedGroups.Select(g => new XElement("combinedGroup", new XAttribute("key", g.Key),
+                        g.Expanded ? new XAttribute("expanded", true) : null,
                         g.SelectedTab == null ? null : new XAttribute("selected", g.SelectedTab),
                         g.Books.Select(book => new XElement("book", new XAttribute("key", book))))),
                     state.HiddenTools.OrderBy(id => id, StringComparer.Ordinal).Select(id => new XElement("hiddenTool", new XAttribute("id", id))),

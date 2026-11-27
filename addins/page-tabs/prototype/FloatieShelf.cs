@@ -19,7 +19,7 @@ internal sealed class FloatiePicker : AnchoredPicker
     {
         var sticky = new ToolStripMenuItem("Microsoft Sticky Notes (classic Outlook)", null, delegate { showStickyPicker(false); });
         var cloud = new ToolStripMenuItem("Synced Microsoft Sticky Notes…", null, delegate { showStickyPicker(true); });
-        HierarchyPicker.Attach(root, pages, () => (page, modifiers) => keep(page), null, new ToolStripSeparator(), sticky, cloud);
+        HierarchyPicker.Attach(root, pages, keep, null, new ToolStripSeparator(), sticky, cloud);
     }
 }
 

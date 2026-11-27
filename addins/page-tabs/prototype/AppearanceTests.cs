@@ -18,9 +18,14 @@ internal static class AppearanceTests
     {
         var frame = (Form)Control.FromHandle(layout.Frame);
         Size originalFrameSize = frame.ClientSize;
-        // The real hit targets at 200% scaling must fit inside the synthetic native frame.
+        var document = Control.FromHandle(layout.Document);
+        var documentBounds = document.Bounds;
+        int stripBottom = strip.Host.Top + HostChrome.StripHeight(192, true, strip.AtBottom);
+        // Real mouse hits at 200% need a matching frame and a clear slot above the mock document.
         frame.ClientSize = new Size(Math.Max(originalFrameSize.Width, strip.Host.Left + HostChrome.Px(950, 192)),
-            Math.Max(originalFrameSize.Height, strip.Host.Top + HostChrome.StripHeight(192, true, strip.AtBottom)));
+            Math.Max(originalFrameSize.Height, stripBottom));
+        if (!strip.AtBottom)
+            document.Bounds = Rectangle.FromLTRB(documentBounds.Left, stripBottom, documentBounds.Right, documentBounds.Bottom);
         var custom = Color.FromArgb(255, 0, 0);
         var customDark = SectionPalette.Native(custom, true);
         Check(customDark.R >= 63 && customDark.R <= 64 && customDark.G == 0 && customDark.B == 0 &&
@@ -120,9 +125,14 @@ internal static class AppearanceTests
                 if (dpi == 96 && (surface == dark || contrast))
                     CheckDropFrame(strip, strip.Items.OfType<PageTabButton>().Single(t => t.Group.Text == "Workshop").Group,
                         strip.Items.OfType<PageTabButton>().Single(t => t.Group.Text == "Atlas"));
-                if (dpi == 96 && !contrast) CheckEffectRendering(strip, original);
-                CheckGroupListAppearance(strip, original, schedule);
+                // Schedule is pinned. Its sibling provides a two-page notebook when Schedule is unpinned.
+                var atlasPage = strip.Items.OfType<PageTabButton>().Single(t => t.Group.Text == "Atlas");
+                atlasPage.PerformClick();
+                if (dpi == 96 && !contrast) CheckEffectRendering(strip, atlasPage, schedule);
+                CheckGroupListAppearance(strip, atlasPage, schedule);
+                original.PerformClick();
             }
+        document.Bounds = documentBounds;
         frame.ClientSize = originalFrameSize;
         TogglePin(strip, schedule, false);
         Check(labels.SequenceEqual(strip.Items.OfType<PageTabButton>().Select(t => t.Text)),
@@ -147,11 +157,25 @@ internal static class AppearanceTests
     {
         var label = active.Group;
         int regularRightInset = label.Padding.Right;
-        var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
-        command.PerformClick();
-        var list = label.ListButton;
-        Check(list.Width == list.IconBounds.Width, "A collapsed notebook with one page must show just the list icon.");
+        Check(active.CollapseBounds.IsEmpty && label.ListButton == null, "A single page must display as a regular tab.");
         TogglePin(strip, second, false);
+        var leading = strip.Items.OfType<PageTabButton>().First(t => t.Group == label && t.Available);
+        var collapse = leading.CollapseBounds;
+        collapse.Offset(leading.Bounds.Location);
+        using (var bitmap = new Bitmap(strip.Width, strip.Height))
+        {
+            strip.DrawToBitmap(bitmap, strip.ClientRectangle);
+            int arm = HostChrome.Px(3, label.Dpi), cx = collapse.Left + collapse.Width / 2, cy = collapse.Top + collapse.Height / 2;
+            int fill = ((TabRenderer)strip.Renderer).Background(leading).ToArgb();
+            Check(Enumerable.Range(cy - arm, 2 * arm + 1).Any(y => bitmap.GetPixel(cx, y).ToArgb() != fill),
+                "The leading page needs a visible collapse arrow at " + label.Dpi + " DPI.");
+        }
+        PrototypeTests.ClickDisclosure(strip, label);
+        // Dropping to a single page hides both controls. Restoring a second page recalls the collapsed preference.
+        TogglePin(strip, second, true);
+        Check(label.ListButton == null && active.CollapseBounds.IsEmpty, "A remembered collapse left controls on the only page.");
+        TogglePin(strip, second, false);
+        var list = label.ListButton;
         var icon = list.IconBounds;
         Check(active.Available && list.Available && list.Bounds.Top == active.Bounds.Top && list.Bounds.Bottom == active.Bounds.Bottom &&
             list.Bounds.Left == active.Bounds.Right && icon.Width >= HostChrome.Px(16, label.Dpi) && icon.Width <= HostChrome.Px(24, label.Dpi) &&
@@ -161,11 +185,9 @@ internal static class AppearanceTests
         CheckListButtonFill(label, label.GroupFill);
         CheckCollapsedCaptionAlignment(strip, label, regularRightInset);
         // Check the immediate result of the click before queued focus changes can dismiss the offscreen fixture's menu.
-        PrototypeTests.LeftClickItem(list, processEvents: false, point: new Point(list.Bounds.Left + icon.Width / 2, icon.Top + icon.Height / 2));
-        Check(list.DropDown.Visible && strip.ActiveTabKey == ((SavedTab)active.Tag).Key, "Clicking a preview must open the page list.");
-        list.HideDropDown();
         PrototypeTests.LeftClickItem(list, processEvents: false, point: new Point(icon.Left + icon.Width / 2, icon.Top + icon.Height / 2));
-        Check(list.DropDown.Visible, "Clicking the group-list icon must open the pages menu.");
+        Check(list.DropDown.Visible && label.Collapsed && strip.ActiveTabKey == ((SavedTab)active.Tag).Key,
+            "Clicking the group-list icon must open the menu without expanding or navigating.");
         try
         {
             CheckPreviewPages(label);
@@ -187,7 +209,7 @@ internal static class AppearanceTests
         finally
         {
             list.HideDropDown();
-            strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+            PrototypeTests.ClickDisclosure(strip, label);
             TogglePin(strip, second, true);
         }
     }
@@ -227,11 +249,11 @@ internal static class AppearanceTests
                     inset + ", ink gaps " + gapLeft + " and " + gapRight + ", span " + (right - left) + ".");
             }
             var oldAlignment = group.TextAlign;
-            PrototypeTests.ClickCaption(group, location: new Point(group.ListButton.IconBounds.Left - group.Left + group.ListButton.IconBounds.Width / 2,
-                group.Height / 2));
+            Point local = new Point(group.ListButton.IconBounds.Left - group.Left + group.ListButton.IconBounds.Width / 2, group.Height / 2);
+            PrototypeTests.ClickCaption(group, location: local);
             Check(group.TextAlign != oldAlignment && !group.ListButton.DropDown.Visible,
                 "Clicking the reclaimed caption space on " + group.Text + " at " + group.Dpi + " DPI should cycle " + oldAlignment +
-                "; observed " + group.TextAlign + ", list open=" + group.ListButton.DropDown.Visible + ", bottom=" + strip.AtBottom + ".");
+                " but observed " + group.TextAlign + ", list open=" + group.ListButton.DropDown.Visible + ", bottom=" + strip.AtBottom + ".");
         }
     }
 
@@ -245,8 +267,11 @@ internal static class AppearanceTests
         var key = ((SavedTab)page.Tag).Key;
         var hidden = list.DropDownItems.OfType<PageMenuRow>().Where(r => (string)r.Tag != key).Take(2).ToArray();
         var icon = list.IconBounds;
+        var expand = list.ExpandBounds;
+        expand.Offset(list.Bounds.Location);
         Check(icon.Top == page.Bounds.Top && icon.Height == page.Height && icon.Right == list.Bounds.Right &&
-            icon.Left == page.Bounds.Right + hidden.Length * icon.Width,
+            icon.Left == page.Bounds.Right + hidden.Length * icon.Width && expand.Right == icon.Left &&
+            expand.Width == icon.Width && expand.Top == icon.Top && expand.Height == icon.Height,
             "Each visible preview must occupy one icon width between the page tab and the list glyph.");
         using (var bitmap = new Bitmap(strip.Width, strip.Height))
         {
@@ -259,14 +284,15 @@ internal static class AppearanceTests
                 Color fill = palette.PageFill(row.SectionColor, row.SectionName, false, false, false);
                 int stripeY = FlatEdgeY(page, strip.AtBottom, HostChrome.Px(1, palette.Dpi));
                 int cy = page.Bounds.Top + page.Height / 2, padding = HostChrome.Px(3, palette.Dpi);
+                bool ink = false;
                 for (int x = left + padding; x < left + icon.Width - padding; x++)
                 {
                     Check(bitmap.GetPixel(x, stripeY).ToArgb() == stripe.ToArgb(),
                         "Preview " + (i + 1) + " must show the stripe for menu page " + row.Tag + " on its dock edge.");
                     for (int y = cy - padding; y <= cy + padding; y++)
-                        Check(bitmap.GetPixel(x, y).ToArgb() == fill.ToArgb(),
-                            "The preview's body must be an unmarked inactive page face.");
+                        ink |= bitmap.GetPixel(x, y).ToArgb() != fill.ToArgb();
                 }
+                Check(ink == (i == hidden.Length - 1), "Only the preview adjoining the list icon should carry the expand arrow.");
             }
         }
     }
@@ -308,11 +334,12 @@ internal static class AppearanceTests
         }
     }
 
-    private static void CheckEffectRendering(PageStrip strip, PageTabButton tab)
+    private static void CheckEffectRendering(PageStrip strip, PageTabButton tab, PageTabButton second)
     {
         PrototypeTests.CheckGroupMenuTargets(strip, tab);
         var group = tab.Group;
-        strip.TabMenuFor((SavedTab)tab.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs").PerformClick();
+        TogglePin(strip, second, false);
+        PrototypeTests.ClickDisclosure(strip, group);
         try
         {
             var apply = PrototypeTests.OpenGroupEffects(group);
@@ -327,7 +354,8 @@ internal static class AppearanceTests
         }
         finally
         {
-            strip.TabMenuFor((SavedTab)tab.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+            PrototypeTests.ClickDisclosure(strip, group);
+            TogglePin(strip, second, true);
         }
     }
 
@@ -924,9 +952,9 @@ internal static class AppearanceTests
     {
         using (var band = new Panel())
         using (var font = HostChrome.CaptionFont(dpi))
-        using (var standard = new NotebookTabLabel(true, true))
-        using (var combined = new NotebookTabLabel(true, false))
-        using (var pinned = new NotebookTabLabel(false, true, true))
+        using (var standard = new NotebookTabLabel(true))
+        using (var combined = new NotebookTabLabel(true) { IsCombined = true })
+        using (var pinned = new NotebookTabLabel(false, true))
         {
             standard.Text = "Atlas";
             combined.Text = "My projects / Drawings"; // Includes ascenders and descenders.
@@ -941,12 +969,11 @@ internal static class AppearanceTests
                 label.Buttons.ForeColor = Color.Black;
                 label.Buttons.Place(new Rectangle(0, 0, label.Buttons.GridWidth(dpi), HostChrome.StripHeight(dpi)));
             }
-            Check(standard.Buttons.Controls.Count == 3 && pinned.Buttons.Controls.Count == 3 &&
-                combined.Buttons.Controls.Count == 2 && combined.Buttons.Width * 2 == standard.Buttons.Width,
-                "The group toolbox should contain only its settings, collapse, pin or floatie controls.");
+            Check(new[]{standard, combined, pinned}.All(g => g.Buttons.Controls.Count == 2 && g.Buttons.Width == HostChrome.Px(16, dpi)),
+                "Each toolbox should use one column for Settings and Pin or Floatie.");
             Size gear = GlyphSize(standard.Settings);
             Check(gear == GlyphSize(combined.Settings) && gear == GlyphSize(pinned.Settings) &&
-                GlyphSize(standard.Pin) == GlyphSize(combined.Pin) && GlyphSize(standard.Collapse) == GlyphSize(pinned.Collapse),
+                GlyphSize(standard.Pin) == GlyphSize(combined.Pin),
                 "Identical toolbox icons changed size between notebook, combined and Pinned groups at " + dpi + " DPI.");
             Size ring = GlyphSize(pinned.Floatie);
             int tolerance = HostChrome.Px(2, dpi);
@@ -981,8 +1008,8 @@ internal static class AppearanceTests
         var control = pin.Bounds;
         var grid = label.Buttons;
         int difference = Math.Abs(grid.ForeColor.R - grid.BackColor.R) + Math.Abs(grid.ForeColor.G - grid.BackColor.G) + Math.Abs(grid.ForeColor.B - grid.BackColor.B);
-        Check(control.Bottom == grid.Height && control.Right == grid.Width && control.Top == grid.Height / 2 &&
-            control.Width == grid.Width - grid.Width / 2 && control.Width >= HostChrome.Px(16, dpi), "The pin lost its bottom-right hit target.");
+        Check(control.Bottom == grid.Height && control.Left == 0 && control.Top == grid.Height / 2 &&
+            control.Width == grid.Width && control.Width >= HostChrome.Px(16, dpi), "The pin must occupy the entire lower toolbox row.");
         using (var band = new Bitmap(pin.Width, pin.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
@@ -1102,15 +1129,14 @@ internal static class AppearanceTests
                     bool pinned = group.All(t => ((SavedTab)t.Tag).Pinned);
                     bool colored = !chrome.HighContrast && (pinned || label.Notebook != null && !label.Notebook.Color.IsEmpty);
                     int pad = colored ? 2 * edge : 0;
+                    var lowerButton = pinned ? label.Floatie : label.Pin;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
                         label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left &&
                         label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
                         label.Settings.Location == Point.Empty && label.Settings.Width == label.Buttons.Width &&
-                        label.Collapse.Left == 0 && label.Collapse.Top == label.Settings.Bottom && label.Collapse.Bottom == label.Buttons.Height &&
-                        (pinned ? label.Pin == null && label.Floatie != null &&
-                            label.Buttons.GetChildAtPoint(new Point(label.Collapse.Right + 1, label.Collapse.Top + 1)) == label.Floatie :
-                         label.Pin.Left == label.Collapse.Right && label.Pin.Top == label.Collapse.Top && label.Pin.Bottom == label.Buttons.Height) &&
+                        label.Buttons.Controls.Count == 2 && lowerButton.Left == 0 && lowerButton.Width == label.Settings.Width &&
+                        lowerButton.Top == label.Settings.Bottom && lowerButton.Bottom == label.Buttons.Height &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&

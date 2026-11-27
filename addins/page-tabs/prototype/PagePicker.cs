@@ -53,24 +53,19 @@ internal sealed class PagePicker : AnchoredPicker
 {
     internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
 
-    internal PagePicker(IPages pages, Func<string> activeGroup, Action<SavedPage, string> open, Action quickNote, Action keepCurrent)
+    internal PagePicker(IPages pages, Action<SavedPage> open, Action quickNote, Action keepCurrent)
     {
         Text = "+";
         Enabled = pages != null;
         AccessibleName = "Open a page in a new tab";
-        AccessibleDescription = ToolTipText = AccessibleName + ". Hold Shift to open it in its own notebook group.";
+        AccessibleDescription = ToolTipText = "Open a page in a new tab in its notebook group.";
         AutoToolTip = false;
         DisplayStyle = ToolStripItemDisplayStyle.None;
         ShowDropDownArrow = false;
         Overflow = ToolStripItemOverflow.Never;
         QuickNote = new ToolStripMenuItem("New Quick Note", null, delegate { quickNote(); });
         KeepCurrent = new ToolStripMenuItem("Keep current page in a tab", null, delegate { keepCurrent(); });
-        HierarchyPicker.Attach(this, pages, () => {
-            // Bind the group once for this opening. All submenus keep it, even if
-            // OneNote pumps messages and dismisses the picker while reading a page link.
-            string destination = activeGroup();
-            return (page, modifiers) => open(page, (modifiers & Keys.Shift) == 0 ? destination : null);
-        }, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
+        HierarchyPicker.Attach(this, pages, open, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
     }
 }
 
@@ -179,24 +174,22 @@ internal sealed class PickerRow : ToolStripMenuItem
 internal sealed class HierarchyPicker
 {
     private readonly IPages pages;
-    private readonly Action<SavedPage, Keys> pickPage;
+    private readonly Action<SavedPage> pickPage;
     private readonly Action<string, string> pickSection;
 
-    private HierarchyPicker(IPages pages, Action<SavedPage, Keys> pickPage, Action<string, string> pickSection)
+    private HierarchyPicker(IPages pages, Action<SavedPage> pickPage, Action<string, string> pickSection)
     {
         this.pages = pages;
         this.pickPage = pickPage;
         this.pickSection = pickSection;
     }
 
-    internal static void Attach(ToolStripDropDownItem root, IPages pages, Func<Action<SavedPage, Keys>> bindPage,
+    internal static void Attach(ToolStripDropDownItem root, IPages pages, Action<SavedPage> pickPage,
         Action<string, string> pickSection, params ToolStripItem[] footer)
     {
         root.Enabled = pages != null;
-        AttachMenu(root, true, delegate {
-            var picker = new HierarchyPicker(pages, bindPage == null ? null : bindPage(), pickSection);
-            picker.Populate(root, "", null, null, "", footer.Length);
-        }, footer);
+        var picker = new HierarchyPicker(pages, pickPage, pickSection);
+        AttachMenu(root, true, delegate { picker.Populate(root, "", null, null, "", footer.Length); }, footer);
     }
 
     private static void AttachMenu(ToolStripDropDownItem parent, bool root, Action populate, params ToolStripItem[] footer)
@@ -311,11 +304,7 @@ internal sealed class HierarchyPicker
         var item = new PickerRow(PickerRowKind.Page, name, id, Color.Empty, menu, depth);
         if (depth > 0)
             item.AccessibleDescription = item.ToolTipText = String.Join(" / ", ancestors, 0, depth + 1);
-        item.Click += delegate {
-            // OneNote may pump input while fetching the link. Use the modifiers from the click itself.
-            Keys modifiers = Control.ModifierKeys;
-            pickPage(new SavedPage(id, name + " / " + section.Notebook.Name, pages.LinkFor(id), section), modifiers);
-        };
+        item.Click += delegate { pickPage(new SavedPage(id, name + " / " + section.Notebook.Name, pages.LinkFor(id), section)); };
         return item;
     }
 }
