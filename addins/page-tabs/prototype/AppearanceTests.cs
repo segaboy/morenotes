@@ -43,6 +43,7 @@ internal static class AppearanceTests
         TogglePin(strip, original, false);
         CheckCaptionAlignment(strip);
         var dark = Color.FromArgb(17, 12, 8);
+        foreach (uint dpi in new uint[] { 96, 120, 144, 192 }) CheckToolboxGlyphSizes(dpi);
         foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
             foreach (var surface in new[] { dark, Color.FromArgb(247, 247, 247), SystemColors.Window })
             {
@@ -748,8 +749,60 @@ internal static class AppearanceTests
             Check((items[i + 1] is ToolStripSeparator) == endsGroup, "A divider is missing or splits tabs from the same group.");
         }
     }
-    private static void CheckPinAppearance(NotebookTabLabel label, Color fill,
-        int textTop, int textBottom, uint dpi)
+    private static void CheckToolboxGlyphSizes(uint dpi)
+    {
+        using (var band = new Panel())
+        using (var font = HostChrome.CaptionFont(dpi))
+        using (var standard = new NotebookTabLabel(true, true))
+        using (var combined = new NotebookTabLabel(true, false))
+        using (var pinned = new NotebookTabLabel(false, true, true))
+        {
+            standard.Text = "Atlas";
+            combined.Text = "My projects / Drawings"; // Includes ascenders and descenders.
+            pinned.Text = "Pinned";
+            foreach (var label in new[] { standard, combined, pinned })
+            {
+                band.Controls.Add(label);
+                band.Controls.Add(label.Buttons);
+                label.Dpi = dpi;
+                label.Font = font;
+                label.BackColor = label.Buttons.BackColor = Color.White;
+                label.Buttons.ForeColor = Color.Black;
+                label.Buttons.Place(new Rectangle(0, 0, GroupButtonGrid.GridWidth(dpi), HostChrome.StripHeight(dpi)));
+            }
+            Size gear = GlyphSize(standard.Settings), plus = GlyphSize(standard.NewTab);
+            Check(gear == GlyphSize(combined.Settings) && gear == GlyphSize(pinned.Settings) &&
+                plus == GlyphSize(combined.NewTab) && plus == GlyphSize(pinned.NewTab) &&
+                GlyphSize(standard.Pin) == GlyphSize(combined.Pin) && GlyphSize(standard.Collapse) == GlyphSize(pinned.Collapse),
+                "Identical toolbox icons changed size between notebook, combined and Pinned groups at " + dpi + " DPI.");
+            Size ring = GlyphSize(pinned.Floatie);
+            int tolerance = HostChrome.Px(2, dpi);
+            Check(gear.Width >= HostChrome.Px(5, dpi) && Math.Abs(ring.Width - gear.Width) <= tolerance &&
+                Math.Abs(ring.Height - gear.Height) <= tolerance, "The Pinned float ring is out of scale with its gear at " + dpi + " DPI.");
+        }
+    }
+
+    private static Size GlyphSize(Control button)
+    {
+        using (var image = new Bitmap(button.Width, button.Height))
+        {
+            button.DrawToBitmap(image, button.ClientRectangle);
+            int left = image.Width, top = image.Height, right = -1, bottom = -1;
+            for (int y = 0; y < image.Height; y++)
+                for (int x = 0; x < image.Width; x++)
+                {
+                    if (image.GetPixel(x, y).R > 190) continue;
+                    left = Math.Min(left, x);
+                    right = Math.Max(right, x);
+                    top = Math.Min(top, y);
+                    bottom = Math.Max(bottom, y);
+                }
+            Check(right >= left && bottom >= top, "An expected toolbox glyph was blank.");
+            return new Size(right - left + 1, bottom - top + 1);
+        }
+    }
+
+    private static void CheckPinAppearance(NotebookTabLabel label, Color fill, uint dpi)
     {
         var pin = label.Pin;
         var control = pin.Bounds;
@@ -785,10 +838,9 @@ internal static class AppearanceTests
                             top = Math.Min(top, y);
                             bottom = Math.Max(bottom, y);
                         }
-                    // GDI text and the antialiased pin can round the ends to adjacent pixels.
                     Check(bottom >= top && Math.Abs(top - (pin.Height - bottom - 1)) <= 3 &&
-                        Math.Abs((bottom - top) - (textBottom - textTop)) <= 2,
-                        "Pin ink " + top + ".." + bottom + " must match " + label.Text + " ink " + textTop + ".." + textBottom + " at " + dpi + " DPI.");
+                        Math.Abs((bottom - top + 1) - 7.5 * dpi / 96) <= 2,
+                        "The notebook pin must keep its centered toolbox size at " + dpi + " DPI.");
                 }
             }
             finally { pin.Checked = original; }
@@ -951,7 +1003,7 @@ internal static class AppearanceTests
                     Check(solidInk && Math.Abs((firstInk - box.Top) - (box.Bottom - 1 - lastInk)) <= HostChrome.Px(3, chrome.Dpi),
                         "Caption ink falls off center for " + label.Text + " at " + chrome.Dpi + " DPI: " + firstInk + ".." + lastInk + " in " + box.Height + " pixels.");
                     if (label.Pin != null)
-                        CheckPinAppearance(label, fill, firstInk - box.Top, lastInk - box.Top, chrome.Dpi);
+                        CheckPinAppearance(label, fill, chrome.Dpi);
                 }
             }
             Color starBackground = star.Pressed ? palette.Active : star.Selected ? palette.Hover : palette.Tab;

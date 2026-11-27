@@ -127,6 +127,13 @@ internal static class FloatieTests
                 Check(icons.Length == 2 && icons.Select(i => ((SavedPage)i.Tag).Id).SequenceEqual(expected) &&
                     icons[0].Right <= icons[1].Left && pinned.ClientSize.Width - icons[1].Right < icons[1].Width &&
                     icons[0].AccessibleName.Contains("Dashboard"), "Floatie icons lost order, accessible titles or right alignment.");
+                foreach (var surface in new[] { Color.WhiteSmoke, Color.FromArgb(25, 25, 25), SystemColors.Window })
+                {
+                    strip.ApplyAppearance(new HostChrome { Dpi = layout.Dpi, Surface = surface, HighContrast = surface.IsSystemColor });
+                    var palette = (TabRenderer)strip.Renderer;
+                    CheckBookmarkGlyph(icons[0], palette.HighContrast ? palette.Surface : palette.PinnedBand);
+                }
+                strip.ApplyAppearance(layout.Appearance());
                 var current = strip.Items.OfType<PageTabButton>().Single();
                 if (!bottom)
                 {
@@ -266,6 +273,32 @@ internal static class FloatieTests
             !region.IsVisible(body.Left, body.Top) && !region.IsVisible(body.Right - 1, body.Top) &&
             !region.IsVisible(body.Left, body.Bottom - 1) && !region.IsVisible(body.Right - 1, body.Bottom - 1),
             "The Floatie's window region did not round all four body corners.");
+    }
+
+    private static void CheckBookmarkGlyph(FloatiePageButton icon, Color band)
+    {
+        // The first of two buttons is completely inside the band, away from its rounded corners.
+        using (var image = new Bitmap(icon.Width, icon.Height))
+        {
+            icon.DrawToBitmap(image, icon.ClientRectangle);
+            int visibleInk = 0;
+            var section = ((SavedPage)icon.Tag).Location;
+            var ribbon = icon.Palette.HighContrast ? Color.Empty : icon.Palette.SectionFill(section.SectionColor, section.SectionName);
+            bool ribbonVisible = false;
+            for (int y = 0; y < image.Height; y++)
+                for (int x = 0; x < image.Width; x++)
+                {
+                    var pixel = image.GetPixel(x, y);
+                    if (x == 0 || x == image.Width - 1 || y == 0 || y == image.Height - 1)
+                        Check(pixel.ToArgb() == band.ToArgb(), "A Floatie bookmark painted a box over the Pinned caption.");
+                    if (pixel.ToArgb() == ribbon.ToArgb() && x < image.Width / 2 && y < image.Height / 2) ribbonVisible = true;
+                    int distance = Math.Abs(pixel.R - band.R) + Math.Abs(pixel.G - band.G) + Math.Abs(pixel.B - band.B);
+                    if (distance > 70 && pixel.A == 255) visibleInk++;
+                }
+            int area = image.Width * image.Height;
+            Check(visibleInk >= area / 16 && visibleInk < 2 * area / 3, "A Floatie bookmark was blank, faint, or filled most of its hit area.");
+            Check(icon.Palette.HighContrast || ribbonVisible, "A Floatie bookmark lost its section-colored ribbon.");
+        }
     }
 
     private static void PickSticky(ToolStripMenuItem command)

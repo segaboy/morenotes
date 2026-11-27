@@ -245,9 +245,6 @@ internal sealed class GroupButtonGrid : Panel
 internal sealed class NotebookCaptionButton : CheckBox
 {
     private readonly CaptionIcon icon;
-    private Font measuredFont;
-    private string measuredCaption;
-    private RectangleF captionInk;
 
     internal NotebookCaptionButton(CaptionIcon icon)
     {
@@ -262,42 +259,25 @@ internal sealed class NotebookCaptionButton : CheckBox
     protected override void OnPaint(PaintEventArgs e)
     {
         var grid = (GroupButtonGrid)Parent;
-        var label = grid.Group;
         var g = e.Graphics;
         grid.PaintBacking(g, Location);
 
-        // Measure the letters once per caption/font. The line box also contains space
-        // above the capitals and below the baseline that the pin should not fill.
-        if (measuredFont != label.Font || measuredCaption != label.Text)
-        {
-            measuredFont = label.Font;
-            measuredCaption = label.Text;
-            using (var letters = new GraphicsPath())
-            using (var format = StringFormat.GenericTypographic)
-            {
-                letters.AddString(measuredCaption, measuredFont.FontFamily, (int)measuredFont.Style,
-                    measuredFont.Size, PointF.Empty, format);
-                if (letters.PointCount == 0)
-                    letters.AddString("H", measuredFont.FontFamily, (int)measuredFont.Style, measuredFont.Size, PointF.Empty, format);
-                captionInk = letters.GetBounds();
-            }
-        }
-        float scale = Math.Min((Width - 2) / 11f, Math.Min(Height - 3, captionInk.Height) / 13f);
-        if (icon == CaptionIcon.Floatie) scale = Math.Min(Width - 2, Height - 2) / 14f;
-        if (scale <= 0) return;
+        // The 13-unit artwork sits in a 7.5-pixel box at 96 DPI, centered in its full hit target.
+        float scale = (7.5f / 13f) * (grid.Group.Dpi / 96f);
+        if (scale <= 0 || Width == 0 || Height == 0) return;
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform((Width - 1) / 2f, (Height - 1) / 2f);
         g.ScaleTransform(scale, scale);
         if (icon == CaptionIcon.Floatie)
         {
-            // Four contrasting bands around the clear center of a life preserver.
-            using (var edge = new Pen(ForeColor, 1.2f))
-            using (var band = new Pen(ForeColor, 3f))
+            // The thin rope and four thicker floats leave the center open even at strip size.
+            using (var edge = new Pen(ForeColor, 1.4f))
+            using (var band = new Pen(ForeColor, 3.0f))
             {
-                g.DrawEllipse(edge, -6, -6, 12, 12);
-                g.DrawEllipse(edge, -2.9f, -2.9f, 5.8f, 5.8f);
-                for (int angle = 30; angle < 360; angle += 90) g.DrawArc(band, -4.45f, -4.45f, 8.9f, 8.9f, angle, 30);
+                var ring = new RectangleF(-4.7f, -4.7f, 9.4f, 9.4f);
+                g.DrawEllipse(edge, ring);
+                for (int angle = 20; angle < 360; angle += 90) g.DrawArc(band, ring, angle, 50);
             }
             g.Restore(saved);
             return;

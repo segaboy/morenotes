@@ -55,7 +55,7 @@ The first rounded tab is labeled **Tools**. From left to right it holds Bookmark
 
 ### Floaties
 
-Use the **life ring** in the **Pinned** toolbox to pick a reference page from any open notebook. Its page icon appears to the right of **Pinned**. Click the icon to read the page while keeping your place in the editor. The viewer opens against the icon’s lower edge when the strip is at the top and its upper edge when the strip is at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
+Use the **life ring** in the **Pinned** toolbox to pick a reference page from any open notebook. Each saved page appears to the right of **Pinned** as a folded page with a bookmark ribbon in its section color. Click the icon to read the page while keeping your place in the editor. The viewer opens against the icon's lower edge when the strip is at the top and its upper edge when the strip is at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
 
 A pointer on the rounded viewer leads back to the icon you clicked. A OneNote page with a custom paper color keeps that color in the viewer. Pages with automatic paper follow the Office appearance, including OneNote’s **Switch Background** setting. In Windows high contrast, the viewer uses your system colors. To work on a previewed page, click **Open in tab** at the upper right. The colored left end of the button names the source notebook. The page opens in a new active tab and the Floatie stays in **Pinned**.
 

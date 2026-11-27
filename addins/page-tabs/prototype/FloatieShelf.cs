@@ -25,12 +25,17 @@ internal sealed class FloatiePicker : AnchoredPicker
 
 internal sealed class FloatiePageButton : Button
 {
+    internal TabRenderer Palette;
+
     internal FloatiePageButton()
     {
-        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
         UseVisualStyleBackColor = false;
+        // ButtonBase is opaque by default. Let WinForms paint the parent caption
+        // (including its current effect frame) behind the outline of the page.
+        SetStyle(ControlStyles.Opaque, false);
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Color.Transparent;
         TabStop = false;
         Cursor = Cursors.Hand;
@@ -38,26 +43,50 @@ internal sealed class FloatiePageButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        float scale = Math.Min(Width, Height) / 17f;
+        float dpiScale = Palette == null ? 1f : Palette.Dpi / 96f;
+        float scale = Math.Min(dpiScale, Math.Min(Width / 13f, Height / 15f));
         if (scale <= 0) return;
+        var state = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform(Width / 2f, Height / 2f);
         g.ScaleTransform(scale, scale);
-        Color ink = ForeColor;
-        if (ClientRectangle.Contains(PointToClient(Cursor.Position)))
-            using (var hover = new SolidBrush(Color.FromArgb(48, ink))) g.FillEllipse(hover, -8, -8, 16, 16);
-        if (Tag == null)
+        var page = Tag as SavedPage;
+        if (page == null)
         {
-            using (var brush = new SolidBrush(ink))
-                for (int i = -4; i <= 4; i += 4) g.FillEllipse(brush, i - 1.1f, -1.1f, 2.2f, 2.2f);
-            return;
+            float radius = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? 1.35f : 1.1f;
+            using (var brush = new SolidBrush(ForeColor))
+                for (int i = -4; i <= 4; i += 4) g.FillEllipse(brush, i - radius, -radius, 2 * radius, 2 * radius);
         }
-        using (var pen = new Pen(ink, 1.2f) { LineJoin = LineJoin.Round })
+        else DrawPage(g, page);
+        g.Restore(state);
+    }
+
+    private void DrawPage(Graphics g, SavedPage page)
+    {
+        bool hot = ClientRectangle.Contains(PointToClient(Cursor.Position));
+        Color paper = Palette == null ? SystemColors.Window : hot ? Palette.Hover : Palette.Tab;
+        Color detail = Palette == null ? SystemColors.WindowText :
+            hot && Palette.HighContrast ? SystemColors.HighlightText : Palette.Ink;
+        var location = page.Location;
+        Color accent = Palette == null || Palette.HighContrast || location == null ? detail :
+            Palette.SectionFill(location.SectionColor, location.SectionName);
+        using (var sheet = new GraphicsPath())
+        using (var face = new SolidBrush(paper))
+        using (var edge = new Pen(ForeColor, hot ? 1.45f : 1f) { LineJoin = LineJoin.Round })
+        using (var ribbon = new SolidBrush(accent))
+        using (var line = new Pen(detail, 1f) { LineJoin = LineJoin.Round })
         {
-            g.DrawPolygon(pen, new[] { new Point(-4,-6), new Point(1,-6), new Point(5,-2), new Point(5,6), new Point(-4,6) });
-            g.DrawLines(pen, new[] { new Point(1,-6), new Point(1,-2), new Point(5,-2) });
-            g.DrawLine(pen, -2, 1, 3, 1);
-            g.DrawLine(pen, -2, 3, 2, 3);
+            sheet.AddArc(-4.75f, -5.75f, 2, 2, 180, 90);
+            sheet.AddLine(1.25f, -5.75f, 4.75f, -2.25f);
+            sheet.AddArc(2.75f, 3.75f, 2, 2, 0, 90);
+            sheet.AddArc(-4.75f, 3.75f, 2, 2, 90, 90);
+            sheet.CloseFigure();
+            g.FillPath(face, sheet);
+            g.FillPolygon(ribbon, new[] { new PointF(-3.1f,-5.75f), new PointF(.3f,-5.75f),
+                new PointF(.3f,.75f), new PointF(-1.4f,-.6f), new PointF(-3.1f,.75f) });
+            g.DrawPath(edge, sheet);
+            g.DrawLines(line, new[] { new PointF(1.25f,-5f), new PointF(1.25f,-2.25f), new PointF(4.1f,-2.25f) });
+            g.DrawLine(line, -2.7f, 3, 2.5f, 3);
         }
     }
 }
@@ -99,8 +128,11 @@ internal sealed class FloatieShelf : IDisposable
         moreMenu.Renderer = Menu.DropDown.Renderer = palette;
         Picker.DropDown.Renderer = add.DropDown.Renderer = palette.NotebookMenu;
         if (font != null) moreMenu.Font = Picker.DropDown.Font = Menu.DropDown.Font = add.DropDown.Font = font;
+        if (more != null) { more.Palette = palette; more.Invalidate(); }
         foreach (var icon in icons)
         {
+            icon.Palette = palette;
+            icon.Invalidate();
             icon.ContextMenuStrip.Renderer = palette;
             icon.ContextMenuStrip.Font = moreMenu.Font;
         }
@@ -120,7 +152,7 @@ internal sealed class FloatieShelf : IDisposable
             if (i == icons.Count)
             {
                 var removeMenu = new ContextMenuStrip { Renderer = moreMenu.Renderer, Font = moreMenu.Font };
-                var icon = new FloatiePageButton { ContextMenuStrip = removeMenu };
+                var icon = new FloatiePageButton { ContextMenuStrip = removeMenu, Palette = moreMenu.Renderer as TabRenderer };
                 SavedPage removeTarget = null;
                 removeMenu.Opening += delegate { removeTarget = icon.Tag as SavedPage; };
                 removeMenu.Items.Add("Remove Floatie", null, delegate { if (removeTarget != null) remove(removeTarget); });
@@ -136,13 +168,17 @@ internal sealed class FloatieShelf : IDisposable
                 label.Controls.Add(icon);
                 icons.Add(icon);
             }
-            icons[i].Tag = pages[i];
+            if (icons[i].Tag != pages[i])
+            {
+                icons[i].Tag = pages[i];
+                icons[i].Invalidate();
+            }
             icons[i].AccessibleName = "Show Floatie: " + pages[i].BookmarkTitle;
             notice.SetToolTip(icons[i], pages[i].Caption);
         }
         if (more == null)
         {
-            more = new FloatiePageButton { AccessibleName = "More Floaties", Visible = false };
+            more = new FloatiePageButton { AccessibleName = "More Floaties", Visible = false, Palette = moreMenu.Renderer as TabRenderer };
             more.Click += delegate {
                 PageStrip.ClearMenu(moreMenu.Items);
                 AddRows(moreMenu.Items, references.Skip(icons.Count(icon => icon.Visible)), () => ScreenBounds(more));
