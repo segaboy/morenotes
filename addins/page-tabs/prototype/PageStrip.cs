@@ -40,7 +40,7 @@ internal sealed class NotebookPages : IPages, IFloatiePages
         Window = window;
         this.quickNotesPath = quickNotesPath;
         floatiePaper = new FloatiePaperResolver(() => Current, () => NativePaper.Read(Frame),
-            id => FloatiePaperExport.Read(App, id));
+            id => FloatiePaperExport.Read((path, format) => App.Publish(id, path, format)));
     }
 
     private static IntPtr HandleOf(One.Window window)

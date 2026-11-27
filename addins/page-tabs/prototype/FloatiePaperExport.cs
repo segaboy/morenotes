@@ -10,32 +10,44 @@ using System.Text;
 using System.Text.RegularExpressions;
 using One = Microsoft.Office.Interop.OneNote;
 
-// OneNote's single-page web archive supplies a second view of paper when the COM XML
-// does not specify it. Only the HTML root document is read; no resources are opened.
+// Publish the requested page without navigating the editor. A native .one preserves
+// authored paper even when the XML and HTML projections omit it.
 internal static class FloatiePaperExport
 {
     private const int MaxHeaderBytes = 1024 * 1024;
     private static readonly Encoding Latin1 = Encoding.GetEncoding(28591);
 
-    internal static Color Read(One.Application app, string pageId)
+    internal static Color? Read(Action<string, One.PublishFormat> publish)
     {
-        if (app == null || String.IsNullOrEmpty(pageId)) return Color.Empty;
-        string path = Path.Combine(Path.GetTempPath(), "MoreTabs-paper-" + Guid.NewGuid().ToString("N") + ".mht");
-        try
-        {
-            // Publish requires a new path and can export an inactive page without navigating.
-            app.Publish(pageId, path, One.PublishFormat.pfMHTML);
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-                FileShare.Read | FileShare.Delete, 4096, FileOptions.SequentialScan | FileOptions.DeleteOnClose))
+        var native = ReadFile(publish, One.PublishFormat.pfOneNote, ".one", stream => {
+            Color paper;
+            return FloatieOneStore.TryRead(stream, out paper) ? (Color?)paper : null;
+        });
+        if (native.HasValue) return native;
+        return ReadFile(publish, One.PublishFormat.pfMHTML, ".mht", stream => {
             using (var reader = new BinaryReader(stream))
             {
                 var raw = reader.ReadBytes((int)Math.Min(stream.Length, MaxHeaderBytes));
-                return ReadArchive(Latin1.GetString(raw));
+                Color paper = ReadArchive(Latin1.GetString(raw));
+                return paper.IsEmpty ? (Color?)null : paper;
             }
+        });
+    }
+
+    private static Color? ReadFile(Action<string, One.PublishFormat> publish, One.PublishFormat format,
+        string extension, Func<Stream, Color?> read)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "MoreTabs-paper-" + Guid.NewGuid().ToString("N") + extension);
+        try
+        {
+            publish(path, format);
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 4096, FileOptions.DeleteOnClose))
+                return read(stream);
         }
-        catch (COMException) { return Color.Empty; }
-        catch (UnauthorizedAccessException) { return Color.Empty; }
-        catch (IOException) { return Color.Empty; }
+        catch (COMException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (IOException) { return null; }
         finally
         {
             try { File.Delete(path); }

@@ -1,6 +1,10 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
+using One = Microsoft.Office.Interop.OneNote;
 
 internal static class FloatiePaperExportTests
 {
@@ -39,6 +43,16 @@ internal static class FloatiePaperExportTests
         Check(Color.Empty, single + "<html><head><title>&lt;body bgcolor=red&gt;</title></head><div>" + ignored, "embedded body");
         Check(Color.Empty, "Content-Type: image/png\r\n\r\n" + ignored, "non-HTML content");
         Check(Color.Empty, html + "Content-Disposition: attachment\r\n\r\n" + ignored, "attachment");
+        var paths = new List<string>();
+        var formats = new List<One.PublishFormat>();
+        Color? recovered = FloatiePaperExport.Read((file, format) => {
+            paths.Add(file);
+            formats.Add(format);
+            File.WriteAllText(file, format == One.PublishFormat.pfOneNote ? "Incomplete native export" : first, Encoding.ASCII);
+        });
+        if (!recovered.HasValue || recovered.Value.ToArgb() != Color.LimeGreen.ToArgb() ||
+            !formats.SequenceEqual(new[] { One.PublishFormat.pfOneNote, One.PublishFormat.pfMHTML }) ||
+            paths.Any(File.Exists)) throw new InvalidOperationException("An unsupported native export lost the web archive fallback or left a temporary file.");
         Console.WriteLine("PASS OneNote MHTML paper: document-only colors, MIME roots, transfer encodings and theme fallback.");
     }
 

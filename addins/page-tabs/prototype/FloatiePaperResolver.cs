@@ -7,13 +7,14 @@ internal sealed class FloatiePaperResolver
 {
     private readonly Func<string> currentPage;
     private readonly Func<Color> canvas;
-    private readonly Func<string, Color> exportPaper;
+    // null means unavailable; Color.Empty means the native page declared automatic paper.
+    private readonly Func<string, Color?> exportPaper;
     private readonly Func<int> ticks;
-    private readonly Dictionary<string, string> exportMisses = new Dictionary<string, string>(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> automaticPages = new Dictionary<string, string>(StringComparer.Ordinal);
     private string neutralPage, neutralRevision;
     private int neutralSince;
 
-    internal FloatiePaperResolver(Func<string> currentPage, Func<Color> canvas, Func<string, Color> exportPaper,
+    internal FloatiePaperResolver(Func<string> currentPage, Func<Color> canvas, Func<string, Color?> exportPaper,
         Func<int> ticks = null)
     {
         this.currentPage = currentPage;
@@ -30,7 +31,8 @@ internal sealed class FloatiePaperResolver
             var sample = canvas();
             if (sample.IsEmpty) return;
             var stamp = revision();
-            if (currentPage() == liveId) AcceptCanvas(reference, liveId, stamp, sample, save);
+            Color paper;
+            if (currentPage() == liveId && TryCanvas(reference, liveId, stamp, sample, out paper)) save(paper, stamp);
         }
         catch (COMException) { } // OneNote can close or switch pages during observation.
     }
@@ -43,6 +45,7 @@ internal sealed class FloatiePaperResolver
             return declared;
         }
         string id = reference.Id;
+        Color saved = reference.PaperColor;
         try
         {
             if (currentPage() == id)
@@ -50,37 +53,57 @@ internal sealed class FloatiePaperResolver
                 var sample = canvas();
                 if (!sample.IsEmpty && currentPage() == id)
                 {
-                    Color paper = AcceptCanvas(reference, id, revision, sample, save);
-                    return paper.IsEmpty ? declared : paper;
+                    Color paper;
+                    if (!TryCanvas(reference, id, revision, sample, out paper)) return saved;
+                    if (!paper.IsEmpty)
+                    {
+                        save(paper, revision);
+                        return paper;
+                    }
+                    // Check the native setting before persisting a neutral sample. An
+                    // explicitly white page and automatic paper can paint the same pixels.
+                    saved = Color.Empty;
                 }
             }
         }
         catch (COMException) { }
 
-        // A general edit changes lastModifiedTime even when paper hasn't changed. An export
-        // that supplies a color can update the saved observation. An omission cannot erase it.
-        Color saved = reference.PaperColor;
-        if (!saved.IsEmpty && revision == reference.PaperRevision) return saved;
+        // A persisted color is reusable for the same known page revision. An empty
+        // revision gives no assurance that the color is still current.
         string previous;
-        if (String.IsNullOrEmpty(revision) || !exportMisses.TryGetValue(id, out previous) || previous != revision)
+        if (!String.IsNullOrEmpty(revision))
         {
-            Color exported = exportPaper(id);
-            if (!exported.IsEmpty)
+            if (!saved.IsEmpty && revision == reference.PaperRevision) return saved;
+            if (saved.IsEmpty && automaticPages.TryGetValue(id, out previous) && previous == revision)
             {
-                save(exported, revision);
-                return exported;
+                if (!reference.PaperColor.IsEmpty) save(Color.Empty, revision);
+                return Color.Empty;
             }
-            if (exportMisses.Count >= 128) exportMisses.Clear();
-            exportMisses[id] = revision;
         }
+        Color? exported = exportPaper(id);
+        if (exported.HasValue)
+        {
+            if (exported.Value.IsEmpty && !String.IsNullOrEmpty(revision))
+            {
+                if (automaticPages.Count >= 128) automaticPages.Clear();
+                automaticPages[id] = revision;
+            }
+            else automaticPages.Remove(id);
+            save(exported.Value, revision);
+            return exported.Value;
+        }
+        // A transient export failure is retryable on the next click, even if
+        // OneNote kept the same revision. A text-only edit may still have the old paper.
+        if (saved.IsEmpty && !reference.PaperColor.IsEmpty) save(Color.Empty, revision);
         return saved.IsEmpty ? declared : saved;
     }
 
-    private Color AcceptCanvas(SavedPage reference, string id, string revision, Color sample, Action<Color, string> save)
+    private bool TryCanvas(SavedPage reference, string id, string revision, Color sample, out Color paper)
     {
         int rgb = sample.ToArgb();
         bool neutral = rgb == SystemColors.Window.ToArgb() || rgb == Color.White.ToArgb() ||
             rgb == Color.Black.ToArgb() || rgb == Color.FromArgb(32, 31, 30).ToArgb();
+        paper = neutral ? Color.Empty : sample;
         if (neutral && !reference.PaperColor.IsEmpty)
         {
             // A newly displayed canvas can briefly paint the Office background. Confirm a
@@ -90,13 +113,11 @@ internal sealed class FloatiePaperResolver
                 neutralPage = id;
                 neutralRevision = revision;
                 neutralSince = ticks();
-                return reference.PaperColor;
+                return false;
             }
-            if (unchecked((uint)(ticks() - neutralSince)) < 650) return reference.PaperColor;
+            if (unchecked((uint)(ticks() - neutralSince)) < 650) return false;
         }
         neutralPage = null;
-        Color paper = neutral ? Color.Empty : sample;
-        save(paper, revision);
-        return paper;
+        return true;
     }
 }

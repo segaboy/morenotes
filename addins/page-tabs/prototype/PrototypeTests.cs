@@ -2329,6 +2329,19 @@ internal static class PrototypeTests
                     Check((string)xml.Attribute("ID") == pages[1] && xml.Elements(ns + "Title").Descendants(ns + "T")
                         .Any(t => t.Value.Contains("Schedule")) && source.Current == pages[0],
                         "Reading a Floatie must return the other fixture page's title and keep the current editor page.");
+                    if (!handsOn)
+                    {
+                        var settings = xml.Element(ns + "PageSettings");
+                        if (settings == null) xml.AddFirst(settings = new XElement(ns + "PageSettings"));
+                        settings.SetAttributeValue("color", "#35C75B");
+                        source.App.UpdatePageContent(xml.ToString(), DateTime.MinValue, One.XMLSchema.xs2013, false);
+                        Color? paper = FloatiePaperExport.Read((file, format) => {
+                            Check(format == One.PublishFormat.pfOneNote, "Could not read native paper from OneNote's page export.");
+                            source.App.Publish(reference.Id, file, format);
+                        });
+                        Check(paper.HasValue && paper.Value.ToArgb() == Color.FromArgb(0x35, 0xC7, 0x5B).ToArgb() &&
+                            source.Current == pages[0], "The inactive fixture page lost its authored paper or changed the editor.");
+                    }
                     Console.WriteLine("PASS live OneNote Floatie read from an inactive disposable page without navigation.");
                 }
                 Check(source.Window.CurrentNotebookId == books[i == 2 ? 1 : 0], "Notebook mismatch.");

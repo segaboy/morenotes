@@ -21,6 +21,7 @@ internal static class FloatieTests
     {
         NativePaperTests.Run();
         FloatiePaperExportTests.Run();
+        FloatieOneStoreTests.Run();
         CheckPaperResolver();
         CheckAnchorLimits();
         CheckPageColors();
@@ -48,7 +49,8 @@ internal static class FloatieTests
         string current = other, lastExport = null;
         int samples = 0, exports = 0, now = 0;
         bool switchDuringSample = false;
-        Color canvas = Color.LimeGreen, exported = Color.SkyBlue;
+        Color canvas = Color.LimeGreen;
+        Color? exported = Color.SkyBlue;
         var resolver = new FloatiePaperResolver(() => current, delegate {
             samples++;
             if (switchDuringSample) current = other;
@@ -63,13 +65,13 @@ internal static class FloatieTests
         current = other;
         Check(resolver.Read(reference(), "r1", Color.Empty, save) == canvas && samples == 1 && exports == 1,
             "An inactive reference did not reuse its own observed green paper at the same revision.");
-        exported = Color.Empty;
+        exported = null;
         Check(resolver.Read(reference(), "r2", Color.Empty, save) == canvas &&
-            resolver.Read(reference(), "r2", Color.White, save) == canvas && exports == 2 && samples == 1,
-            "A missing paper projection after a text edit must retain the observed color without re-exporting.");
+            resolver.Read(reference(), "r2", Color.White, save) == canvas && exports == 3 && samples == 1,
+            "An unavailable export after a text edit must retain the observed color and remain retryable.");
         exported = Color.SkyBlue;
         Check(resolver.Read(reference(), "r3", Color.Empty, save) == exported && reference().PaperColor == exported &&
-            reference().PaperRevision == "r3" && exports == 3, "An updated export did not replace the saved observation.");
+            reference().PaperRevision == "r3" && exports == 4, "An updated export did not replace the saved observation.");
 
         // Both observation paths may outlive the editor selection while OneNote processes messages.
         current = id;
@@ -78,10 +80,10 @@ internal static class FloatieTests
         Check(reference().PaperColor == exported && reference().PaperRevision == "r3",
             "A page switch during observation cached another page's color.");
         current = id;
-        Check(resolver.Read(reference(), "r4", Color.Empty, save) == exported && current == other && exports == 4,
+        Check(resolver.Read(reference(), "r4", Color.Empty, save) == exported && current == other && exports == 5,
             "A page switch during a Floatie read leaked the editor color into the reference.");
 
-        exported = Color.Empty;
+        exported = null;
         switchDuringSample = false;
         // OneNote can issue a different runtime ID for the same saved hyperlink.
         current = "live-alias";
@@ -103,6 +105,24 @@ internal static class FloatieTests
         Check(resolver.Read(reference(), "r7", Color.Coral, save) == Color.Coral &&
             reference().PaperColor == Color.Coral && reference().PaperRevision == "r7",
             "An authored paper color did not replace the saved color of the page.");
+        exported = Color.Empty;
+        int beforeReset = exports;
+        Check(resolver.Read(reference(), "r8", Color.White, save).IsEmpty && reference().PaperColor.IsEmpty &&
+            resolver.Read(reference(), "r8", Color.White, save).IsEmpty && exports == beforeReset + 1,
+            "A verified native automatic setting must clear a previous custom paper and follow Office.");
+        exported = null;
+        Check(resolver.Read(reference(), "r9", Color.Empty, save).IsEmpty, "An unready export invented a paper color.");
+        exported = Color.Green;
+        Check(resolver.Read(reference(), "r9", Color.Empty, save) == Color.Green, "An unavailable native export blocked a later read of the same revision.");
+        current = id;
+        canvas = Color.White;
+        exported = Color.Orchid;
+        var writes = new List<Color>();
+        Action<Color, string> record = (color, stamp) => { writes.Add(color); save(color, stamp); };
+        resolver.Read(reference(), "r10", Color.White, record);
+        now += 1000;
+        Check(resolver.Read(reference(), "r10", Color.White, record) == Color.Orchid &&
+            writes.SequenceEqual(new[] { Color.Orchid }), "A neutral canvas erased the saved color before verifying the native paper.");
         Console.WriteLine("PASS page-specific Floatie paper observations, revision changes, editor switches and return to automatic.");
     }
 
@@ -459,14 +479,24 @@ internal static class FloatieTests
         const string editedAt = "2024-06-13T08:00:00.000Z";
         var green = Color.FromArgb(50, 205, 50);
         int samples = 0, exports = 0;
-        var resolver = new FloatiePaperResolver(() => source.Current,
-            () => { samples++; return restored ? Color.Magenta : green; },
-            pageId => { exports++; Check(pageId == id, "The wrong Floatie was exported."); return Color.Empty; });
+        var published = new List<string>();
+        var resolver = new FloatiePaperResolver(() => source.Current, () => { samples++; return Color.Magenta; },
+            pageId => {
+                exports++;
+                Check(pageId == id, "The wrong Floatie was exported.");
+                if (restored) return null; // A later unavailable export must preserve learned paper.
+                return FloatiePaperExport.Read((file, format) => {
+                    published.Add(file);
+                    Check(format == Microsoft.Office.Interop.OneNote.PublishFormat.pfOneNote && !File.Exists(file),
+                        "A fresh Floatie must request its native page at a new path.");
+                    File.WriteAllBytes(file, FloatieOneStoreTests.PageExport(green));
+                });
+            });
         source.FloatiePaper = resolver.Read;
         try
         {
-            if (!restored) source.Navigate(id);
-            else Check(source.Current != id, "The cold-start test requires an unrelated active page.");
+            Check(original != id && (restored || new SessionStore(path).Read().Floaties.Single(p => p.Id == id).PaperColor.IsEmpty),
+                "The first click requires uncached paper with an unrelated page in the editor.");
             var xml = XElement.Parse(PageXml(false, restored ? "automatic" : "#FFFFFF"));
             xml.SetAttributeValue("lastModifiedTime", restored ? editedAt : observedAt);
             if (restored) xml.Descendants(xml.Name.Namespace + "T").First().Value = "An edit to the text only.";
@@ -479,16 +509,16 @@ internal static class FloatieTests
             }
             var saved = new SessionStore(path).Read().Floaties.Single(page => page.Id == id);
             Check(saved.PaperColor.ToArgb() == green.ToArgb() && saved.PaperRevision == observedAt &&
-                (restored ? samples == 0 && exports == 1 && source.Current == original : samples == 1 && exports == 0),
-                "The active canvas color must survive a cold restart and text edit when the inactive page omits its paper.");
+                samples == 0 && exports == 1 && source.Current == original && published.All(file => !File.Exists(file)),
+                "A never-visited reference must read and save its own paper on the first click without changing the editor.");
         }
         finally
         {
             source.FloatiePaper = null;
             source.FloatieXml = originalXml;
-            if (!restored) source.Navigate(original);
         }
-        if (restored) Console.WriteLine("PASS cold-start Floatie renders saved green paper and pointer after an unrelated edit.");
+        Console.WriteLine(restored ? "PASS cold-start Floatie renders saved green paper and pointer after an unrelated edit." :
+            "PASS first Floatie click renders green paper and pointer from its native export with another page active.");
     }
 
     private static void CheckCallout(FloatieViewer viewer, Rectangle anchor, bool bottom, Color paper)
