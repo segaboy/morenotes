@@ -41,7 +41,16 @@ internal sealed class BookmarkButton : StripMenuButton
 
 internal sealed class GroupListButton : StripMenuButton
 {
+    internal PageTabButton FrontTab { get; private set; }
     private Color lastFace;
+    internal void SetFrontTab(PageTabButton page)
+    {
+        if (FrontTab == page) return;
+        if (FrontTab != null && !FrontTab.IsDisposed) FrontTab.Invalidate();
+        FrontTab = page;
+        if (page != null) page.Invalidate();
+        Invalidate();
+    }
     protected override Point DropDownLocation
     {
         get
@@ -57,13 +66,13 @@ internal sealed class GroupListButton : StripMenuButton
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        var group = (NotebookTabLabel)Tag;
-        var palette = Owner.Renderer as TabRenderer;
-        if (group == null || !group.Visible || palette == null) return;
+        var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
+        if (FrontTab == null || palette == null) return;
         Color face = palette.Background(this);
         if (face == lastFace) return;
         lastFace = face;
-        group.Invalidate();
+        // Hover and press also change the sliver visible behind the front page's curved edge.
+        FrontTab.Invalidate();
     }
 
     internal GroupListButton()
@@ -350,22 +359,12 @@ internal sealed class NotebookTabLabel : Label
     }
     internal void PaintBand(Graphics graphics, int height, int patternTop)
     {
-        if (GroupFill.IsEmpty && Animation == null && ListButton == null) return;
+        if (GroupFill.IsEmpty && Animation == null) return;
         var saved = graphics.Save();
         using (var shape = TabRenderer.TabOutline(Width, height, cornerRadius, Parent.Dock == DockStyle.Top))
         {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            if (ListButton != null && ListButton.Owner != null)
-            {
-                int split = ListButton.Bounds.Left - Left;
-                var clip = graphics.Save();
-                graphics.SetClip(new Rectangle(split, 0, ListButton.Width, height), CombineMode.Intersect);
-                var palette = (TabRenderer)ListButton.Owner.Renderer;
-                using (var face = new SolidBrush(palette.Background(ListButton))) graphics.FillPath(face, shape);
-                graphics.Restore(clip);
-                graphics.SetClip(new Rectangle(0, 0, Math.Max(0, split), height), CombineMode.Intersect);
-            }
             if (!GroupFill.IsEmpty)
                 using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
             graphics.SetClip(shape, CombineMode.Intersect);
@@ -374,28 +373,6 @@ internal sealed class NotebookTabLabel : Label
                 PaintEffect(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
         }
         graphics.Restore(saved);
-    }
-    internal bool InListButton(Point point)
-    {
-        return ListButton != null && ClientRectangle.Contains(point) && point.X + Left >= ListButton.Bounds.Left;
-    }
-    internal bool ListHovered { get; private set; }
-    private void SetListHover(bool hover)
-    {
-        if (ListHovered == hover) return;
-        ListHovered = hover;
-        if (ListButton != null) ListButton.Invalidate();
-        Invalidate();
-    }
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        base.OnMouseMove(e);
-        SetListHover(InListButton(e.Location));
-    }
-    protected override void OnMouseLeave(EventArgs e)
-    {
-        base.OnMouseLeave(e);
-        SetListHover(false);
     }
     internal void PaintEffect(Graphics graphics, Rectangle area, Point origin)
     {
@@ -459,9 +436,8 @@ internal sealed class NotebookTabLabel : Label
         int bandLeft = Math.Max(0, left - endPadding - buttonSpace);
         // The menu font leaves more space above its visible glyphs than below them.
         int inset = cornerRadius + left - bandLeft;
-        int bandRight = ListButton == null ? right + endPadding : ListButton.Bounds.Right;
-        Padding = new Padding(inset, 0, cornerRadius + bandRight - right, 2 * HostChrome.Px(1, dpi));
-        Bounds = Rectangle.FromLTRB(bandLeft, 0, bandRight, height);
+        Padding = new Padding(inset, 0, cornerRadius + endPadding, 2 * HostChrome.Px(1, dpi));
+        Bounds = Rectangle.FromLTRB(bandLeft, 0, right + endPadding, height);
     }
 }
 
@@ -491,7 +467,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         }
     }
     internal static int CornerRadius(uint dpi) { return HostChrome.Px(8, dpi); }
-    internal static GraphicsPath TabOutline(int width, int height, int radius, bool bottomDock)
+    internal static GraphicsPath TabOutline(int width, int height, int radius, bool bottomDock, bool roundLeft = true)
     {
         var shape = new GraphicsPath();
         int diameter = Math.Min(2 * radius, Math.Min(width, 2 * height));
@@ -501,7 +477,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         int turn = bottomDock ? -90 : 90;
         shape.AddLine(0, flat, width, flat);
         shape.AddArc(width - diameter, arcTop, diameter, diameter, 0, turn);
-        shape.AddArc(0, arcTop, diameter, diameter, turn, turn);
+        if (roundLeft) shape.AddArc(0, arcTop, diameter, diameter, turn, turn);
+        else shape.AddLine(0, bottomDock ? 0 : height, 0, flat);
         shape.CloseFigure();
         return shape;
     }
@@ -588,7 +565,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             var bands = group.BandColors;
             var band = bands == null ? group.GroupFill : bands[bands.Length - 1];
             var face = GroupButtonFill(band);
-            return item.Pressed ? Blend(face, Color.Black, 12) : item.Selected || group.ListHovered ? Blend(face, Color.White, 10) : face;
+            return item.Pressed ? Blend(face, Color.Black, 12) : item.Selected ? Blend(face, Color.White, 10) : face;
         }
         var button = item as ToolStripButton;
         if (item.Pressed || (button != null && button.Checked)) return Active;
@@ -791,48 +768,69 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 w = both.Width;
             }
             bool bottom = strip != null && strip.AtBottom;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var shape = TabOutline(w, h, CornerRadius(Dpi), bottom))
-            using (var fill = new SolidBrush(Background(e.Item)))
+            if (page != null && strip != null && page.Group != null)
             {
-                if (shape.PointCount == 0) return;
-                if ((page != null || sharedTools) && !contrast)
+                var list = page.Group.ListButton;
+                if (list != null && list.FrontTab == page && list.Available && list.Bounds.Left == page.Bounds.Right)
+                    PaintListTab(e.Graphics, list, w, bottom);
+            }
+            Color face = Background(e.Item);
+            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? Tab : page != null ? face : Color.Empty);
+            if (page != null)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.None;
+                int stripe = HostChrome.Px(3, Dpi);
+                using (var marker = new SolidBrush(MarkerFor(page)))
+                    e.Graphics.FillRectangle(marker, 0, bottom ? h - stripe : 0, w, stripe);
+                if (ShowThemeIcon(page))
                 {
-                    int edge = HostChrome.Px(1, Dpi);
-                    e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-                    using (var border = new SolidBrush(Blend(sharedTools ? Tab : fill.Color, Color.Black, 25)))
-                        e.Graphics.FillPath(border, shape);
-                    var saved = e.Graphics.Save();
-                    e.Graphics.TranslateTransform(edge, edge);
-                    using (var body = TabOutline(w - 2 * edge, h - 2 * edge, CornerRadius(Dpi) - edge, bottom))
-                        e.Graphics.FillPath(fill, body);
-                    e.Graphics.Restore(saved);
-                }
-                else e.Graphics.FillPath(fill, shape);
-                if (contrast)
-                    using (var border = new Pen(Ink) { Alignment = PenAlignment.Inset }) e.Graphics.DrawPath(border, shape);
-                if (page != null)
-                {
-                    e.Graphics.SmoothingMode = SmoothingMode.None;
-                    int stripe = HostChrome.Px(3, Dpi);
-                    using (var marker = new SolidBrush(MarkerFor(page)))
-                        e.Graphics.FillRectangle(marker, 0, bottom ? h - stripe : 0, w, stripe);
-                    if (ShowThemeIcon(page))
+                    if (sprites != null)
                     {
-                        if (sprites != null)
-                        {
-                            var icon = sprites.Icon;
-                            int iconHeight = HostChrome.Px(icon.Height, Dpi);
-                            ThemeSprites.Draw(e.Graphics, icon, new Rectangle(HostChrome.Px(3, Dpi),
-                                (page.Height - iconHeight) / 2, HostChrome.Px(icon.Width, Dpi), iconHeight));
-                        }
-                        else FallPalette.DrawLeaf(e.Graphics, HostChrome.Px(12, Dpi), page.Height / 2f,
-                            Dpi / 96f, 0, contrast ? SystemColors.HighlightText : ActiveMarker);
+                        var icon = sprites.Icon;
+                        int iconHeight = HostChrome.Px(icon.Height, Dpi);
+                        ThemeSprites.Draw(e.Graphics, icon, new Rectangle(HostChrome.Px(3, Dpi),
+                            (page.Height - iconHeight) / 2, HostChrome.Px(icon.Width, Dpi), iconHeight));
                     }
+                    else FallPalette.DrawLeaf(e.Graphics, HostChrome.Px(12, Dpi), page.Height / 2f,
+                        Dpi / 96f, 0, contrast ? SystemColors.HighlightText : ActiveMarker);
                 }
             }
         }
         finally { e.Graphics.Restore(state); }
+    }
+    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase)
+    {
+        int radius = CornerRadius(Dpi);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var shape = TabOutline(width, height, radius, bottom, roundLeft))
+        using (var fill = new SolidBrush(face))
+        {
+            if (shape.PointCount == 0) return;
+            if (!borderBase.IsEmpty && !contrast)
+            {
+                int edge = HostChrome.Px(1, Dpi);
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                using (var border = new SolidBrush(Blend(borderBase, Color.Black, 25))) g.FillPath(border, shape);
+                var saved = g.Save();
+                g.TranslateTransform(edge, edge);
+                using (var body = TabOutline(width - 2 * edge, height - 2 * edge, radius - edge, bottom, roundLeft))
+                    g.FillPath(fill, body);
+                g.Restore(saved);
+            }
+            else g.FillPath(fill, shape);
+            if (contrast)
+                using (var border = new Pen(Ink) { Alignment = PenAlignment.Inset }) g.DrawPath(border, shape);
+        }
+    }
+    private void PaintListTab(Graphics g, GroupListButton list, int seam, bool bottom)
+    {
+        // Both items draw their own slice of this tab. Their mouse targets meet at the seam.
+        int overlap = list.FrontTab == null ? 0 : CornerRadius(Dpi);
+        Color face = Background(list);
+        var saved = g.Save();
+        g.TranslateTransform(seam - overlap, 0);
+        PaintTabFace(g, list.Width + overlap, list.Height, bottom, false, face, face);
+        g.Restore(saved);
     }
     private void PaintCommand(ToolStripItemRenderEventArgs e)
     {
@@ -844,18 +842,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e)
     {
         if (!(e.Item is StripMenuButton)) { PaintCommand(e); return; }
-        if (e.Item is GroupListButton && ((NotebookTabLabel)e.Item.Tag).Visible)
+        var strip = e.ToolStrip as PageStrip;
+        var list = e.Item as GroupListButton;
+        if (list != null)
         {
-            // The rounded outer corner is on the caption row. This half has square edges.
-            using (var face = new SolidBrush(Background(e.Item)))
-                e.Graphics.FillRectangle(face, new Rectangle(Point.Empty, e.Item.Size));
+            PaintListTab(e.Graphics, list, 0, strip != null && strip.AtBottom);
             DrawToolIcon(e, ToolIcon.GroupList);
             return;
         }
         PaintTab(e, null);
-        var strip = e.ToolStrip as PageStrip;
         if (strip != null && e.Item == strip.MoreTabs) return;
-        if (e.Item is GroupListButton) { DrawToolIcon(e, ToolIcon.GroupList); return; }
         if (e.Item is PagePicker) { DrawToolIcon(e, ToolIcon.NewTab); return; }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
         float cy = e.Item.Height / 2f;

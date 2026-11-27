@@ -14,6 +14,11 @@ internal static class AppearanceTests
 
     internal static void Controlled(PageStrip strip, NativeLayout layout, Rectangle slot)
     {
+        var frame = (Form)Control.FromHandle(layout.Frame);
+        Size originalFrameSize = frame.ClientSize;
+        // The real hit targets at 200% scaling must fit inside the synthetic native frame.
+        frame.ClientSize = new Size(Math.Max(originalFrameSize.Width, strip.Host.Left + HostChrome.Px(950, 192)),
+            Math.Max(originalFrameSize.Height, strip.Host.Top + HostChrome.StripHeight(192, true, strip.AtBottom)));
         var custom = Color.FromArgb(255, 0, 0);
         var customDark = SectionPalette.Native(custom, true);
         Check(customDark.R >= 63 && customDark.R <= 64 && customDark.G == 0 && customDark.B == 0 &&
@@ -112,6 +117,7 @@ internal static class AppearanceTests
                 if (dpi == 96 && !contrast) CheckEffectRendering(strip, original);
                 CheckGroupListAppearance(strip, original);
             }
+        frame.ClientSize = originalFrameSize;
         TogglePin(strip, schedule, false);
         Check(labels.SequenceEqual(strip.Items.OfType<PageTabButton>().Select(t => t.Text)),
             "Unpinning changed the relative order of the regular tabs.");
@@ -133,18 +139,20 @@ internal static class AppearanceTests
     private static void CheckGroupListAppearance(PageStrip strip, PageTabButton active)
     {
         var label = active.Group;
+        int regularRightInset = label.Padding.Right;
         var command = strip.TabMenuFor((SavedTab)active.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs");
         command.PerformClick();
         var list = label.ListButton;
-        Check(active.Available && active.Width > 0 && list.Available && active.Bounds.Top == 0 && list.Bounds.Top == 0 &&
-            list.Bounds.Bottom == strip.Height && list.Bounds.Right == label.Right &&
-            list.Bounds.Left == active.Bounds.Right + active.Margin.Right + list.Margin.Left,
-            "The list column must meet the right edge of the group and fill the tab row.");
+        Check(active.Available && list.Available && list.Bounds.Top == active.Bounds.Top && list.Bounds.Bottom == active.Bounds.Bottom &&
+            list.Bounds.Left == active.Bounds.Right && list.Width >= HostChrome.Px(16, label.Dpi) && list.Width <= HostChrome.Px(24, label.Dpi) &&
+            list.Bounds.Right <= label.Right && label.Right - list.Bounds.Right <= regularRightInset &&
+            strip.GetItemAt(new Point(list.Bounds.Left + list.Width / 2, list.Bounds.Top + list.Height / 2)) == list,
+            "The compact list tab must fit its icon at the trailing edge of the visible page tab.");
         CheckListButtonFill(label, label.GroupFill);
-        CheckCollapsedCaptionAlignment(strip, label);
-        var alignment = label.TextAlign;
-        PrototypeTests.ClickCaption(label, location: new Point(label.Width - list.Width / 2, label.Height / 2));
-        Check(list.DropDown.Visible && label.TextAlign == alignment, "The caption half of the list button must open its menu.");
+        CheckCollapsedCaptionAlignment(strip, label, regularRightInset);
+        // Check the immediate result of the click before queued focus changes can dismiss the offscreen fixture's menu.
+        PrototypeTests.LeftClickItem(list, processEvents: false);
+        Check(list.DropDown.Visible, "Clicking the group-list icon must open the pages menu.");
         try
         {
             var row = list.DropDownItems.OfType<PageMenuRow>().Single(r => r.Checked);
@@ -169,12 +177,12 @@ internal static class AppearanceTests
         }
     }
 
-    private static void CheckCollapsedCaptionAlignment(PageStrip strip, NotebookTabLabel group)
+    private static void CheckCollapsedCaptionAlignment(PageStrip strip, NotebookTabLabel group, int regularRightInset)
     {
         int left = group.Buttons.Right - strip.Left - group.Left;
-        int right = group.ListButton.Bounds.Left - group.Left;
-        Check(group.Padding.Left - left == right - (group.Width - group.Padding.Right),
-            "Caption insets must match at the inner edges of the toolbox and list.");
+        int right = group.Width;
+        Check((group.GroupFill.IsEmpty || group.Padding.Right == group.Padding.Left - left) && group.Padding.Right == regularRightInset &&
+            group.Padding.Right < group.ListButton.Width, "The freed caption space must use the same inset at either edge.");
         for (int i = 0; i < 3; i++)
         {
             using (var caption = new Bitmap(group.Width, group.Height))
@@ -195,13 +203,20 @@ internal static class AppearanceTests
                             last = Math.Max(last, x);
                         }
                 int gapLeft = first - left, gapRight = right - last - 1;
-                int inset = group.Padding.Left - left, tolerance = HostChrome.Px(3, group.Dpi);
-                Check(first <= last && (group.TextAlign == ContentAlignment.MiddleCenter ? Math.Abs(gapLeft - gapRight) <= tolerance :
+                int inset = group.TextAlign == ContentAlignment.MiddleRight ? group.Padding.Right : group.Padding.Left - left;
+                int tolerance = HostChrome.Px(3, group.Dpi);
+                Check(first <= last && (group.TextAlign == ContentAlignment.MiddleCenter ?
+                    Math.Abs((gapLeft - (group.Padding.Left - left)) - (gapRight - group.Padding.Right)) <= tolerance :
                     Math.Abs((group.TextAlign == ContentAlignment.MiddleRight ? gapRight : gapLeft) - inset) <= tolerance),
                     "Caption " + group.Text + " at " + group.TextAlign + " and " + group.Dpi + " DPI: expected inset " +
                     inset + ", ink gaps " + gapLeft + " and " + gapRight + ", span " + (right - left) + ".");
             }
-            PrototypeTests.ClickCaption(group, location: new Point((left + right) / 2, group.Height / 2));
+            var oldAlignment = group.TextAlign;
+            PrototypeTests.ClickCaption(group, location: new Point(group.ListButton.Bounds.Left - group.Left + group.ListButton.Width / 2,
+                group.Height / 2));
+            Check(group.TextAlign != oldAlignment && !group.ListButton.DropDown.Visible,
+                "Clicking the reclaimed caption space on " + group.Text + " at " + group.Dpi + " DPI should cycle " + oldAlignment +
+                "; observed " + group.TextAlign + ", list open=" + group.ListButton.DropDown.Visible + ", bottom=" + strip.AtBottom + ".");
         }
     }
 
@@ -212,18 +227,31 @@ internal static class AppearanceTests
         var palette = (TabRenderer)strip.Renderer;
         if (palette.HighContrast) return;
         using (var image = new Bitmap(strip.Width, strip.Height))
-        using (var caption = new Bitmap(group.Width, group.Height))
         {
             strip.DrawToBitmap(image, strip.ClientRectangle);
-            group.DrawToBitmap(caption, group.ClientRectangle);
-            int left = list.Bounds.Left - group.Left, outerY = strip.AtBottom ? 0 : group.Height - 1;
-            int color = palette.GroupButtonFill(expectedBand).ToArgb();
-            Check(image.GetPixel(list.Bounds.Left, 0).ToArgb() == color &&
-                image.GetPixel(list.Bounds.Left, strip.Height - 1).ToArgb() == color &&
-                caption.GetPixel(left, outerY).ToArgb() == color &&
-                caption.GetPixel(group.Width - 1, group.Height / 2).ToArgb() == color &&
-                caption.GetPixel(group.Width - 1, outerY).ToArgb() == palette.Surface.ToArgb(),
-                "The shaded list column must have a straight inner edge and one rounded outer corner.");
+            var page = strip.Items.OfType<PageTabButton>().Single(t => t.Group == group && t.Available);
+            int edge = HostChrome.Px(1, palette.Dpi), radius = TabRenderer.CornerRadius(palette.Dpi);
+            int face = palette.GroupButtonFill(expectedBand).ToArgb();
+            int y = FlatEdgeY(list, !strip.AtBottom, 2 * edge);
+            Check(image.GetPixel(list.Bounds.Left + 2 * edge, y).ToArgb() == face &&
+                image.GetPixel(list.Bounds.Right - radius, y).ToArgb() == face &&
+                image.GetPixel(list.Bounds.Right - 1, FlatEdgeY(list, !strip.AtBottom, 0)).ToArgb() != face,
+                "The group-list tab must have a square leading edge and a rounded trailing corner facing the caption.");
+            bool underPage = false;
+            for (int x = page.Bounds.Right - radius; x < page.Bounds.Right; x++)
+                if (image.GetPixel(x, y).ToArgb() == face) underPage = true;
+            bool multiplePages = strip.Items.OfType<PageTabButton>().Count(t => t.Group == group) > 1;
+            Check(underPage == multiplePages && strip.GetItemAt(new Point(page.Bounds.Right - 1, y)) == page,
+                "The trailing page corner should show the list tab underneath only when the group contains more pages.");
+            if (group.Animation == null)
+                using (var caption = new Bitmap(group.Width, group.Height))
+                using (var g = Graphics.FromImage(caption))
+                {
+                    g.Clear(group.BackColor);
+                    group.PaintBand(g, group.Height, strip.AtBottom ? 0 : group.Height - group.EffectBounds.Height);
+                    Check(caption.GetPixel(group.Width - radius, strip.AtBottom ? group.Height - 1 : 0).ToArgb() == expectedBand.ToArgb(),
+                        "The caption beneath the list icon must carry the notebook band color.");
+                }
         }
     }
 

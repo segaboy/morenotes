@@ -395,14 +395,14 @@ internal static class PrototypeTests
         Check(picker.DropDown.Visible, "Left-clicking the + glyph did not display the page picker.");
         return picker;
     }
-    private static void LeftClickItem(ToolStripItem item)
+    internal static void LeftClickItem(ToolStripItem item, bool processEvents = true)
     {
         var bounds = item.Bounds;
         var point = (IntPtr)(((bounds.Top + bounds.Height / 2) << 16) | (bounds.Left + bounds.Width / 2));
         var handle = item.GetCurrentParent().Handle;
         SendMessage(handle, 0x0201, (IntPtr)1, point);
         SendMessage(handle, 0x0202, IntPtr.Zero, point);
-        Application.DoEvents();
+        if (processEvents) Application.DoEvents();
     }
 
     internal static void ClickCaption(NotebookTabLabel label, bool right = false, Point? location = null)
@@ -589,7 +589,7 @@ internal static class PrototypeTests
             string expected = reopen ? "duplicate" : "a/1";
             var visible = strip.Items.OfType<PageTabButton>().Where(t => t.Available).Select(t => ((SavedTab)t.Tag).Key);
             Check(atlas.Collapsed && atlas.ListButton.Available && atlas.Visible && !strip.MoreTabs.Available &&
-                face().Bounds.Right + face().Margin.Right + atlas.ListButton.Margin.Left == atlas.ListButton.Bounds.Left &&
+                face().Bounds.Right == atlas.ListButton.Bounds.Left &&
                 label("Tools").Collapse == null && label("Pinned").Collapse.Visible && strip.ActiveTabKey == pages.Current &&
                 store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Collapsing changed a tab, misplaced the list, or affected another group.");
             Check(((SavedTab)face().Tag).Key == expected && visible.SequenceEqual(reopen ? new[] {"pinned", "b/1", expected} :
@@ -694,7 +694,7 @@ internal static class PrototypeTests
                 saved.GroupEffects.Count == 1, "The RoboCop theme and the Pinned group's visor must persist independently.");
             Func<PageTabButton> face = () => strip.Items.OfType<PageTabButton>().Single(t => t.Group == pinned && t.Available);
             Check(pinned.Pin == null && pinned.Collapsed && pinned.ListButton.Available &&
-                ((SavedTab)face().Tag).Key == (reopen ? "b/2" : "a/1") && face().Bounds.Right <= pinned.ListButton.Bounds.Left,
+                ((SavedTab)face().Tag).Key == (reopen ? "b/2" : "a/1") && face().Bounds.Right == pinned.ListButton.Bounds.Left,
                 "Pinned lost its selected page or separate list.");
             AppearanceTests.CheckListButtonFill(pinned, pinned.GroupFill);
             pinned.ListButton.ShowDropDown();
@@ -773,7 +773,7 @@ internal static class PrototypeTests
             CheckBandColors(combined, blend.Checked);
             blend.PerformClick();
             CheckBandColors(combined, blend.Checked);
-            Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left >= face(combined).Bounds.Right &&
+            Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left == face(combined).Bounds.Right &&
                 combined.ListButton.Bounds.Right <= combined.Right && !strip.MoreTabs.Available &&
                 combined.BandColors.Length == 2 && combined.BandColors[0] != combined.BandColors[1] &&
                 store.Read().LabelAlignment == ContentAlignment.MiddleLeft, "Incorrect combined band, list placement, overflow or alignment.");

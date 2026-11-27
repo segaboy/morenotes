@@ -29,7 +29,6 @@ internal sealed class GroupDrag : IDisposable
             if (e.Button != MouseButtons.Left) return;
             Cancel();
             SuppressClick = false;
-            if (label.InListButton(e.Location)) return;
             source = label;
             var p = label.PointToScreen(e.Location);
             Size drag = SystemInformation.DragSize;
