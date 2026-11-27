@@ -326,7 +326,10 @@ internal static class SavedSessionTests
             {
                 case "save":
                     source.Navigate("a2"); strip.ClickKeepCurrent();
-                    AppearanceTests.TogglePin(strip, strip.Items.OfType<PageTabButton>().Single(t => t.Checked), true);
+                    Check(PageMenuCommand.Request(frame.Handle, false, true), "Could not dispatch Pin tab from the current page.");
+                    Application.DoEvents();
+                    Check(strip.TabCount == 2 && store.Read().Tabs.Single(t => t.Page.Id == "a2").Pinned,
+                        "The native Pin tab command did not save the current page's existing tab.");
                     source.Navigate("b1"); strip.ClickKeepCurrent(); strip.ClickKeepCurrent();
                     var menu = strip.Items.OfType<BookmarkButton>().Single();
                     menu.ShowDropDown();

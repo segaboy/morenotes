@@ -27,7 +27,7 @@ internal static class PageMenuSetup
         using (var office = user.CreateSubKey(OfficeKey))
         {
             office.SetValue("FriendlyName", "MoreTabs page menu");
-            office.SetValue("Description", "Open a OneNote page in a new MoreTabs tab.");
+            office.SetValue("Description", "Open a OneNote page in a new MoreTabs tab or pin it.");
             office.SetValue("CommandLineSafe", 0);
             using (var previous = user.OpenSubKey(ClassKey + @"\LocalServer32"))
             {

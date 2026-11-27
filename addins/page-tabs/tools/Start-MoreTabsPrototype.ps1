@@ -50,6 +50,9 @@ try {
         if ($Mode -notin 'Placement', 'Bind', 'Run', 'Verify', 'HandsOn') { throw 'WindowHandle applies to Placement, Bind, Run, Verify and HandsOn. Use a frame number reported by Measure.' }
         if ($WindowHandle -le 0) { throw 'WindowHandle must be a positive frame number reported by Measure.' }
         & $exe $Mode $WindowHandle
+    } elseif ($Mode -eq 'SelfTest') {
+        $setup = & (Join-Path $PSScriptRoot 'Set-MoreTabsPageMenu.ps1') -Mode Build
+        & $exe $Mode (Join-Path (Split-Path -Parent $setup) 'MoreTabs.PageMenu.dll')
     } else {
         & $exe $Mode
     }

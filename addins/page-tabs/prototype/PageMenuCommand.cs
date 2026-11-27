@@ -11,7 +11,9 @@ internal static class PageMenuCommand
     internal const string HostName = "MoreTabs page menu target";
     internal const string ReceiverName = "MoreTabs page menu receiver v2";
     internal const int CopyData = 0x004A;
-    internal const int OpenFromMenu = 0x8000 + 0x04D5; // WM_APP, handled only by the strip host.
+    internal const int OpenFromMenu = 0x8000 + 0x04D5;
+    internal const int PinFromMenu = 0x8000 + 0x04D6;
+    private const string PinCapability = "MoreNotes.MoreTabs.PageMenu.Pin";
     private const int OpenPage = 0x4D540001;
     private const int MaxChars = 2048;
 
@@ -36,6 +38,16 @@ internal static class PageMenuCommand
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetProp(IntPtr window, string name, IntPtr value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetProp(IntPtr window, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr RemoveProp(IntPtr window, string name);
+
+    // Keep the same receiver name so older helpers loaded in OneNote can still open tabs.
+    internal static void AdvertisePin(IntPtr window, bool available)
+    {
+        if (available) SetProp(window, PinCapability, (IntPtr)1);
+        else RemoveProp(window, PinCapability);
+    }
 
     internal static IntPtr ForegroundEditor()
     {
@@ -46,7 +58,7 @@ internal static class PageMenuCommand
         return owner != IntPtr.Zero && FindWindowEx(owner, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero ? owner : IntPtr.Zero;
     }
 
-    internal static bool Request(IntPtr window, bool pageList)
+    internal static bool Request(IntPtr window, bool pageList, bool pin = false)
     {
         var frame = GetAncestor(window, 2);
         if (frame == IntPtr.Zero) return false;
@@ -54,7 +66,8 @@ internal static class PageMenuCommand
         if (host == IntPtr.Zero || !IsWindowVisible(host) || !IsWindowEnabled(host)) return false;
         // Only updated strips expose this receiver. Never wait on a UI thread that may be calling OneNote.
         var target = FindWindowEx(host, IntPtr.Zero, null, ReceiverName);
-        return target != IntPtr.Zero && PostMessage(target, OpenFromMenu, pageList ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
+        if (target == IntPtr.Zero || (pin && GetProp(target, PinCapability) == IntPtr.Zero)) return false;
+        return PostMessage(target, pin ? PinFromMenu : OpenFromMenu, pageList ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
     }
 
     // Older helpers can stay loaded in OneNote until it restarts and still send an explicit page ID.

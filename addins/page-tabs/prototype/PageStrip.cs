@@ -228,6 +228,7 @@ internal sealed class PageStrip : ToolStrip
     private sealed class MenuRequest
     {
         internal bool PageList;
+        internal bool Pin;
         internal string PageId;
         internal SavedTab Source;
         internal readonly DateTime Deadline = DateTime.UtcNow.AddSeconds(3);
@@ -567,18 +568,25 @@ internal sealed class PageStrip : ToolStrip
         Host.Show();
         if (!attachedLayout.FileRowIsVisible(slot)) attachedLayout.ShowStripWithoutActivating();
     }
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (pages != null) PageMenuCommand.AdvertisePin(Handle, true);
+    }
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        if (pages != null && IsHandleCreated) PageMenuCommand.AdvertisePin(Handle, false);
         ReleaseFocusShortcut();
         base.OnHandleDestroyed(e);
     }
     protected override void WndProc(ref Message message)
     {
-        if (message.Msg == PageMenuCommand.OpenFromMenu && pages != null && message.LParam == IntPtr.Zero &&
+        bool pin = message.Msg == PageMenuCommand.PinFromMenu;
+        if ((message.Msg == PageMenuCommand.OpenFromMenu || pin) && pages != null && message.LParam == IntPtr.Zero &&
             (message.WParam == IntPtr.Zero || message.WParam == (IntPtr)1))
         {
             bool pageList = message.WParam == (IntPtr)1;
-            Perform(delegate { QueueMenuRequest(pageList, null); });
+            Perform(delegate { QueueMenuRequest(pageList, null, pin); });
             return;
         }
         const int wmHotkey = 0x0312;
@@ -1038,7 +1046,7 @@ internal sealed class PageStrip : ToolStrip
         navigationDeadline = DateTime.UtcNow.AddSeconds(5);
         nextCaptionCheck = DateTime.MinValue;
     }
-    private SavedPage NavigateForNewTab(string id)
+    private SavedPage NavigateMenuPage(string id)
     {
         BookmarkLocation location;
         pages.PageLocations(new[] { id }).TryGetValue(id, out location);
@@ -1048,11 +1056,11 @@ internal sealed class PageStrip : ToolStrip
     }
     internal void OpenPageInNewTab(string id)
     {
-        QueueMenuRequest(true, id);
+        QueueMenuRequest(true, id, false);
     }
-    private void QueueMenuRequest(bool pageList, string pageId)
+    private void QueueMenuRequest(bool pageList, string pageId, bool pin)
     {
-        menuRequests.Enqueue(new MenuRequest { PageList = pageList, Source = pageList ? menuSource : null, PageId = pageId });
+        menuRequests.Enqueue(new MenuRequest { PageList = pageList, Pin = pin, Source = pageList ? menuSource : null, PageId = pageId });
         menuSource = null;
         ProcessMenuRequest();
     }
@@ -1080,7 +1088,7 @@ internal sealed class PageStrip : ToolStrip
             {
                 if (request.PageId == null) request.PageId = request.PageList ?
                     pages.SelectedPage(request.Source == null ? null : request.Source.Page.Id) : pages.Current;
-                if (!String.IsNullOrEmpty(request.PageId)) page = NavigateForNewTab(request.PageId);
+                if (!String.IsNullOrEmpty(request.PageId)) page = NavigateMenuPage(request.PageId);
             }
             catch (COMException e)
             {
@@ -1096,27 +1104,31 @@ internal sealed class PageStrip : ToolStrip
                 Console.WriteLine("OneNote page menu: no single page could be identified.");
                 notice.Show("Select a single page in OneNote's page list and try again.", this, 4, Height, 4000);
             }
-            else if (AddOpenedTab(page, request.Source)) Console.WriteLine("OneNote page menu: opened a new tab ({0} tabs).", TabCount);
+            else if (SaveOpenedTab(page, request.Source, pin: request.Pin))
+                Console.WriteLine("OneNote page menu: {0} ({1} tabs).", request.Pin ? "pinned the selected page" : "opened a new tab", TabCount);
             return true;
         }
         finally { openingMenuPage = false; }
     }
-    private bool AddOpenedTab(SavedPage page, SavedTab source = null, string pickerGroup = null)
+    private bool SaveOpenedTab(SavedPage page, SavedTab source = null, string pickerGroup = null, bool pin = false)
     {
-        var tab = new SavedTab(Guid.NewGuid().ToString("N"), page);
+        string key = null;
         try
         {
             ApplyState(store.Change(s => {
+                bool restored = false;
                 if (source != null && source.Key == activeKey && followedFrom != null && followedFrom.Key == source.Key &&
                     followedFrom.Page.Matches(source.Page) && followedTo.Matches(page))
-                    s.UpdateTab(new SavedTab(source.Key, followedTo), source.Page);
-                s.AddOpenedTab(tab, pickerGroup);
+                    restored = s.UpdateTab(new SavedTab(source.Key, followedTo), source.Page);
+                if (pin) return s.PinPage(page, activeKey, out key) || restored;
+                key = Guid.NewGuid().ToString("N");
+                s.AddOpenedTab(new SavedTab(key, page), pickerGroup);
                 return true;
             }));
         }
         catch (System.IO.IOException) { ExplainUnsavedTab(); return false; }
         catch (UnauthorizedAccessException) { ExplainUnsavedTab(); return false; }
-        ExpectNavigation(tab, true);
+        ExpectNavigation(state.Tabs.Find(t => t.Key == key), true);
         RefreshActive();
         return true;
     }
@@ -1125,7 +1137,7 @@ internal sealed class PageStrip : ToolStrip
         activeKey = null;
         pendingTab = null;
         focusPending = false;
-        notice.Show("The page opened, but MoreTabs could not save a new tab.", this, 4, Height, 4000);
+        notice.Show("The page opened, but MoreTabs could not save the tab.", this, 4, Height, 4000);
     }
     private void CreateNote(string sectionId)
     {
@@ -2042,7 +2054,7 @@ internal sealed class PageStrip : ToolStrip
         pendingTab = null;
         focusPending = false;
         if (!NavigateSaved(page)) return false;
-        if (newTab) return AddOpenedTab(page, pickerGroup: pickerGroup);
+        if (newTab) return SaveOpenedTab(page, pickerGroup: pickerGroup);
         ExpectNavigation(target ?? KeepTab(page), false);
         RefreshActive();
         return true;

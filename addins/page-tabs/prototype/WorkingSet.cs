@@ -119,6 +119,16 @@ internal sealed class WorkingSet
         return true;
     }
 
+    internal bool PinPage(SavedPage page, string preferred, out string key)
+    {
+        // Page-menu commands identify a page, even when several independent tabs show it.
+        var pinned = Tabs.Where(t => t.Pinned && page.Matches(t.Page));
+        var existing = pinned.FirstOrDefault(t => t.Key == preferred) ?? pinned.FirstOrDefault();
+        bool changed = KeepTab(page, existing == null ? preferred : existing.Key, out key);
+        changed |= SetPinned(key, true);
+        return RememberGroupSelection(key) || changed;
+    }
+
     internal void AddOpenedTab(SavedTab tab, string pickerGroup)
     {
         Tabs.Add(tab);

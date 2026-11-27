@@ -41,7 +41,13 @@ internal static class Program
     private static int RunOnce(string[] args, bool reconnect, ref IntPtr previousFrame, ref string previousTab)
     {
         string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "measure";
-        if (mode == "selftest") { PrototypeTests.ControlledWindow(); SavedSessionTests.Run(); return 0; }
+        if (mode == "selftest")
+        {
+            if (args.Length > 1) PrototypeTests.CheckNativePageMenu(args[1]);
+            PrototypeTests.ControlledWindow();
+            SavedSessionTests.Run();
+            return 0;
+        }
         if (mode == "sessiontest" && args.Length == 3) { SavedSessionTests.ProcessPhase(Guid.Parse(args[1]), args[2]); return 0; }
         if (mode == "com")
         {

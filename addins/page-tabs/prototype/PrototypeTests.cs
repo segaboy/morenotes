@@ -12,6 +12,32 @@ internal static class PrototypeTests
 {
     internal const string LongSectionName = "Materials & specifications for upcoming workshop projects";
 
+    internal static void CheckNativePageMenu(string dll)
+    {
+        var assembly = System.Reflection.Assembly.LoadFrom(dll);
+        var ribbon = (Microsoft.Office.Core.IRibbonExtensibility)Activator.CreateInstance(assembly.GetType("NativePageMenu", true));
+        var actions = assembly.GetType("IPageMenuActions", true);
+        var root = XElement.Parse(ribbon.GetCustomUI(""));
+        XNamespace ns = "http://schemas.microsoft.com/office/2009/07/customui";
+        var menus = root.Element(ns + "contextMenus").Elements(ns + "contextMenu").ToDictionary(e => (string)e.Attribute("idMso"));
+        Check(menus.Count == 3, "Expected the OneNote page-list, page-area and text menus.");
+        foreach (string context in new[] { "ContextMenuPage", "ContextMenuPageArea", "ContextMenuText" })
+        {
+            var menu = menus[context].Elements().Single();
+            bool pageList = context == "ContextMenuPage";
+            string before = pageList ? "RenamePageOneNote" : context == "ContextMenuText" ? "Cut" : null;
+            Check(menu.Name == ns + "menu" && (string)menu.Attribute("label") == "MoreTabs" &&
+                (string)menu.Attribute("insertBeforeMso") == before, "Missing or misplaced MoreTabs submenu in " + context);
+            var buttons = menu.Elements().ToArray();
+            Check(buttons.All(b => b.Name == ns + "button") && buttons.Select(b => (string)b.Attribute("label")).SequenceEqual(
+                new[] { "Open in new tab", "Pin tab" }), "Incorrect MoreTabs commands in " + context);
+            var callbacks = buttons.Select(b => (string)b.Attribute("onAction")).ToArray();
+            Check(callbacks.SequenceEqual(pageList ? new[] { "OpenInNewTab", "PinTab" } : new[] { "OpenCurrentInNewTab", "PinCurrentTab" }) &&
+                callbacks.All(name => actions.GetMethod(name) != null), "Incorrect COM callbacks in " + context);
+        }
+        Console.WriteLine("PASS compiled OneNote MoreTabs submenus, placement, labels and COM callback bindings.");
+    }
+
     internal static ToolStripMenuItem Option(PageStrip strip, string category, string choice = null)
     {
         var gear = (ToolStripDropDownButton)strip.Items[1];
@@ -334,6 +360,7 @@ internal static class PrototypeTests
                         originalActive.PerformClick();
                         Console.WriteLine("PASS MoreTabs right-click opens the clicked page in an independent focused tab.");
                         CheckPageMenuPreselection(strip, source, moving, frame.Handle);
+                        CheckPageMenuPin(strip, source, moving, frame.Handle);
                         // Exercise the close glyph on a visible duplicate before narrowing to test overflow.
                         strip.Host.Width = 1600;
                         originalActive.PerformClick();
@@ -395,6 +422,56 @@ internal static class PrototypeTests
         foreach (var row in section.Elements()) row.SetAttributeValue("selected", "all");
         Check(NotebookPages.MenuSelection(section, "b", "a") == null, "Multiple selected pages were treated as a single click.");
         Console.WriteLine("PASS page-menu preselection, late input delivery, return to source, pin preservation and ordinary left-click navigation.");
+    }
+
+    private static void CheckPageMenuPin(PageStrip strip, TestPages pages, PageTabButton original, IntPtr frame)
+    {
+        int count = strip.TabCount;
+        var source = (SavedTab)original.Tag;
+        pages.ListSelection = "b/existing";
+        Check(PageMenuCommand.Request(frame, true), "Could not open the page used to test pinning an inactive tab.");
+        Application.DoEvents();
+        var existing = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+        string existingKey = ((SavedTab)existing.Tag).Key;
+        original.PerformClick();
+        // OneNote can show the right-clicked page before it dispatches the menu action.
+        strip.MarkPageMenuGesture(Environment.TickCount);
+        pages.Navigate(pages.ListSelection);
+        strip.RefreshActive();
+        Check(((SavedTab)original.Tag).Page.Id == pages.ListSelection, "Fixture did not reproduce the page list's early navigation.");
+        RequestPagePin(frame, true);
+        Check(strip.TabCount == count + 1 && strip.ActiveTabKey == existingKey && ((SavedTab)existing.Tag).Pinned &&
+            existing.Group.Pinned && ((SavedTab)original.Tag).Page.Id == source.Page.Id && ((SavedTab)original.Tag).Pinned == source.Pinned,
+            "Pinning an inactive page failed to reuse its tab or overwrote the source tab.");
+
+        pages.ListSelection = "b/new-reference";
+        pages.RejectNextMenuNavigation = true;
+        RequestPagePin(frame, true);
+        Check(strip.TabCount == count + 1, "A busy editor acquired a pin before navigation succeeded.");
+        pages.ListSelection = source.Page.Id;
+        Check(strip.ProcessMenuRequest(), "The native Pin tab request was lost while OneNote was busy.");
+        var created = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+        var pinned = (SavedTab)created.Tag;
+        Check(strip.TabCount == count + 2 && pinned.Page.Id == "b/new-reference" && pinned.Pinned && created.Group.Pinned,
+            "Pinning an unopened page failed to create one pinned tab for the original selection.");
+        RequestPagePin(frame, false);
+        Check(strip.TabCount == count + 2 && strip.ActiveTabKey == pinned.Key && ((SavedTab)created.Tag).Pinned,
+            "Repeating Pin tab from the page body duplicated or unpinned the reference.");
+
+        pages.ListSelection = null;
+        RequestPagePin(frame, true);
+        Check(strip.TabCount == count + 2 && strip.ActiveTabKey == pinned.Key,
+            "Pin tab changed the working set for an ambiguous page-list selection.");
+        strip.CloseTab((SavedTab)created.Tag);
+        strip.CloseTab((SavedTab)existing.Tag);
+        original.PerformClick();
+        Console.WriteLine("PASS native Pin tab preserves the source, reuses an existing tab, creates a pinned tab on retry and keeps repeated pins idempotent.");
+    }
+
+    private static void RequestPagePin(IntPtr frame, bool pageList)
+    {
+        Check(PageMenuCommand.Request(frame, pageList, true), "The native Pin tab command could not reach its editor.");
+        Application.DoEvents();
     }
 
     private static PagePicker ClickPicker(PageStrip strip)
