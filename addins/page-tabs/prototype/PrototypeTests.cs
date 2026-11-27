@@ -230,15 +230,17 @@ internal static class PrototypeTests
                         Check(renamed.Length == 2 && renamed.All(label => label.Text == "Atlas") &&
                             renamed[0].Notebook.Id != renamed[1].Notebook.Id && renamed[1].Notebook.Color == Color.Orchid,
                             "Renaming or recoloring a notebook merged distinct notebooks with the same name.");
-                        var beforeRename = strip.Items.OfType<PageTabButton>().Select(t => t.Bounds).ToArray();
+                        var beforeRename = strip.Items.OfType<PageTabButton>().ToArray();
                         source.BookB = new BookmarkNotebook("b", "Workshop projects and reference material", previousBook.Color);
                         foreach (var tab in strip.Items.OfType<PageTabButton>()) tab.NextColorCheck = DateTime.MinValue;
                         strip.RefreshActive();
                         var singlePageCaption = renamed[1];
-                        Check(TextRenderer.MeasureText(singlePageCaption.Text, singlePageCaption.Font).Width > singlePageCaption.Width &&
+                        int requiredNameWidth = TextRenderer.MeasureText(source.BookB.Name, singlePageCaption.Font, Size.Empty,
+                            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+                        Check(requiredNameWidth <= singlePageCaption.Width - singlePageCaption.Padding.Horizontal &&
                             singlePageCaption.AccessibleName == source.BookB.Name && singlePageCaption.Visible &&
-                            beforeRename.SequenceEqual(strip.Items.OfType<PageTabButton>().Select(t => t.Bounds)),
-                            "A long notebook caption moved the tabs or lost its full accessible name.");
+                            beforeRename.SequenceEqual(strip.Items.OfType<PageTabButton>()),
+                            "Renaming a notebook must fit its full name while preserving tab order and its accessible label.");
                         source.BookB = previousBook;
                         foreach (var tab in strip.Items.OfType<PageTabButton>()) tab.NextColorCheck = DateTime.MinValue;
                         strip.RefreshActive();
@@ -1440,6 +1442,61 @@ internal static class PrototypeTests
                 "Widening the strip did not restore all tabs in their original order.");
         }
         Console.WriteLine("PASS counted overflow, readable full titles, pinned priority, duplicate tab selection and resize recovery.");
+        CheckFullNotebookNames();
+    }
+    private static void CheckFullNotebookNames()
+    {
+        const string name = "Engineering & Design Project Reference Notebook";
+        var source = new TestPages { BookB = new BookmarkNotebook("b", name, Color.CadetBlue) };
+        var store = new SessionStore(null);
+        source.Navigate("b/1");
+        store.Change(s => {
+            foreach (string id in new[] { "b/1", "a/1" })
+            {
+                source.Renamed[id] = "X / " + (id == "a/1" ? "Atlas" : name);
+                s.Tabs.Add(new SavedTab(id, new SavedPage(id, source.Caption(id), "", source.PageLocations(new[] { id })[id])));
+            }
+            return true;
+        });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(2200, 300) })
+        using (var strip = new PageStrip(frame.Handle, source, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 2100, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed("b/1");
+            var tab = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+            foreach (uint dpi in new uint[] { 96, 144, 192 })
+            {
+                strip.ApplyAppearance(new HostChrome { Dpi = dpi, Surface = Color.White });
+                int measured = TextRenderer.MeasureText(name, tab.Group.Font, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+                Check(tab.Group.Visible && tab.Group.Width - tab.Group.Padding.Horizontal >= measured,
+                    "A single short page clipped its long notebook name at " + dpi + " DPI: name " + measured +
+                    ", group " + tab.Group.Bounds + ", insets " + tab.Group.Padding + ", page " + tab.Bounds + ", limit " + tab.WidthLimit + ".");
+                strip.Host.Width = measured;
+                Check(!tab.Group.Visible && strip.MoreTabs.Available && strip.ActiveTabKey == "b/1",
+                    "A notebook that cannot fit its full caption must remain accessible in overflow.");
+                strip.Host.Width = 2100;
+            }
+            var combine = strip.TabMenuFor((SavedTab)tab.Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Combine group with");
+            combine.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Atlas").PerformClick();
+            foreach (bool collapsed in new[] { true, false })
+            {
+                var group = tab.Group;
+                Check(group.Visible && group.Collapsed == collapsed, "Long-name combined group is missing.");
+                for (int i = 0; i < group.Books.Length; i++)
+                {
+                    int segmentStart = group.Padding.Left + (group.Width - group.Padding.Horizontal) * i / group.Books.Length;
+                    int measured = TextRenderer.MeasureText(group.Books[i].Name, group.Font, Size.Empty,
+                        TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
+                    Check(group.DetachBounds(i).Left - segmentStart >= measured,
+                        "A combined notebook name was clipped before its detach icon.");
+                }
+                if (collapsed) strip.TabMenuFor((SavedTab)tab.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+            }
+        }
+        Console.WriteLine("PASS full-length notebook captions with short tabs, narrow windows, and collapsed or expanded combinations.");
     }
     private static void CheckPagePicker()
     {
@@ -2002,7 +2059,9 @@ internal static class PrototypeTests
                 "Bottom docking did not reserve a stable full-width slot below the native footer.");
             layout.CheckHitTargets(strip.Host.Handle, bottom);
             AppearanceTests.Controlled(strip, layout, bottom);
-            strip.Host.Width = 245;
+            // Leave room for one full caption while exercising compact overflow at this dock edge.
+            var selectedGroup = strip.Items.OfType<PageTabButton>().Single(t => t.Checked).Group;
+            strip.Host.Width = 245 + Math.Max(0, selectedGroup.MinimumTabSpan(layout.Dpi) - HostChrome.Px(48, layout.Dpi));
             Check(strip.MoreTabs.Available && (strip.MoreTabs.DropDownDirection == ToolStripDropDownDirection.AboveRight ||
                 strip.MoreTabs.DropDownDirection == ToolStripDropDownDirection.AboveLeft) && strip.OverflowButton.Visible &&
                 arrow.Right == strip.Host.ClientSize.Width && strip.Right == arrow.Left,

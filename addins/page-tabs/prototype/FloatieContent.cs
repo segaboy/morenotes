@@ -35,17 +35,18 @@ internal sealed class FloatieContent
         var page = ParseXml(xml);
         if (page.Name.LocalName != "Page") throw new InvalidDataException("Expected a OneNote page.");
         ns = page.Name.Namespace;
-        var settings = page.Element(ns + "PageSettings");
-        var paper = BookmarkNotebook.ReadColor(settings == null ? null : (string)settings.Attribute("color"));
-        if (palette.HighContrast)
+        // The OneNote COM schema stores authored paper on PageSettings, independently of section and text colors.
+        string paperColor = (string)page.Elements(ns + "PageSettings").Attributes("color").FirstOrDefault();
+        var paper = BookmarkNotebook.ReadColor(paperColor == null ? null : paperColor.Trim());
+        if (!paper.IsEmpty)
+        {
+            Background = paper;
+            Foreground = TabRenderer.Luminance(paper) > .179 ? GdiColor.Black : GdiColor.White;
+        }
+        else if (palette.HighContrast)
         {
             Background = GdiSystemColors.Window;
             Foreground = GdiSystemColors.WindowText;
-        }
-        else if (!paper.IsEmpty)
-        {
-            Background = paper;
-            Foreground = palette.NotebookInk(paper);
         }
         else
         {

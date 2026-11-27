@@ -438,6 +438,22 @@ internal sealed class NotebookTabLabel : Label
         int span = Width - Padding.Horizontal;
         return Padding.Left + Math.Max(0, span) * index / Books.Length;
     }
+    // Align gives the tab span a rounded inset at each end. Combined notebook names
+    // occupy equal segments, with space for the detach button and adjacent color seams.
+    internal int MinimumTabSpan(uint dpi)
+    {
+        int radius = TabRenderer.CornerRadius(dpi);
+        if (!CanSeparateNotebook)
+            return 2 * radius + TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width;
+        int segment = 0;
+        for (int i = 0; i < Books.Length; i++)
+        {
+            int gaps = (i > 0 ? radius / 2 : 0) + (i < Books.Length - 1 ? radius / 2 : 0);
+            int name = TextRenderer.MeasureText(Books[i].Name, Font, Size.Empty, Flags).Width;
+            segment = Math.Max(segment, name + HostChrome.Px(18, dpi) + gaps);
+        }
+        return 2 * radius + Books.Length * segment;
+    }
     private void MemberCaption(int index, out Rectangle name, out Rectangle button)
     {
         name = button = Rectangle.Empty;

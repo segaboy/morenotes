@@ -865,6 +865,8 @@ internal sealed class PageStrip : ToolStrip
             if (oldRegular != null) oldRegular.Dispose();
             if (oldSelected != null) oldSelected.Dispose();
             if (oldCaption != null) oldCaption.Dispose();
+            // All captions now use the new monitor's font. Recompute their minimum spans together.
+            if (state != null) PerformLayout();
         }
     }
     private void AlignTools()
@@ -1561,16 +1563,8 @@ internal sealed class PageStrip : ToolStrip
             if (label.ListButton == null) { tabs.AddRange(group); continue; }
             var face = group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == activeKey) ??
                 group.FirstOrDefault(t => ((SavedTab)t.Tag).Key == label.Representative) ?? group.First();
-            if (WantsCaptionRow)
-            {
-                var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
-                int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
-                int memberActions = label.CanSeparateNotebook ? captions.Length * HostChrome.Px(20, appearance.Dpi) : 0;
-                int captionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
-                    + TabRenderer.CornerRadius(appearance.Dpi)) + memberActions;
-                if (label.Pinned) captionWidth = Math.Max(captionWidth, floaties.DesiredWidth(label, appearance.Dpi));
-                face.CaptionWidth = Math.Max(0, captionWidth - iconWidth);
-            }
+            if (WantsCaptionRow && label.Pinned && state.Floaties.Count != 0)
+                face.CaptionWidth = Math.Max(0, floaties.DesiredWidth(label, appearance.Dpi) - iconWidth);
             tabs.Add(face);
             foreach (var tab in group.Where(t => t != face))
             {
@@ -1579,7 +1573,6 @@ internal sealed class PageStrip : ToolStrip
             }
         }
         var visible = new HashSet<PageTabButton>();
-        var visibleGroups = new HashSet<NotebookTabLabel>();
         var margin = TabMargin(appearance.Dpi);
         MoreTabs.Margin = margin;
         newTab.TabWidth = HostChrome.Px(25, appearance.Dpi);
@@ -1592,6 +1585,8 @@ internal sealed class PageStrip : ToolStrip
         int space = DisplayRectangle.Width - options.TabWidth - newTab.TabWidth - toolsEndMargin - commandWidth;
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
+        var captionWidths = groups.ToDictionary(g => g.Key, g => WantsCaptionRow ?
+            Math.Max(0, g.Key.MinimumTabSpan(appearance.Dpi) - (g.Key.ListButton == null ? 0 : iconWidth)) : 0);
         var groupWidths = groups.ToDictionary(g => g.Key, g => dividerWidth + 2 * GroupEndPadding(g.Key) + GroupButtonSpace(g.Key) +
             (g.Key.ListButton == null ? 0 : iconWidth));
         var tools = toolGroup.OfType<ToolButton>().Where(t => t.Available).ToArray();
@@ -1599,7 +1594,8 @@ internal sealed class PageStrip : ToolStrip
         var preferred = tabs.ToDictionary(t => t, t =>
             t.StripSize(Size.Empty, t.Group.CanCollapse && !t.Group.Collapsed && t == groups[t.Group].First()).Width);
         int readable = HostChrome.Px(104, appearance.Dpi);
-        int minimumTotal = preferred.Values.Sum(w => Math.Min(w, readable) + margin.Horizontal) + groupWidths.Values.Sum();
+        int minimumTotal = groups.Sum(g => groupWidths[g.Key] + margin.Horizontal +
+            Math.Max(captionWidths[g.Key], g.Sum(t => Math.Min(preferred[t], readable)) + (g.Count() - 1) * margin.Horizontal));
         NotebookTabLabel pinned;
         bool showEmpty = WantsCaptionRow && labels.TryGetValue("p:", out pinned) && !all.Any(t => t.Group.Pinned);
         int shelfWidth = 0;
@@ -1631,16 +1627,18 @@ internal sealed class PageStrip : ToolStrip
         string digits = new string('8', all.Count.ToString().Length);
         int countWidth = TextRenderer.MeasureText(digits + " more", Font).Width + HostChrome.Px(16, appearance.Dpi);
         int largestGroup = groups.Count == 0 ? 0 : groupWidths.Values.Max();
+        var active = tabs.FirstOrDefault(t => ((SavedTab)t.Tag).Key == activeKey);
+        int priorityWidth = active == null ? readable : Math.Max(readable, captionWidths[active.Group]);
         bool collapseTools = space - toolsWidth < minimumTotal && space - toolsWidth <
-            countWidth + margin.Horizontal * 2 + readable + largestGroup;
+            countWidth + margin.Horizontal * 2 + priorityWidth + largestGroup;
         foreach (var tool in tools) tool.Overflow = collapseTools ? ToolStripItemOverflow.Always : ToolStripItemOverflow.Never;
         foreach (var tool in toolGroup)
             tool.Margin = new Padding(0, margin.Top, tool == newTab ? toolsEndMargin : 0, margin.Bottom);
         if (!collapseTools) space -= toolsWidth;
         bool singleActiveFits = tabs.Count == 1 && ((SavedTab)tabs[0].Tag).Key == activeKey &&
-            space >= HostChrome.Px(48, appearance.Dpi) + margin.Horizontal + largestGroup;
+            space >= Math.Max(HostChrome.Px(48, appearance.Dpi), captionWidths[tabs[0].Group]) + margin.Horizontal + largestGroup;
         bool needsMenu = minimumTotal > space && tabs.Count > 0 && !singleActiveFits;
-        bool compact = needsMenu && space < countWidth + margin.Horizontal * 2 + readable + largestGroup;
+        bool compact = needsMenu && space < countWidth + margin.Horizontal * 2 + priorityWidth + largestGroup;
         if (needsMenu)
         {
             if (compact)
@@ -1655,22 +1653,44 @@ internal sealed class PageStrip : ToolStrip
         }
         // Items are already in pinned-first strip order. Reserve the active slot first,
         // then spend the remaining space on the other tabs without changing their order.
+        var captionReserve = new Dictionary<NotebookTabLabel, int>();
         foreach (var tab in tabs.OrderByDescending(t => ((SavedTab)t.Tag).Key == activeKey))
         {
             var saved = (SavedTab)tab.Tag;
-            int overhead = margin.Horizontal + (visibleGroups.Contains(tab.Group) ? 0 : groupWidths[tab.Group]);
+            int reserved;
+            bool first = !captionReserve.TryGetValue(tab.Group, out reserved);
+            int overhead = margin.Horizontal + (first ? groupWidths[tab.Group] : 0);
+            int floor = first ? captionWidths[tab.Group] : 0;
+            int available = space - overhead + reserved;
+            if (available < floor) continue;
             int width = Math.Min(preferred[tab], readable);
-            if (width + overhead > space)
+            if (width > available)
             {
                 if (saved.Key != activeKey && !saved.Pinned && (tab.Group.Pin == null || !tab.Group.Pin.Checked)) continue;
-                int floor = HostChrome.Px(saved.Key == activeKey ? 48 : 70, appearance.Dpi);
-                if (space - overhead < floor) break;
-                width = space - overhead;
+                if (available < HostChrome.Px(saved.Key == activeKey ? 48 : 70, appearance.Dpi)) continue;
+                width = available;
             }
             tab.WidthLimit = width;
             visible.Add(tab);
-            visibleGroups.Add(tab.Group);
-            space -= width + overhead;
+            // The first visible page reserves the full caption. Additional pages and their
+            // intervening gaps count toward that same span.
+            int cost = first ? overhead + Math.Max(width, floor) : Math.Max(0, width + overhead - reserved);
+            space -= cost;
+            captionReserve[tab.Group] = first ? Math.Max(0, floor - width) : Math.Max(0, reserved - width - overhead);
+        }
+        foreach (var group in tabs.Where(visible.Contains).GroupBy(t => t.Group))
+        {
+            int extra = captionReserve[group.Key], count = group.Count();
+            if (extra == 0) continue;
+            foreach (var tab in group)
+            {
+                int share = extra / count;
+                count--;
+                extra -= share;
+                tab.WidthLimit += share;
+                tab.CaptionWidth = Math.Max(tab.CaptionWidth, tab.WidthLimit);
+                preferred[tab] = Math.Max(preferred[tab], tab.WidthLimit);
+            }
         }
         if (needsMenu && visible.Count == tabs.Count) space += countWidth + margin.Horizontal + dividerWidth;
         // Give the first preview its expand arrow when it fits beside a usable page tab.
@@ -1700,7 +1720,7 @@ internal sealed class PageStrip : ToolStrip
             }
             growing.RemoveAll(t => t.WidthLimit == preferred[t]);
         }
-        var hiddenTabs = all.Where(t => !visible.Contains(t) && (t.Group.ListButton == null || !visibleGroups.Contains(t.Group))).ToList();
+        var hiddenTabs = all.Where(t => !visible.Contains(t) && (t.Group.ListButton == null || !captionReserve.ContainsKey(t.Group))).ToList();
         int hidden = hiddenTabs.Count;
         if (MoreTabs.DropDown.Visible && !MoreTabs.DropDownItems.OfType<PageTabButton>().Select(t => ((SavedTab)t.Tag).Key)
             .SequenceEqual(hiddenTabs.Select(t => ((SavedTab)t.Tag).Key))) MoreTabs.HideDropDown();
@@ -1742,7 +1762,7 @@ internal sealed class PageStrip : ToolStrip
         bookmarkDivider.Available = showDividers && (visible.Count != 0 || showEmpty || hidden > 0);
         var lastGroup = all.Where(visible.Contains).Select(t => t.Group).LastOrDefault();
         foreach (var label in labels.Values)
-            label.Divider.Available = showDividers && (visibleGroups.Contains(label) || (label.Pinned && showEmpty)) &&
+            label.Divider.Available = showDividers && (captionReserve.ContainsKey(label) || (label.Pinned && showEmpty)) &&
                 (hidden > 0 || (lastGroup != null && label != lastGroup));
     }
     private void BuildGroupMenu(NotebookTabLabel label)
@@ -2081,7 +2101,7 @@ internal sealed class PageStrip : ToolStrip
         try
         {
             string xml;
-            BookmarkNotebook sourceNotebook = null;
+            BookmarkLocation sourceLocation = null;
             Action openInTab = null;
             if (CloudStickyNotes.IsNote(page)) xml = await CloudStickyNotes.ReadAsync(page, read.Token);
             else if (StickyNotes.IsSticky(page)) xml = await StickyNotes.RunAsync(() => StickyNotes.Read(page), read.Token);
@@ -2093,12 +2113,12 @@ internal sealed class PageStrip : ToolStrip
                 BookmarkLocation owner;
                 if (pages.PageLocations(new[] { page.Id }).TryGetValue(page.Id, out owner))
                     page = new SavedPage(page.Id, page.BookmarkTitle + " / " + owner.Notebook.Name, page.Link, owner);
-                sourceNotebook = page.NotebookForMenu();
+                sourceLocation = page.Location ?? new BookmarkLocation(page.NotebookForMenu(), null, Color.Empty);
                 openInTab = delegate { Perform(delegate { OpenSaved(page, newTab: true); }); };
             }
             // Both Windows COM and a cloud sign-in may dispatch host/strip events while reading.
             if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) return;
-            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceNotebook, openInTab);
+            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceLocation, openInTab);
             floatieViewer = viewer;
             viewer.FormClosed += delegate {
                 if (GetAsyncKeyState(1) < 0 && anchor().Contains(Cursor.Position))

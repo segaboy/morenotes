@@ -21,36 +21,46 @@ internal sealed class FloatieViewer : Form
     internal readonly ScrollViewer Viewport;
     internal readonly WpfButton OpenTabButton;
     internal Rectangle CalloutBody { get; private set; }
+    internal Rectangle PageBounds { get { return host.Bounds; } }
     internal Point PointerTip { get; private set; }
 
+    private const int Inset = 4;
     private readonly ElementHost host;
     private readonly Wpf.Size documentSize;
     private readonly Wpf.Size headerSize;
     private readonly uint dpi;
-    private readonly Color outline;
+    private readonly Color outline, paper;
     private GraphicsPath silhouette;
+    private PointF[] pointer;
     private int cornerRadius;
 
     internal FloatieViewer(string pageXml, string fallbackTitle, TabRenderer palette,
-        BookmarkNotebook sourceNotebook = null, Action openInTab = null)
+        BookmarkLocation sourceLocation = null, Action openInTab = null)
     {
         var page = new FloatieContent(pageXml, fallbackTitle, palette);
         page.Body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
         documentSize = page.Body.DesiredSize;
         dpi = palette.Dpi;
-        outline = palette.HighContrast ? page.Foreground : Color.FromArgb(140, page.Foreground);
+        paper = page.Background;
+        outline = palette.HighContrast ? palette.Ink : Color.FromArgb(140, palette.Ink);
         Viewport = new ScrollViewer {
             Content = page.Body, Background = FloatieContent.Brush(page.Background),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             CanContentScroll = false, Focusable = true
         };
+        new FloatieSelection(Viewport, page.Body);
         var content = new Grid { Background = Viewport.Background };
+        // Keep the inset corners concentric with the surrounding balloon in WPF units.
+        double pageRadius = TabRenderer.CornerRadius(96) - Inset;
+        content.SizeChanged += delegate {
+            content.Clip = new Wpf.Media.RectangleGeometry(new Wpf.Rect(content.RenderSize), pageRadius, pageRadius);
+        };
         content.RowDefinitions.Add(new RowDefinition { Height = Wpf.GridLength.Auto });
         content.RowDefinitions.Add(new RowDefinition());
         if (openInTab != null)
         {
-            OpenTabButton = new FloatieTabButton(sourceNotebook, palette);
+            OpenTabButton = new FloatieTabButton(sourceLocation, page.Title, palette) { Margin = new Wpf.Thickness(Inset) };
             OpenTabButton.Click += delegate {
                 if (IsDisposed || Disposing) return;
                 Close();
@@ -71,9 +81,11 @@ internal sealed class FloatieViewer : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         ShowInTaskbar = false;
-        BackColor = page.Background;
+        BackColor = palette.Surface;
         DoubleBuffered = true;
-        host = new ElementHost { Child = content, AccessibleName = page.Title };
+        var pageFrame = new Grid { Background = FloatieContent.Brush(BackColor) };
+        pageFrame.Children.Add(content);
+        host = new ElementHost { Child = pageFrame, BackColor = BackColor, AccessibleName = page.Title };
         Controls.Add(host);
     }
 
@@ -100,7 +112,7 @@ internal sealed class FloatieViewer : Form
             source.CompositionTarget.TransformToDevice.M11;
         uint screenDpi = (uint)Math.Round(96 * scale);
         int radius = TabRenderer.CornerRadius(screenDpi);
-        int inset = HostChrome.Px(4, screenDpi);
+        int inset = HostChrome.Px(Inset, screenDpi);
         int tail = HostChrome.Px(8, screenDpi);
         var content = new Size(2 * inset + (int)Math.Ceiling(Math.Max(documentSize.Width, headerSize.Width) * scale),
             tail + 2 * inset + (int)Math.Ceiling((documentSize.Height + headerSize.Height) * scale));
@@ -117,7 +129,7 @@ internal sealed class FloatieViewer : Form
         CalloutBody = body;
         PointerTip = tip;
         cornerRadius = radius;
-        var shape = CalloutShape(body, tip, radius);
+        var shape = CalloutShape(body, tip, radius, out pointer);
         if (silhouette != null) silhouette.Dispose();
         silhouette = shape;
         // Clipping the HWND makes the rounded corners and the space alongside the tip
@@ -128,7 +140,7 @@ internal sealed class FloatieViewer : Form
         return true;
     }
 
-    private static GraphicsPath CalloutShape(Rectangle body, Point tip, int radius)
+    private static GraphicsPath CalloutShape(Rectangle body, Point tip, int radius, out PointF[] pointer)
     {
         float left = body.Left + .5f, right = body.Right - .5f;
         float top = body.Top + .5f, bottom = body.Bottom - .5f;
@@ -136,20 +148,17 @@ internal sealed class FloatieViewer : Form
         float d = 2 * r;
         float half = Math.Min(radius, (right - left - d) / 2);
         float baseX = Math.Max(left + r + half, Math.Min(tip.X, right - r - half));
+        bool above = tip.Y < top;
+        float shoulder = above ? top : bottom;
+        pointer = new[] {
+            new PointF(baseX - half, shoulder), new PointF(tip.X, tip.Y + .5f), new PointF(baseX + half, shoulder)
+        };
         var path = new GraphicsPath();
         path.AddArc(left, top, d, d, 180, 90);
-        if (tip.Y < top)
-        {
-            path.AddLine(baseX - half, top, tip.X, tip.Y + .5f);
-            path.AddLine(tip.X, tip.Y + .5f, baseX + half, top);
-        }
+        if (above) path.AddLines(pointer);
         path.AddArc(right - d, top, d, d, 270, 90);
         path.AddArc(right - d, bottom - d, d, d, 0, 90);
-        if (tip.Y > bottom)
-        {
-            path.AddLine(baseX + half, bottom, tip.X, tip.Y + .5f);
-            path.AddLine(tip.X, tip.Y + .5f, baseX - half, bottom);
-        }
+        if (!above) path.AddLines(new[] { pointer[2], pointer[1], pointer[0] });
         path.AddArc(left, bottom - d, d, d, 90, 90);
         path.CloseFigure();
         return path;
@@ -176,6 +185,7 @@ internal sealed class FloatieViewer : Form
         base.OnPaint(e);
         if (silhouette == null) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var fill = new SolidBrush(paper)) e.Graphics.FillPolygon(fill, pointer);
         using (var pen = new Pen(outline)) e.Graphics.DrawPath(pen, silhouette);
     }
 
