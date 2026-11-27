@@ -347,10 +347,12 @@ internal sealed class PageStrip : ToolStrip
         Host = new StripHost(frame, this);
         groupMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
             var control = groupMenu.SourceControl;
-            var grid = control == null ? null : control.Parent as GroupButtonGrid;
+            var label = control as NotebookTabLabel;
+            var grid = control as GroupButtonGrid ?? (control == null ? null : control.Parent as GroupButtonGrid);
+            if (grid != null) label = grid.Group;
             ClearMenu(groupMenu.Items);
-            args.Cancel = grid == null || !Host.Enabled;
-            if (!args.Cancel) groupMenu.Items.Add(EffectMenu(grid.Group.GroupKey));
+            args.Cancel = label == null || !Host.Enabled;
+            if (!args.Cancel) groupMenu.Items.Add(EffectMenu(label.GroupKey));
         };
         effectTimer.Tick += delegate {
             if (NativeLayout.IsIconic(frame)) return;
@@ -434,11 +436,13 @@ internal sealed class PageStrip : ToolStrip
             label.Collapse.Click += delegate { Perform(delegate { SetGroupCollapsed(label, !label.Collapsed); }); };
         if (label.Settings != null)
         {
+            label.AccessibleDescription += " Right-click for group effects.";
+            label.ContextMenuStrip = label.Buttons.ContextMenuStrip = groupMenu;
+            foreach (Control button in label.Buttons.Controls) button.ContextMenuStrip = groupMenu;
             label.NewTab.Enabled = add.Enabled;
             label.NewTab.AccessibleName = add.AccessibleName;
             notice.SetToolTip(label.NewTab, add.ToolTipText);
             label.NewTab.Click += delegate { Perform(delegate { add.ShowFrom(label.NewTab, AtBottom); }); };
-            label.Settings.ContextMenuStrip = groupMenu;
             label.Settings.Click += delegate { Perform(delegate {
                 groupMenu.Show(label.Settings, new Point(0, AtBottom ? 0 : label.Settings.Height),
                     AtBottom ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight);
@@ -1335,6 +1339,14 @@ internal sealed class PageStrip : ToolStrip
         base.OnLayout(e);
         if (appearance != null && Host != null) AlignNotebookCaptions();
     }
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Right || GetItemAt(e.Location) != null || !WantsCaptionRow) return;
+        // The exposed band between and beside tabs belongs to the strip window.
+        var group = labels.Values.FirstOrDefault(label => label.Visible && label.Settings != null && label.EffectBounds.Contains(e.Location));
+        if (group != null) groupMenu.Show(group, group.PointToClient(PointToScreen(e.Location)));
+    }
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
@@ -1587,6 +1599,7 @@ internal sealed class PageStrip : ToolStrip
         menu.Add(new ToolStripSeparator());
         if (label.Collapsed) AddCollapseCommand(menu, label);
         else AddSeparateCommand(menu, groupKey);
+        if (!WantsCaptionRow) menu.Add(EffectMenu(groupKey));
         SizePageMenu(popup);
     }
     private BookmarkHeader NotebookHeading(BookmarkNotebook book)
@@ -1699,7 +1712,6 @@ internal sealed class PageStrip : ToolStrip
             if (button.Group.Collapse == null && button.Group.ListButton != null) AddSeparateCommand(tabMenu.Items, key);
         }
         if (button != null && button.Group.Collapse != null) AddCollapseCommand(tabMenu.Items, button.Group);
-        if (button != null && button.Group.Settings != null) tabMenu.Items.Add(EffectMenu(button.Group.GroupKey));
         tabMenu.Items.Add("Bookmark this tab", null, delegate { Perform(delegate { SaveBookmark(tab.Page); }); });
         tabMenu.Items.Add("Close tab", null, delegate { Perform(delegate { CloseTab(tab); }); });
         return tabMenu;

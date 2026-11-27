@@ -443,12 +443,53 @@ internal static class PrototypeTests
         SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
     }
 
-    private static void PickGroupEffect(NotebookTabLabel label, string effect)
+    internal static ToolStripMenuItem OpenGroupEffects(NotebookTabLabel label, bool useGear = false)
     {
-        ClickCaptionButton(label, label.Settings);
-        var popup = label.Settings.ContextMenuStrip;
-        Check(popup.Visible && popup.SourceControl == label.Settings, "The gear did not open its group's menu.");
-        var command = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        Control source = useGear ? (Control)label.Settings : label;
+        if (useGear) ClickCaptionButton(label, label.Settings);
+        else
+        {
+            // Dispatch the native context-menu request at the caption, even on an offscreen test frame.
+            var location = label.PointToScreen(new Point(label.Width - label.Padding.Right - 1, label.Height / 2));
+            SendMessage(label.Handle, 0x007B, label.Handle, (IntPtr)((location.Y << 16) | (location.X & 0xffff)));
+        }
+        var popup = source.ContextMenuStrip;
+        Check(popup != null && popup.Visible && popup.SourceControl == source, "The group controls did not open their context menu.");
+        return popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+    }
+
+    internal static void CheckGroupMenuTargets(PageStrip strip, PageTabButton tab)
+    {
+        var group = tab.Group;
+        var band = new Point(group.Right - 1, strip.Height / 2);
+        Check(strip.GetItemAt(band) == null && group.EffectBounds.Contains(band), "Expected an exposed group band beside the last tab.");
+        var pageMenu = strip.TabMenuFor((SavedTab)tab.Tag);
+        var groupMenu = group.ContextMenuStrip;
+        var active = strip.ActiveTabKey;
+        foreach (var point in new[] { band, new Point(tab.Bounds.Left + tab.Width / 2, tab.Bounds.Top + tab.Height / 2) })
+        {
+            var packed = (IntPtr)((point.Y << 16) | (point.X & 0xffff));
+            SendMessage(strip.Handle, 0x0204, (IntPtr)2, packed);
+            SendMessage(strip.Handle, 0x0205, IntPtr.Zero, packed);
+            if (point == band)
+            {
+                Check(groupMenu.Visible && groupMenu.SourceControl == group && !pageMenu.Visible &&
+                    groupMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Apply effect"), "The exposed band must open its group's effect menu.");
+                groupMenu.Close();
+            }
+            else
+            {
+                Check(pageMenu.Visible && !groupMenu.Visible && pageMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Close tab") &&
+                    !pageMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Apply effect"), "A page tab must open its own menu without group effects.");
+                pageMenu.Close();
+            }
+        }
+        Check(strip.ActiveTabKey == active, "Opening either context menu must keep the current page.");
+    }
+
+    private static void PickGroupEffect(NotebookTabLabel label, string effect, bool useGear = false)
+    {
+        var command = OpenGroupEffects(label, useGear);
         command.ShowDropDown();
         var choice = command.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == effect);
         Check(!choice.Checked && command.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked) == 1,
@@ -514,7 +555,7 @@ internal static class PrototypeTests
                 Check(pinned.Pin == null && picker.DropDown.Visible && PickerItem(picker, "b").Enabled,
                     "Pinned must offer the full page picker and leave its pin position empty.");
                 picker.HideDropDown();
-                PickGroupEffect(label("Pinned"), "Flames");
+                PickGroupEffect(label("Pinned"), "Flames", useGear: true);
                 Check(atlas.Animation == null && label("Pinned").Animation != null, "The Pinned gear changed another group.");
                 PickGroupEffect(label("Pinned"), "None");
                 PickGroupEffect(atlas, "Snowfall");
@@ -560,9 +601,13 @@ internal static class PrototypeTests
                 Option(strip, "Tab layout", "Show notebook labels").PerformClick();
                 Check(!atlas.Visible && !atlas.Buttons.Visible && atlas.ListButton.Available,
                     "Hidden labels must release the button grid and keep the collapsed pages accessible.");
-                var effectMenu = strip.TabMenuFor((SavedTab)face().Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+                Check(!strip.TabMenuFor((SavedTab)face().Tag).Items.Cast<ToolStripItem>().Any(i => i.Text == "Apply effect"),
+                    "A page tab must not offer group effects when captions are hidden.");
+                atlas.ListButton.ShowDropDown();
+                var effectMenu = atlas.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
+                atlas.ListButton.HideDropDown();
                 atlas.ListButton.ShowDropDown();
                 var command = atlas.ListButton.DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs");
                 command.PerformClick();

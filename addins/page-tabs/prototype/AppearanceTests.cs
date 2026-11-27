@@ -183,7 +183,9 @@ internal static class AppearanceTests
 
     private static void CheckEffectRendering(PageStrip strip, PageTabButton tab)
     {
-        var apply = strip.TabMenuFor((SavedTab)tab.Tag).Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        PrototypeTests.CheckGroupMenuTargets(strip, tab);
+        var apply = PrototypeTests.OpenGroupEffects(tab.Group);
+        tab.Group.ContextMenuStrip.Close();
         foreach (var choice in apply.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Text != "None"))
         {
             choice.PerformClick();
