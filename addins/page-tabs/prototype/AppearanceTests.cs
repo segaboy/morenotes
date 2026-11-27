@@ -975,6 +975,37 @@ internal static class AppearanceTests
                 "A divider is missing or splits tabs from the same group.");
         }
     }
+    internal static void CheckCaptionArrows(NotebookTabLabel group)
+    {
+        using (var image = new Bitmap(group.Width, group.Height))
+        using (var background = new Bitmap(group.Width, group.Height))
+        {
+            group.DrawToBitmap(image, group.ClientRectangle);
+            using (var g = Graphics.FromImage(background))
+            {
+                g.Clear(group.BackColor);
+                group.PaintBand(g, group.Height, 0);
+            }
+            int previousRight = group.Padding.Left;
+            for (int i = 0; i < group.Books.Length; i++)
+            {
+                var hit = group.DetachBounds(i);
+                Check(hit.Left >= previousRight && hit.Width >= HostChrome.Px(10, group.Dpi) &&
+                    group.ClientRectangle.Contains(hit), "Overlapping or clipped detach arrow for " + group.Books[i].Name +
+                    " in " + group.Size + " at " + group.Dpi + " DPI: " + hit + ".");
+                previousRight = hit.Right;
+                int ink = 0;
+                for (int y = hit.Top; y < hit.Bottom; y++)
+                    for (int x = hit.Left; x < hit.Right; x++)
+                    {
+                        Color a = image.GetPixel(x, y), b = background.GetPixel(x, y);
+                        if (Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B) > 140) ink++;
+                    }
+                Check(ink >= HostChrome.Px(5, group.Dpi), "The strip detach arrow for " + group.Books[i].Name + " was invisible.");
+            }
+        }
+    }
+
     private static void CheckToolboxGlyphSizes(uint dpi)
     {
         using (var band = new Panel())
@@ -996,16 +1027,15 @@ internal static class AppearanceTests
                 label.Buttons.ForeColor = Color.Black;
                 label.Buttons.Place(new Rectangle(0, 0, label.Buttons.GridWidth(dpi), HostChrome.StripHeight(dpi)));
             }
-            Check(new[]{standard, combined, pinned}.All(g => g.Buttons.Controls.Count == 2 && g.Buttons.Width == HostChrome.Px(16, dpi)),
-                "Each toolbox should use one column for Settings and Pin or Floatie.");
-            Size gear = GlyphSize(standard.Settings);
-            Check(gear == GlyphSize(combined.Settings) && gear == GlyphSize(pinned.Settings) &&
-                GlyphSize(standard.Pin) == GlyphSize(combined.Pin),
-                "Identical toolbox icons changed size between notebook, combined and Pinned groups at " + dpi + " DPI.");
+            Check(new[]{standard, combined, pinned}.All(g => g.Buttons.Controls.Count == 1 &&
+                g.Buttons.Width == HostChrome.Px(16, dpi) && g.Buttons.Controls[0].Bounds == g.Buttons.ClientRectangle),
+                "Each toolbox must give its pin or Floatie the entire hit target.");
+            Size pin = GlyphSize(standard.Pin);
+            Check(pin == GlyphSize(combined.Pin), "The notebook pin changed size in a combined group at " + dpi + " DPI.");
             Size ring = GlyphSize(pinned.Floatie);
             int tolerance = HostChrome.Px(2, dpi);
-            Check(gear.Width >= HostChrome.Px(5, dpi) && Math.Abs(ring.Width - gear.Width) <= tolerance &&
-                Math.Abs(ring.Height - gear.Height) <= tolerance, "The Pinned float ring is out of scale with its gear at " + dpi + " DPI.");
+            Check(pin.Width >= HostChrome.Px(5, dpi) && Math.Abs(ring.Width - pin.Width) <= tolerance &&
+                Math.Abs(ring.Height - pin.Height) <= tolerance, "The Pinned float ring is out of scale with the pin at " + dpi + " DPI.");
         }
     }
 
@@ -1035,8 +1065,7 @@ internal static class AppearanceTests
         var control = pin.Bounds;
         var grid = label.Buttons;
         int difference = Math.Abs(grid.ForeColor.R - grid.BackColor.R) + Math.Abs(grid.ForeColor.G - grid.BackColor.G) + Math.Abs(grid.ForeColor.B - grid.BackColor.B);
-        Check(control.Bottom == grid.Height && control.Left == 0 && control.Top == grid.Height / 2 &&
-            control.Width == grid.Width && control.Width >= HostChrome.Px(16, dpi), "The pin must occupy the entire lower toolbox row.");
+        Check(control == grid.ClientRectangle && control.Width >= HostChrome.Px(16, dpi), "The pin must occupy the entire toolbox.");
         using (var band = new Bitmap(pin.Width, pin.Height))
         using (var pixels = new Bitmap(pin.Width, pin.Height))
         {
@@ -1156,14 +1185,12 @@ internal static class AppearanceTests
                     bool pinned = group.All(t => ((SavedTab)t.Tag).Pinned);
                     bool colored = !chrome.HighContrast && (pinned || label.Notebook != null && !label.Notebook.Color.IsEmpty);
                     int pad = colored ? 2 * edge : 0;
-                    var lowerButton = pinned ? label.Floatie : label.Pin;
+                    var groupButton = pinned ? label.Floatie : label.Pin;
                     Check(label.Visible && !label.CanSelect && label.AccessibleName == label.Text && label.Font.Style == FontStyle.Regular &&
                         label.Font.Size < first.Font.Size && label.Buttons.Left == strip.Left + box.Left &&
                         label.Buttons.Top == strip.Host.Padding.Top && label.Buttons.Height == strip.Height + box.Height &&
                         group.First().Bounds.Left + strip.Left - label.Buttons.Right == 2 * edge &&
-                        label.Settings.Location == Point.Empty && label.Settings.Width == label.Buttons.Width &&
-                        label.Buttons.Controls.Count == 2 && lowerButton.Left == 0 && lowerButton.Width == label.Settings.Width &&
-                        lowerButton.Top == label.Settings.Bottom && lowerButton.Bottom == label.Buttons.Height &&
+                        label.Buttons.Controls.Count == 1 && groupButton.Bounds == label.Buttons.ClientRectangle &&
                         box.Left + label.Padding.Left == group.First().Bounds.Left + TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - label.Padding.Right == group.Last().Bounds.Right - TabRenderer.CornerRadius(chrome.Dpi) &&
                         box.Right - pad == group.Last().Bounds.Right &&

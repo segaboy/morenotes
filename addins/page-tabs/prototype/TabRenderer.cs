@@ -235,9 +235,9 @@ internal sealed class PageTabButton : ToolStripButton
     }
 }
 
-internal enum CaptionIcon { Pin, Settings, Floatie }
+internal enum CaptionIcon { Pin, Floatie }
 
-// A sibling of the strip and caption row so all buttons have a single, uninterrupted hit target.
+// Span the strip and caption rows so the group's button has one uninterrupted hit target.
 internal sealed class GroupButtonGrid : Panel
 {
     internal readonly NotebookTabLabel Group;
@@ -252,9 +252,7 @@ internal sealed class GroupButtonGrid : Panel
     internal void Place(Rectangle bounds)
     {
         Bounds = bounds;
-        int mid = Height / 2;
-        Group.Settings.Bounds = new Rectangle(0, 0, Width, mid);
-        (Group.Pin ?? Group.Floatie).Bounds = Rectangle.FromLTRB(0, mid, Width, Height);
+        (Group.Pin ?? Group.Floatie).Bounds = ClientRectangle;
     }
 
     // Extend the outline past the grid's clip so only its outside left corner is rounded.
@@ -331,14 +329,6 @@ internal sealed class NotebookCaptionButton : CheckBox
             g.Restore(saved);
             return;
         }
-        if (icon == CaptionIcon.Settings)
-        {
-            g.TranslateTransform(-6, -6);
-            g.ScaleTransform(.75f, .75f);
-            using (var pen = new Pen(ForeColor, 1.6f) { LineJoin = LineJoin.Round }) TabRenderer.DrawGear(g, pen);
-            g.Restore(saved);
-            return;
-        }
         if (!Checked) g.RotateTransform(32);
         using (var pen = new Pen(ForeColor, 1.25f) { LineJoin = LineJoin.Round, EndCap = LineCap.Round })
         using (var fill = new SolidBrush(ForeColor))
@@ -367,7 +357,12 @@ internal sealed class NotebookTabLabel : Label
     internal string Representative;
     internal readonly bool Pinned;
     internal bool CanCollapse, Collapsed, IsCombined;
-    internal readonly NotebookCaptionButton Pin, Settings, Floatie;
+    internal TabRenderer Palette;
+    internal event Action<string> DetachRequested;
+    internal event Action<BookmarkNotebook> DetachHoverChanged;
+    private string pressedBook, hoverBook;
+    private bool justDetached;
+    internal readonly NotebookCaptionButton Pin, Floatie;
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
     internal GroupAnimation Animation;
@@ -391,8 +386,6 @@ internal sealed class NotebookTabLabel : Label
         Pinned = pinned;
         if (!hasNotebookPin && !pinned) return;
         Buttons = new GroupButtonGrid(this);
-        Settings = new NotebookCaptionButton(CaptionIcon.Settings);
-        Buttons.Controls.Add(Settings);
         if (hasNotebookPin)
         {
             Pin = new NotebookCaptionButton(CaptionIcon.Pin);
@@ -443,6 +436,97 @@ internal sealed class NotebookTabLabel : Label
         int span = Width - Padding.Horizontal;
         return Padding.Left + Math.Max(0, span) * index / Books.Length;
     }
+    private void MemberCaption(int index, out Rectangle name, out Rectangle button)
+    {
+        name = button = Rectangle.Empty;
+        if (!IsCombined || index < 0 || index >= Books.Length) return;
+        int left = index == 0 ? Padding.Left : Boundary(index);
+        int right = index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
+        int width = right - left;
+        if (width <= 0 || Height <= 0) return;
+
+        // Leave a gap at the color seam when there is room. The action gets priority over a clipped name.
+        int buttonWidth = Math.Min(width, HostChrome.Px(18, Dpi));
+        int inset = Math.Min(cornerRadius / 2, (width - buttonWidth) / 2);
+        if (index > 0) left += inset;
+        if (index < Books.Length - 1) right -= inset;
+        int textWidth = Math.Min(right - left - buttonWidth,
+            TextRenderer.MeasureText(Books[index].Name, Font, Size.Empty, Flags).Width);
+        int block = textWidth + buttonWidth;
+        if (TextAlign == ContentAlignment.MiddleCenter) left += (right - left - block) / 2;
+        if (TextAlign == ContentAlignment.MiddleRight) left = right - block;
+        name = new Rectangle(left, 0, textWidth, Math.Max(0, Height - Padding.Vertical));
+        button = new Rectangle(name.Right, 0, buttonWidth, Height);
+    }
+    internal Rectangle DetachBounds(int memberIndex)
+    {
+        Rectangle name, button;
+        MemberCaption(memberIndex, out name, out button);
+        return button;
+    }
+    private BookmarkNotebook BookAt(Point point)
+    {
+        if (!IsCombined || !ClientRectangle.Contains(point)) return null;
+        for (int i = 0; i < Books.Length; i++)
+            if (point.X >= Boundary(i) && point.X < Boundary(i + 1) && DetachBounds(i).Contains(point)) return Books[i];
+        return null;
+    }
+    private void SetHover(BookmarkNotebook book)
+    {
+        string key = book == null ? null : book.GroupKey;
+        if (key == hoverBook) return;
+        hoverBook = key;
+        Invalidate();
+        if (DetachHoverChanged != null) DetachHoverChanged(book);
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        SetHover(BookAt(e.Location));
+        base.OnMouseMove(e);
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        SetHover(null);
+        base.OnMouseLeave(e);
+    }
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left && BookAt(e.Location) != null) return;
+        base.OnMouseClick(e);
+    }
+    protected override void WndProc(ref Message m)
+    {
+        const int leftDown = 0x0201, leftUp = 0x0202, leftDouble = 0x0203, cancel = 0x001F, captureChanged = 0x0215;
+        if (m.Msg == leftDown || m.Msg == leftDouble)
+        {
+            // The first release can move the remaining names under the cursor.
+            if (m.Msg == leftDouble && justDetached) return;
+            justDetached = false;
+            var book = BookAt(new Point(unchecked((int)m.LParam.ToInt64())));
+            if (book != null)
+            {
+                pressedBook = book.GroupKey;
+                Capture = true;
+                return; // The label's regular mouse-down would start a group drag.
+            }
+        }
+        else if (m.Msg == leftUp && pressedBook != null)
+        {
+            var book = BookAt(new Point(unchecked((int)m.LParam.ToInt64())));
+            string key = pressedBook;
+            pressedBook = null;
+            Capture = false;
+            if (book != null && book.GroupKey == key && DetachRequested != null)
+            {
+                justDetached = true;
+                SetHover(null);
+                DetachRequested(key);
+            }
+            return;
+        }
+        else if (m.Msg == cancel || m.Msg == captureChanged) pressedBook = null;
+        base.WndProc(ref m);
+    }
     internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null)
     {
         colors = colors ?? BandColors;
@@ -475,10 +559,16 @@ internal sealed class NotebookTabLabel : Label
         if (!IsCombined) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
         else for (int i = 0; i < Books.Length; i++)
         {
-            int left = i == 0 ? Padding.Left : Boundary(i) + cornerRadius / 2;
-            int right = i + 1 == Books.Length ? Width - Padding.Right : Boundary(i + 1) - cornerRadius / 2;
-            if (right > left) TextRenderer.DrawText(e.Graphics, Books[i].Name, Font,
-                new Rectangle(left, 0, right - left, title.Height), BandInks == null ? ForeColor : BandInks[i], flags);
+            Rectangle name, button;
+            MemberCaption(i, out name, out button);
+            Color ink = BandInks == null ? ForeColor : BandInks[i];
+            if (name.Width > 0) TextRenderer.DrawText(e.Graphics, Books[i].Name, Font, name, ink,
+                Flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            if (Palette != null && button.Width > 0)
+            {
+                Color face = BandColors == null ? Palette.Surface : BandColors[i];
+                Palette.PaintGroupGlyph(e.Graphics, button, GroupGlyph.Separate, ink, face, Books[i].GroupKey == hoverBook);
+            }
         }
         if (DropFrame != null) DropFrame.Paint(e.Graphics, new Point(0, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height));
     }
@@ -992,7 +1082,21 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            if (hovered)
+            if (glyph == GroupGlyph.Separate)
+            {
+                int diameter = Math.Min(HostChrome.Px(17, Dpi), Math.Min(bounds.Width, bounds.Height));
+                var circle = new Rectangle(bounds.Left + (bounds.Width - diameter) / 2,
+                    bounds.Top + (bounds.Height - diameter) / 2, diameter - 1, diameter - 1);
+                if (circle.Width <= 0) return;
+                Color fill = hovered ? SystemColors.Highlight : contrast ? SystemColors.Window :
+                    Blend(face, ink.GetBrightness() < .5f ? Color.White : Color.Black, 46);
+                ink = hovered ? SystemColors.HighlightText : contrast ? SystemColors.WindowText : NotebookInk(fill);
+                using (var brush = new SolidBrush(fill)) g.FillEllipse(brush, circle);
+                using (var edge = new Pen(contrast ? ink : Blend(fill, ink, 52), HostChrome.Px(1, Dpi)))
+                    g.DrawEllipse(edge, circle);
+                size = Math.Min(size, Math.Max(1, diameter - HostChrome.Px(4, Dpi)));
+            }
+            else if (hovered)
             {
                 int diameter = Math.Min(HostChrome.Px(17, Dpi), Math.Min(bounds.Width, bounds.Height));
                 using (var brush = new SolidBrush(contrast ? SystemColors.Highlight : Blend(face, ink, 18)))
@@ -1085,11 +1189,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         DrawFocus(e, ink);
     }
     private static readonly PointF[] GearOutline = MakeGearOutline();
-    internal static void DrawGear(Graphics g, Pen pen)
-    {
-        g.DrawPolygon(pen, GearOutline);
-        g.DrawEllipse(pen, 5.5f, 5.5f, 5, 5);
-    }
     private static PointF[] MakeGearOutline()
     {
         var points = new PointF[32];

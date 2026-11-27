@@ -564,16 +564,11 @@ internal static class PrototypeTests
         SendMessage(button.Handle, 0x0202, IntPtr.Zero, packed);
     }
 
-    internal static ToolStripMenuItem OpenGroupEffects(NotebookTabLabel label, bool useGear = false)
+    internal static ToolStripMenuItem OpenGroupEffects(Control source)
     {
-        Control source = useGear ? (Control)label.Settings : label;
-        if (useGear) ClickCaptionButton(label, label.Settings);
-        else
-        {
-            // Dispatch the native context-menu request at the caption, even on an offscreen test frame.
-            var location = label.PointToScreen(new Point(label.Width - label.Padding.Right - 1, label.Height / 2));
-            SendMessage(label.Handle, 0x007B, label.Handle, (IntPtr)((location.Y << 16) | (location.X & 0xffff)));
-        }
+        // Dispatch the native context-menu request, even on an offscreen test frame.
+        var location = source.PointToScreen(new Point(source.Width / 2, source.Height / 2));
+        SendMessage(source.Handle, 0x007B, source.Handle, (IntPtr)((location.Y << 16) | (location.X & 0xffff)));
         var popup = source.ContextMenuStrip;
         Check(popup != null && popup.Visible && popup.SourceControl == source, "The group controls did not open their context menu.");
         return popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
@@ -608,9 +603,9 @@ internal static class PrototypeTests
         Check(strip.ActiveTabKey == active, "Opening either context menu must keep the current page.");
     }
 
-    private static void PickGroupEffect(NotebookTabLabel label, string effect, bool useGear = false)
+    private static void PickGroupEffect(Control source, string effect)
     {
-        var command = OpenGroupEffects(label, useGear);
+        var command = OpenGroupEffects(source);
         command.ShowDropDown();
         var choice = command.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == effect);
         Check(!choice.Checked && command.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked) == 1,
@@ -665,12 +660,12 @@ internal static class PrototypeTests
             var atlas = label("Atlas");
             if (!reopen)
             {
-                Check(label("Tools").Settings == null && atlas.Animation == null, "Groups must start without decoration.");
+                Check(label("Tools").Buttons == null && atlas.Animation == null, "Groups must start without decoration.");
                 var pinned = label("Pinned");
-                Check(pinned.Pin == null && pinned.Floatie != null && pinned.Buttons.Controls.Count == 2 &&
-                    atlas.Buttons.Controls.Count == 2, "Pinned and notebook toolboxes must contain only Settings and Floatie or Pin.");
-                PickGroupEffect(label("Pinned"), "Flames", useGear: true);
-                Check(atlas.Animation == null && label("Pinned").Animation != null, "The Pinned gear changed another group.");
+                Check(pinned.Pin == null && pinned.Buttons.Controls.Count == 1 && pinned.Buttons.Controls[0] == pinned.Floatie &&
+                    atlas.Buttons.Controls.Count == 1 && atlas.Buttons.Controls[0] == atlas.Pin, "Each toolbox must contain just its Floatie or Pin.");
+                PickGroupEffect(pinned.Floatie, "Flames");
+                Check(atlas.Animation == null && pinned.Animation != null, "A right-click in Pinned changed another group's effect.");
                 PickGroupEffect(label("Pinned"), "None");
                 PickGroupEffect(atlas, "Snowfall");
                 PickGroupEffect(label("Workshop"), "Falling Leaves");
@@ -777,9 +772,8 @@ internal static class PrototypeTests
             DragCaption(atlas, label("Workshop"), true);
             var combined = label("Workshop / Atlas");
             Check(combined.Collapsed && combined.ListButton.Available && combined.Pin.Checked, "Combined group lost its list or pin.");
-            Check(combined.Buttons.Controls.Count == 2 && combined.Pin.Top == combined.Settings.Bottom &&
-                combined.Pin.Left == combined.Settings.Left && combined.Animation.Kind == GroupEffect.FallingLeaves,
-                "The combined group must keep its destination effect, settings and pin.");
+            Check(combined.Buttons.Controls.Count == 1 && combined.Pin.Bounds == combined.Buttons.ClientRectangle &&
+                combined.Animation.Kind == GroupEffect.FallingLeaves, "The combined group must keep its destination effect and pin.");
             var combinedKey = combined.GroupKey;
             ClickDisclosure(strip, combined);
             Check(combined.ListButton == null && strip.Items.OfType<PageTabButton>().Count(t => t.Group == combined && t.Available) == 4 &&
@@ -914,6 +908,7 @@ internal static class PrototypeTests
                 Check(!combined.Collapsed && combined.ListButton == null &&
                     strip.Items.OfType<PageTabButton>().Count(t => t.Group == combined && t.Available) == 3,
                     "Restart lost the expanded presentation of the combined group.");
+                AppearanceTests.CheckCaptionArrows(combined);
                 var tabMenu = strip.TabMenuFor(store.Read().Tabs.Single(t => t.Key == "b/1"));
                 Check(tabMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Separate Workshop from group") &&
                     tabMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Separate notebook groups"),
@@ -948,7 +943,24 @@ internal static class PrototypeTests
                 ClickInlineTarget(member, member.DetachBounds, false);
                 Check(menu.Visible && store.Read().CombinedGroups.Single().Books.Count == 3 && pages.Current == "b/1",
                     "The notebook name or a canceled icon press detached a member, dismissed the list, or changed pages.");
-                ClickInlineTarget(member, member.DetachBounds);
+                combined.ListButton.HideDropDown();
+                AppearanceTests.CheckCaptionArrows(combined);
+                var alignment = combined.TextAlign;
+                ClickCaption(combined, location: new Point(combined.Padding.Left + 1, combined.Height / 2));
+                Check(combined.TextAlign != alignment && store.Read().CombinedGroups.Single().Books.Count == 3,
+                    "Clicking a combined notebook's name must still cycle alignment.");
+                int workshop = Array.FindIndex(combined.Books, book => book.Id == "b");
+                var arrow = combined.DetachBounds(workshop);
+                var middle = new Point(arrow.Left + arrow.Width / 2, arrow.Top + arrow.Height / 2);
+                var start = combined.PointToScreen(middle);
+                var end = combined.PointToScreen(new Point(combined.Padding.Left + 1, combined.Height / 2));
+                alignment = combined.TextAlign;
+                SendCaptionDrag(combined, 0x0201, start);
+                SendCaptionDrag(combined, 0x0200, end);
+                SendCaptionDrag(combined, 0x0202, end);
+                Check(combined.TextAlign == alignment && store.Read().CombinedGroups.Single().Books.Count == 3,
+                    "Dragging away from a strip detach arrow should cancel the click.");
+                ClickCaption(combined, location: middle);
                 Application.DoEvents();
                 var afterDetach = store.Read();
                 var remainder = afterDetach.CombinedGroups.Single();
@@ -1069,6 +1081,7 @@ internal static class PrototypeTests
             }
             Check(reclaimedPreview && strip.ActiveTabKey == outside,
                 "A narrowing strip should give up decorative previews while the visible pages and list icon still fit.");
+            AppearanceTests.CheckCaptionArrows(combined);
             strip.Host.Width = 250;
             strip.MoreTabs.ShowDropDown();
             Check(!combined.ListButton.Available && strip.MoreTabs.DropDownItems.OfType<PageTabButton>()
@@ -1084,6 +1097,15 @@ internal static class PrototypeTests
             grouping.PerformClick();
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             ClickDisclosure(strip, label("Atlas / Workshop"));
+            foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
+            {
+                strip.Host.Height = HostChrome.StripHeight(dpi, true, strip.AtBottom);
+                foreach (Color surface in new[] { Color.White, Color.FromArgb(31, 31, 31), SystemColors.Window })
+                {
+                    strip.ApplyAppearance(new HostChrome { Dpi = dpi, Surface = surface, HighContrast = surface.IsSystemColor });
+                    AppearanceTests.CheckCaptionArrows(label("Atlas / Workshop"));
+                }
+            }
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
         }
     }
@@ -1166,7 +1188,7 @@ internal static class PrototypeTests
             using (var tile = new Bitmap(group.Buttons.Width, group.Buttons.Height))
             {
                 group.Buttons.DrawToBitmap(tile, group.Buttons.ClientRectangle);
-                Check(tile.GetPixel(tile.Width / 2, tile.Height / 2).ToArgb() == expected.ToArgb(),
+                Check(tile.GetPixel(tile.Width / 2, tile.Height / 4).ToArgb() == expected.ToArgb(),
                     "Combined group buttons must use a solid shade of their leftmost notebook, including with gradients enabled.");
             }
             int previous = -1;

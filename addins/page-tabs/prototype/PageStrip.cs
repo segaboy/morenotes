@@ -455,14 +455,20 @@ internal sealed class PageStrip : ToolStrip
     }
     private void AddCaption(NotebookTabLabel label)
     {
-        if (label.Pin != null) groupDrag.Attach(label);
+        if (label.Pin != null)
+        {
+            groupDrag.Attach(label);
+            label.DetachRequested += bookKey => Perform(delegate { SeparateNotebook(label.GroupKey, bookKey); });
+            label.DetachHoverChanged += book => notice.SetToolTip(label, book == null ?
+                label.Text + Environment.NewLine + label.AccessibleDescription : "Separate " + book.Name + " from group");
+        }
         label.MouseClick += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left && (label.Pin == null || !groupDrag.SuppressClick))
                 Perform(delegate { ApplyState(store.Change(s => s.CycleLabelAlignment())); });
         };
         if (label.Pin != null)
             label.Pin.Click += delegate { Perform(delegate { SetNotebookPinned(label.GroupKey, !label.Pin.Checked); }); };
-        if (label.Settings != null)
+        if (label.Buttons != null)
         {
             label.AccessibleDescription += " Right-click for group effects.";
             label.ContextMenuStrip = label.Buttons.ContextMenuStrip = groupMenu;
@@ -472,10 +478,6 @@ internal sealed class PageStrip : ToolStrip
                 notice.SetToolTip(label.Floatie, "Add a page or Sticky Note as a Floatie");
                 label.Floatie.Click += delegate { Perform(delegate { floaties.Picker.ShowFrom(label.Floatie, AtBottom); }); };
             }
-            label.Settings.Click += delegate { Perform(delegate {
-                groupMenu.Show(label.Settings, new Point(0, AtBottom ? 0 : label.Settings.Height),
-                    AtBottom ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight);
-            }); };
         }
         Host.Captions.Controls.Add(label);
         if (label.Buttons != null)
@@ -896,6 +898,7 @@ internal sealed class PageStrip : ToolStrip
     }
     private void StyleCaption(NotebookTabLabel label)
     {
+        label.Palette = appearance;
         GroupAnimation effect;
         animations.TryGetValue(highContrast ? GroupEffect.None : state.EffectFor(label.GroupKey), out effect);
         if (label.Animation != effect)
@@ -1332,11 +1335,6 @@ internal sealed class PageStrip : ToolStrip
                 label.Books = byNotebook.Select(g => g.First().Book).ToArray();
                 label.Notebook = !pinned && state.GroupByNotebook ? label.Books[0] : null;
                 string caption = pinned ? "Pinned" : label.Notebook == null ? "" : String.Join(" / ", label.Books.Select(b => b.Name));
-                if (label.Settings != null && label.Text != caption)
-                {
-                    label.Settings.AccessibleName = caption + " group settings";
-                    notice.SetToolTip(label.Settings, label.Settings.AccessibleName);
-                }
                 label.IsCombined = combined != null;
                 label.CanCollapse = (pinned || notebookGroup) && group.Skip(1).Any();
                 bool stack = label.IsCombined ? !combined.Expanded : state.CollapsedGroups.ContainsKey(label.GroupKey);
@@ -1433,7 +1431,7 @@ internal sealed class PageStrip : ToolStrip
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Right || GetItemAt(e.Location) != null || !WantsCaptionRow) return;
         // The exposed band between and beside tabs belongs to the strip window.
-        var group = labels.Values.FirstOrDefault(label => label.Visible && label.Settings != null && label.EffectBounds.Contains(e.Location));
+        var group = labels.Values.FirstOrDefault(label => label.Visible && label.Buttons != null && label.EffectBounds.Contains(e.Location));
         if (group != null) groupMenu.Show(group, group.PointToClient(PointToScreen(e.Location)));
     }
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -1562,8 +1560,9 @@ internal sealed class PageStrip : ToolStrip
             {
                 var captions = label.Pinned ? new[] { label.Text } : label.Books.Select(b => b.Name).ToArray();
                 int width = captions.Max(name => TextRenderer.MeasureText(name, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width);
+                int memberActions = label.IsCombined ? captions.Length * HostChrome.Px(20, appearance.Dpi) : 0;
                 int captionWidth = Math.Min(HostChrome.Px(240, appearance.Dpi), captions.Length * (width + HostChrome.Px(8, appearance.Dpi))
-                    + TabRenderer.CornerRadius(appearance.Dpi));
+                    + TabRenderer.CornerRadius(appearance.Dpi)) + memberActions;
                 if (label.Pinned) captionWidth = Math.Max(captionWidth, floaties.DesiredWidth(label, appearance.Dpi));
                 face.CaptionWidth = Math.Max(0, captionWidth - iconWidth);
             }
