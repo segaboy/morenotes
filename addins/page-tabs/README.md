@@ -92,7 +92,7 @@ Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the d
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
-To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then open the gear on a single tab group and choose **Apply effect → RoboCop Visor**. A red optical scan sweeps behind that group's titles, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
+To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then open the gear on a single tab group and choose **Apply effect → RoboCop Visor**. A red optical scan sweeps across the exposed group background, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
 
 ![The Tools gear applies the RoboCop theme to both groups, then the Metro Archive gear applies RoboCop Visor to that group. A magnified view shows the moving scan.](media/robocop-visor-demo.gif)
 
@@ -126,7 +126,7 @@ Right-click the group name or the exposed band beside its tabs and choose **Appl
 
 ![Translucent flames moving behind the two Open Studio tabs beside a Workshop group with its normal colors](media/group-flames.gif)
 
-Effects start off and are saved per group. When you combine groups, the group you drop onto keeps its effect. If it has none, it picks up the dragged group's effect. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still pattern. High contrast hides the effects.
+Effects start off and are saved per group. The animation shows behind the group name and in the gaps around tabs. Page tabs, the collapsed tab-list button, and the group toolbox have opaque faces above it. When you combine groups, the group you drop onto keeps its effect. If it has none, it picks up the dragged group's effect. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still pattern. High contrast hides the effects.
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. If labels are hidden or a group is in the overflow menu, right-click one of its regular tabs and choose **Pin notebook group** or **Unpin notebook group**. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 

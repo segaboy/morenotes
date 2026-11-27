@@ -360,11 +360,7 @@ internal sealed class PageStrip : ToolStrip
             foreach (var group in animatedGroups)
             {
                 Invalidate(new Rectangle(group.EffectBounds.Left, 0, group.EffectBounds.Width, Height));
-                if (group.Visible)
-                {
-                    group.Invalidate();
-                    group.Buttons.Invalidate(true);
-                }
+                if (group.Visible) group.Invalidate();
             }
         };
         VisibleChanged += delegate { UpdateEffectTimer(); };
@@ -1361,7 +1357,6 @@ internal sealed class PageStrip : ToolStrip
             }
             appearance.PaintThemeArt(e.Graphics, left, right, Height);
         }
-        if (!WantsCaptionRow) return;
         // The caption and the tab strip have separate windows. Continue each visible
         // caption's fill across the tab row before WinForms paints the individual tabs.
         foreach (var label in Host.Captions.Controls.OfType<NotebookTabLabel>())
@@ -1377,8 +1372,10 @@ internal sealed class PageStrip : ToolStrip
                 label.PaintSegments(e.Graphics, 0, Height);
                 e.Graphics.Restore(saved);
             }
-            if (label.Animation != null) label.Animation.Paint(e.Graphics, band, label.EffectBounds.Location, label.EffectBounds.Height, appearance.Dpi);
         }
+        // Keep effects on the background, including the gaps between tabs when captions are hidden.
+        foreach (var group in animatedGroups)
+            group.PaintEffect(e.Graphics, group.EffectBounds, group.EffectBounds.Location);
     }
     private void AlignNotebookCaptions()
     {

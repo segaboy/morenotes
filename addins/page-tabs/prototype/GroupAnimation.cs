@@ -5,8 +5,8 @@ using System.Drawing.Imaging;
 
 internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor }
 
-// Groups using the same effect share its tiles. The caption, tab faces and gaps
-// sample the same coordinates so the artwork continues across their boundaries.
+// Groups using the same effect share its tiles. The strip and caption backgrounds
+// sample the same coordinates so the artwork continues across the two windows.
 internal sealed class GroupAnimation : IDisposable
 {
     internal const int FrameCount = 48;
@@ -49,7 +49,7 @@ internal sealed class GroupAnimation : IDisposable
             using (var g = Graphics.FromImage(bitmap))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.ScaleTransform(width / (float)logicalWidth, height / 40f);
+                g.ScaleTransform(width / (float)logicalWidth, height / (float)GroupEffectArt.Height);
                 double progress = Frame / (double)FrameCount;
                 if (Kind == GroupEffect.Flames)
                 {

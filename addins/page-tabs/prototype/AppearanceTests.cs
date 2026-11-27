@@ -184,44 +184,70 @@ internal static class AppearanceTests
     private static void CheckEffectRendering(PageStrip strip, PageTabButton tab)
     {
         PrototypeTests.CheckGroupMenuTargets(strip, tab);
-        var apply = PrototypeTests.OpenGroupEffects(tab.Group);
-        tab.Group.ContextMenuStrip.Close();
-        foreach (var choice in apply.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Text != "None"))
+        var group = tab.Group;
+        strip.TabMenuFor((SavedTab)tab.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Collapse notebook tabs").PerformClick();
+        try
         {
-            choice.PerformClick();
-            CheckMovingFace(strip, tab, choice.Text);
+            var apply = PrototypeTests.OpenGroupEffects(group);
+            group.ContextMenuStrip.Close();
+            using (var plain = CaptureGroupLayers(strip, group))
+                foreach (var choice in apply.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Text != "None"))
+                {
+                    choice.PerformClick();
+                    CheckEffectLayers(strip, tab, plain, choice.Text);
+                }
+            apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
         }
-        apply.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
+        finally
+        {
+            strip.TabMenuFor((SavedTab)tab.Tag).Items.Cast<ToolStripItem>().Single(i => i.Text == "Expand notebook tabs").PerformClick();
+        }
     }
 
-    private static void CheckMovingFace(PageStrip strip, PageTabButton tab, string effect)
+    private static Bitmap CaptureGroupLayers(PageStrip strip, NotebookTabLabel group)
     {
-        var grid = tab.Group.Buttons;
-        using (var gridBefore = new Bitmap(grid.Width, grid.Height))
-        using (var gridAfter = new Bitmap(grid.Width, grid.Height))
-        using (var first = new Bitmap(strip.Width, strip.Height))
-        using (var second = new Bitmap(strip.Width, strip.Height))
+        var image = new Bitmap(strip.Host.Width, strip.Host.Height);
+        strip.Host.DrawToBitmap(image, strip.Host.ClientRectangle);
+        // DrawToBitmap paints overlapping siblings in reverse order. The toolbox is frontmost on screen.
+        group.Buttons.DrawToBitmap(image, group.Buttons.Bounds);
+        return image;
+    }
+
+    private static void CheckEffectLayers(PageStrip strip, PageTabButton tab, Bitmap plain, string effect)
+    {
+        var group = tab.Group;
+        var area = group.EffectBounds;
+        area.Offset(strip.Location);
+        var tabFace = tab.Bounds;
+        var listFace = group.ListButton.Bounds;
+        tabFace.Offset(strip.Location);
+        listFace.Offset(strip.Location);
+        // Sample the stripe, title/icon and fill inside each antialiased outline.
+        int radius = TabRenderer.CornerRadius(tab.Dpi);
+        tabFace.Inflate(-radius, -1);
+        listFace.Inflate(-radius, -1);
+        group.Animation.Frame = 0;
+        using (var first = CaptureGroupLayers(strip, group))
         {
-            tab.Group.Animation.Frame = 0;
-            grid.DrawToBitmap(gridBefore, grid.ClientRectangle);
-            strip.DrawToBitmap(first, strip.ClientRectangle);
-            tab.Group.Animation.Frame = GroupAnimation.FrameCount / 3;
-            grid.DrawToBitmap(gridAfter, grid.ClientRectangle);
-            strip.DrawToBitmap(second, strip.ClientRectangle);
-            int rim = 2 * HostChrome.Px(1, tab.Dpi) + TabRenderer.CornerRadius(tab.Dpi);
-            for (int y = rim; y < grid.Height - rim; y++)
-                for (int x = 1; x < grid.Width - 1; x++)
-                    Check(gridBefore.GetPixel(x, y) == gridAfter.GetPixel(x, y), effect + " bled through a group button.");
-            int faceChanges = 0, spill = 0;
-            int stripe = FlatEdgeY(tab, strip.AtBottom, 1);
-            for (int y = 0; y < first.Height; y++)
-                for (int x = 0; x < first.Width; x++)
-                {
-                    if (first.GetPixel(x, y) == second.GetPixel(x, y)) continue;
-                    if (x < tab.Group.Left || x >= tab.Group.Right || (tab.Bounds.Contains(x, y) && y == stripe)) spill++;
-                    if (tab.Bounds.Contains(x, y)) faceChanges++;
-                }
-            Check(faceChanges > 10 && spill == 0, effect + " must move inside the tab face and preserve the section stripe and neighboring groups.");
+            group.Animation.Frame = GroupAnimation.FrameCount / 3;
+            using (var next = CaptureGroupLayers(strip, group))
+            {
+                int moving = 0;
+                for (int y = 0; y < first.Height; y++)
+                    for (int x = 0; x < first.Width; x++)
+                    {
+                        Color a = first.GetPixel(x, y), b = next.GetPixel(x, y);
+                        if (!area.Contains(x, y) || tabFace.Contains(x, y) || listFace.Contains(x, y) || group.Buttons.Bounds.Contains(x, y))
+                        {
+                            if (a != b || a != plain.GetPixel(x, y))
+                                throw new InvalidOperationException(effect + " changed a control or painted outside its group at " + new Point(x, y) +
+                                    "; group " + area + ", page " + tabFace + ", list " + listFace + ", toolbox " + group.Buttons.Bounds +
+                                    ", plain/first/next " + plain.GetPixel(x, y) + " / " + a + " / " + b);
+                        }
+                        else if (a != b) moving++;
+                    }
+                Check(moving > 10, effect + " must remain visible on the exposed group background.");
+            }
         }
     }
 

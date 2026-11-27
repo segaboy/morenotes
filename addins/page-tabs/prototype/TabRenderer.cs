@@ -325,10 +325,19 @@ internal sealed class NotebookTabLabel : Label
             graphics.SetClip(shape, CombineMode.Intersect);
             PaintSegments(graphics, 0, height);
             if (Animation != null)
-                Animation.Paint(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop),
-                    EffectBounds.Height, Dpi);
+                PaintEffect(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
         }
         graphics.Restore(saved);
+    }
+    internal void PaintEffect(Graphics graphics, Rectangle area, Point origin)
+    {
+        if (Animation.Kind == GroupEffect.RoboCopVisor && Visible)
+        {
+            // Center the scanner on the exposed caption at either dock edge.
+            int captionTop = Parent.Dock == DockStyle.Top ? 0 : EffectBounds.Height - Height;
+            origin.Y += captionTop + Height / 2 - EffectBounds.Height * GroupEffectArt.VisorY / GroupEffectArt.Height;
+        }
+        Animation.Paint(graphics, area, origin, EffectBounds.Height, Dpi);
     }
     private int Boundary(int index)
     {
@@ -729,16 +738,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     e.Graphics.Restore(saved);
                 }
                 else e.Graphics.FillPath(fill, shape);
-                var group = page == null ? null : page.Group;
-                if (group != null && group.Animation != null && e.ToolStrip is PageStrip)
-                {
-                    var saved = e.Graphics.Save();
-                    e.Graphics.SetClip(shape, CombineMode.Intersect);
-                    var area = new Rectangle(1, 1, w - 2, h - 2);
-                    group.Animation.Paint(e.Graphics, area, new Point(group.EffectBounds.Left - e.Item.Bounds.Left,
-                        group.EffectBounds.Top - e.Item.Bounds.Top), group.EffectBounds.Height, Dpi);
-                    e.Graphics.Restore(saved);
-                }
                 if (contrast)
                     using (var border = new Pen(Ink) { Alignment = PenAlignment.Inset }) e.Graphics.DrawPath(border, shape);
                 if (page != null)

@@ -5,6 +5,8 @@ using System.Drawing.Drawing2D;
 internal static class GroupEffectArt
 {
     internal const int Width = 168;
+    internal const int Height = 40;
+    internal const int VisorY = 14;
     private static readonly Color[] leaves = { Color.FromArgb(186, 220, 102, 39), Color.FromArgb(188, 246, 178, 50),
         Color.FromArgb(176, 179, 66, 57), Color.FromArgb(174, 203, 154, 69) };
 
@@ -70,7 +72,7 @@ internal static class GroupEffectArt
         // Smoothly track back and forth. The readout stays visible in the still frame.
         double phase = progress * 2 * Math.PI;
         float x = Width / 2f - 57 * (float)Math.Cos(phase);
-        const float y = 14;
+        const float y = VisorY;
         using (var scanline = new Pen(Color.FromArgb(31, 111, 184, 207), .55f))
         using (var steel = new Pen(Color.FromArgb(140, 131, 209, 230), 1))
         using (var shadow = new Pen(Color.FromArgb(95, 25, 47, 62), 2))
