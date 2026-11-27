@@ -956,6 +956,7 @@ internal static class PrototypeTests
                         .SequenceEqual(before.Tabs.Select(t => t.Key)) && face(label("Personal / Workshop / Atlas")).Checked,
                     "Picking from a combined notebook must preserve its members in order and focus the new page slot in the clicked group.");
                 Console.WriteLine("PASS restored groups, drag and picker combinations, canceled and failed picks, hidden labels and duplicate pages.");
+                CheckGroupListClose(strip, pages, label("Personal / Workshop / Atlas"), duplicate);
                 return;
             }
             Check(strip.ActiveTabKey == "a/2" && ((SavedTab)face(combined).Tag).Key == "a/2", "Merging changed the active page.");
@@ -1022,6 +1023,53 @@ internal static class PrototypeTests
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
         }
+    }
+
+    private static void CheckGroupListClose(PageStrip strip, TestPages pages, NotebookTabLabel group, string duplicate)
+    {
+        var button = group.ListButton;
+        var menu = button.DropDown;
+        Func<string, PageMenuRow> row = key => menu.Items.OfType<PageMenuRow>().Single(r => (string)r.Tag == key);
+        button.ShowDropDown();
+        int count = strip.TabCount;
+        LeftClickItem(row("a/1"));
+        Check(!menu.Visible && strip.ActiveTabKey == "a/1" && pages.Current == "a/1" && strip.TabCount == count,
+            "Clicking a group menu title must activate just that tab and dismiss the list.");
+
+        button.ShowDropDown();
+        int navigations = 0;
+        pages.DuringNavigation = delegate { navigations++; };
+        var other = row(duplicate);
+        ClickCloseTarget(other, other.CloseBounds, false);
+        Check(menu.Visible && strip.TabCount == count && strip.ActiveTabKey == "a/1" && navigations == 0,
+            "Releasing outside the group row X must cancel the close without opening the row.");
+        foreach (string key in new[] { duplicate, "a/1" })
+        {
+            var target = row(key);
+            ClickCloseTarget(target, target.CloseBounds);
+            Application.DoEvents();
+            count--;
+            Check(menu.Visible && menu.Items.OfType<PageMenuRow>().Count() == count && strip.TabCount == count &&
+                !menu.Items.OfType<PageMenuRow>().Any(r => (string)r.Tag == key) &&
+                (key != duplicate || strip.ActiveTabKey == "a/1") && pages.Current == "a/1" && navigations == 0,
+                "A group row X should close its exact tab, keep the editor page and update the open list.");
+        }
+        while (count > 0)
+        {
+            var target = menu.Items.OfType<PageMenuRow>().First();
+            if (count == 1) ClickCloseTarget(target, target.CloseBounds);
+            else
+            {
+                target.Select();
+                var key = Message.Create(menu.Handle, 0x0100, (IntPtr)Keys.Delete, IntPtr.Zero);
+                Check(menu.PreProcessMessage(ref key), "The group menu did not handle Delete on its selected tab.");
+            }
+            Application.DoEvents();
+            count--;
+            Check(strip.TabCount == count && menu.Visible == (count > 0), "The group list should stay open until its final tab closes.");
+        }
+        Check(pages.Current == "a/1" && navigations == 0, "Closing the last group tab navigated the editor.");
+        Console.WriteLine("PASS group-list title activation, left close buttons, duplicates, keyboard and last-tab dismissal.");
     }
 
     private static void CheckCombinedDropColors(PageStrip strip, NotebookTabLabel source, NotebookTabLabel target)
@@ -1609,14 +1657,14 @@ internal static class PrototypeTests
         SendMessage(menu.Handle, right ? 0x0205 : 0x0202, IntPtr.Zero, point);
     }
 
-    private static void ClickCloseTarget(PageTabButton tab, bool releaseOnIcon)
+    private static void ClickCloseTarget(ToolStripItem tab, Rectangle close, bool releaseOnIcon = true)
     {
         var parent = tab.GetCurrentParent();
-        int x = tab.Bounds.Left + tab.CloseBounds.Left + tab.CloseBounds.Width / 2;
-        int y = tab.Bounds.Top + tab.Height / 2;
+        int x = tab.Bounds.Left + close.Left + close.Width / 2;
+        int y = tab.Bounds.Top + close.Top + close.Height / 2;
         Check(parent.GetItemAt(x, y) == tab, "Close target does not hit the intended tab.");
         SendMessage(parent.Handle, 0x0201, (IntPtr)1, (IntPtr)((y << 16) | x));
-        if (!releaseOnIcon) x = tab.Bounds.Left + 3;
+        if (!releaseOnIcon) x = tab.Bounds.Left + tab.Width / 2;
         SendMessage(parent.Handle, 0x0202, IntPtr.Zero, (IntPtr)((y << 16) | x));
     }
 
@@ -1626,9 +1674,9 @@ internal static class PrototypeTests
         string selected = strip.ActiveTabKey, page = source.Current;
         var duplicate = strip.Items.OfType<PageTabButton>().First(t => !t.Checked && ((SavedTab)t.Tag).Page.Id == page);
         AppearanceTests.TogglePin(strip, duplicate, true);
-        ClickCloseTarget(duplicate, false);
+        ClickCloseTarget(duplicate, duplicate.CloseBounds, false);
         Check(strip.TabCount == count && strip.ActiveTabKey == selected, "Dragging off the close icon activated or closed its tab.");
-        ClickCloseTarget(duplicate, true);
+        ClickCloseTarget(duplicate, duplicate.CloseBounds);
         Check(!strip.Items.Contains(duplicate) && strip.TabCount == count - 1 && strip.ActiveTabKey == selected && source.Current == page,
             "Closing a pinned duplicate must preserve the selected tab and editor page.");
 
@@ -1636,13 +1684,13 @@ internal static class PrototypeTests
         strip.MoreTabs.ShowDropDown();
         var hidden = strip.MoreTabs.DropDownItems.OfType<PageTabButton>().First();
         string hiddenKey = ((SavedTab)hidden.Tag).Key;
-        ClickCloseTarget(hidden, true);
+        ClickCloseTarget(hidden, hidden.CloseBounds);
         Check(!strip.Items.OfType<PageTabButton>().Any(t => ((SavedTab)t.Tag).Key == hiddenKey) &&
             strip.TabCount == count - 2 && strip.ActiveTabKey == selected && source.Current == page,
             "Closing an overflow tab switched pages or failed to remove it.");
         strip.Host.Width = 850;
         var active = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-        ClickCloseTarget(active, true);
+        ClickCloseTarget(active, active.CloseBounds);
         Check(!strip.Items.Contains(active) && strip.TabCount == count - 3 && source.Current == page, "Closing the active tab changed the editor page.");
         while (strip.TabCount > 0)
         {

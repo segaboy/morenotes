@@ -1716,7 +1716,7 @@ internal sealed class PageStrip : ToolStrip
         for (int i = 0; i < sections.Length; i++)
         {
             menu.Add(label.Pinned ? new BookmarkHeader(label.Text, label.GroupFill) : NotebookHeading(label.Books[i]));
-            foreach (var page in sections[i]) AddGroupPage(menu, page);
+            foreach (var page in sections[i]) AddGroupPage(menu, label, page);
         }
         string groupKey = label.GroupKey;
         menu.Add(new ToolStripSeparator());
@@ -1730,18 +1730,37 @@ internal sealed class PageStrip : ToolStrip
         Color fill = state.ThemesEnabled ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
         return new BookmarkHeader(book.Name, fill, book);
     }
-    private void AddGroupPage(ToolStripItemCollection menu, PageTabButton button)
+    private void AddGroupPage(ToolStripItemCollection menu, NotebookTabLabel label, PageTabButton button)
     {
         var tab = (SavedTab)button.Tag;
         bool current = tab.Key == activeKey;
         var row = new PageMenuRow(tab.Page, tab.Page.Location, button.GroupSectionColor, current, current ? selectedTabFont : tabFont,
-            captionFont, appearance.Dpi, AtBottom) { Tag = tab.Key };
+            captionFont, appearance.Dpi, AtBottom, () => Perform(delegate { CloseListedTab(label, tab); })) { Tag = tab.Key };
         row.Click += delegate { Perform(delegate {
             ApplyState(store.Read());
             var selected = state.Tabs.Find(t => t.Key == tab.Key);
             if (selected != null) OpenSaved(selected.Page, selected);
         }); };
         menu.Add(row);
+    }
+    private void CloseListedTab(NotebookTabLabel label, SavedTab tab)
+    {
+        var list = label.ListButton;
+        var popup = list.DropDown;
+        int index = popup.Items.OfType<PageMenuRow>().TakeWhile(row => (string)row.Tag != tab.Key).Count();
+        CloseTab(tab);
+        if (popup.IsDisposed || !popup.Visible) return;
+        if (label.IsDisposed || list.IsDisposed || label.ListButton != list || !list.Available)
+        {
+            popup.Close();
+            return;
+        }
+        popup.SuspendLayout();
+        try { BuildGroupMenu(label); }
+        finally { popup.ResumeLayout(true); }
+        list.AlignOpenMenu();
+        var rows = popup.Items.OfType<PageMenuRow>().ToArray();
+        if (rows.Length > 0) rows[Math.Min(index, rows.Length - 1)].Select();
     }
     private void AddCollapseCommand(ToolStripItemCollection menu, NotebookTabLabel label)
     {

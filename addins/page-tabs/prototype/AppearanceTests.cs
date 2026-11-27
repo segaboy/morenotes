@@ -836,6 +836,18 @@ internal static class AppearanceTests
             face.Offset(row.Bounds.Location);
             int cell = face.Right - row.SectionWidth, y = face.Top + face.Height / 2;
             var color = palette.SectionFill(row.SectionColor, row.SectionName);
+            if (row.Tag is string)
+            {
+                var close = row.CloseBounds;
+                close.Offset(row.Bounds.Location);
+                Check(close.Width >= HostChrome.Px(12, palette.Dpi) && close.Left >= row.Bounds.Left &&
+                    close.Right <= face.Left + HostChrome.Px(32, palette.Dpi) && close.Top <= y && y < close.Bottom,
+                    "A group page row needs a scaled close target at its left edge.");
+                int center = close.Left + close.Width / 2, radius = HostChrome.Px(5, palette.Dpi);
+                Check(Enumerable.Range(center - radius, 2 * radius + 1).Select(x => image.GetPixel(x, y).ToArgb()).Distinct().Count() > 1,
+                    "The close glyph must be visible on every group page row at " + palette.Dpi + " DPI.");
+            }
+            else Check(row.CloseBounds.IsEmpty, "Bookmark rows must not acquire a tab close target.");
             Check(row.SectionWidth == column && face.Left == first.Left && face.Right == first.Right &&
                 image.GetPixel(cell + 2 * edge, y).ToArgb() == color.ToArgb() &&
                 image.GetPixel(face.Right - 3 * edge, y).ToArgb() == color.ToArgb(),

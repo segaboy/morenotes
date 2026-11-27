@@ -42,6 +42,7 @@ internal sealed class BookmarkButton : StripMenuButton
 
 internal sealed class GroupListButton : StripMenuButton
 {
+    protected override ToolStripDropDown CreateDefaultDropDown() { return new GroupPageMenu { OwnerItem = this }; }
     internal PageTabButton[][] MenuSections = new PageTabButton[0][];
     internal PageTabButton[] Previews { get; private set; }
     internal int IconWidth { get; private set; }
@@ -82,6 +83,8 @@ internal sealed class GroupListButton : StripMenuButton
             return MenuLocation(strip.RectangleToScreen(anchor), strip.AtBottom);
         }
     }
+
+    internal void AlignOpenMenu() { DropDown.Location = DropDownLocation; }
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -741,21 +744,19 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         var tab = e.Item as PageTabButton;
         if (tab == null) { PaintCommand(e); return; }
         PaintTab(e, tab);
-        PaintClose(e.Graphics, tab);
+        PaintCloseGlyph(e.Graphics, tab.CloseBounds, TextColor(tab), Background(tab), tab.CloseHovered);
     }
-    private void PaintClose(Graphics g, PageTabButton tab)
+    internal void PaintCloseGlyph(Graphics g, Rectangle box, Color ink, Color background, bool hovered)
     {
-        var box = tab.CloseBounds;
-        float cx = box.Left + (box.Width - 1) / 2f, cy = (box.Height - 1) / 2f;
-        Color ink = TextColor(tab);
+        float cx = box.Left + (box.Width - 1) / 2f, cy = box.Top + (box.Height - 1) / 2f;
         var saved = g.Save();
         try
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            if (tab.CloseHovered)
+            if (hovered)
             {
                 int radius = HostChrome.Px(8, Dpi);
-                using (var fill = new SolidBrush(contrast ? SystemColors.Highlight : Blend(Background(tab), ink, 18)))
+                using (var fill = new SolidBrush(contrast ? SystemColors.Highlight : Blend(background, ink, 18)))
                     g.FillEllipse(fill, cx - radius, cy - radius, 2 * radius, 2 * radius);
                 if (contrast) ink = SystemColors.HighlightText;
             }
