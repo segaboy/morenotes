@@ -266,6 +266,7 @@ internal static class FloatieTests
                 Check(pinned() == null && icons.Length == 2 && icons.Select(i => ((SavedPage)i.Tag).Id).SequenceEqual(expected) &&
                     icons[0].Right <= icons[1].Left && tools.ClientSize.Width - icons[1].Right < icons[1].Width &&
                     icons[0].AccessibleName.Contains("Dashboard"), "Floatie icons lost order, accessible titles or right alignment.");
+                CheckFloatieIconCommands(strip, store, icons[0], icons[1]);
                 foreach (var surface in new[] { Color.WhiteSmoke, Color.FromArgb(25, 25, 25), SystemColors.Window })
                 {
                     strip.ApplyAppearance(new HostChrome { Dpi = layout.Dpi, Surface = surface, HighContrast = surface.IsSystemColor });
@@ -610,6 +611,67 @@ internal static class FloatieTests
         preview.CopyPixels(new Wpf.Int32Rect(3, 3, 1, 1), pixel, 4, 0);
         Check(Color.FromArgb(pixel[3], pixel[2], pixel[1], pixel[0]).ToArgb() == paper.ToArgb(),
             "The painted Floatie page background differs from the referenced paper.");
+    }
+
+    private static void CheckFloatieIconCommands(PageStrip strip, SessionStore store, FloatiePageButton icon, FloatiePageButton neighbor)
+    {
+        var first = (SavedPage)icon.Tag;
+        var other = (SavedPage)neighbor.Tag;
+        const string emoji = "\U0001F3B8";
+        strip.SetFloatieIcon(first, emoji);
+        SendMessage(icon.Handle, 0x02a1, IntPtr.Zero, IntPtr.Zero); // WM_MOUSEHOVER
+        var tip = VisibleFloatieTip(first.BookmarkTitle);
+        Check(tip != IntPtr.Zero, "Hovering a Floatie must show its native title tooltip.");
+        strip.RefreshActive();
+        strip.RefreshActive();
+        Check(VisibleFloatieTip(first.BookmarkTitle) == tip && ((SavedPage)icon.Tag).FloatieEmoji == emoji && icon.NoteTitle == first.BookmarkTitle &&
+            ((SavedPage)neighbor.Tag).FloatieEmoji == null && neighbor.NoteTitle == other.BookmarkTitle,
+            "Refreshing the shelf must retain each note title and its own icon.");
+        // Construct the custom-entry field without showing a dialog or opening the Windows emoji panel.
+        using (var picker = new FloatieIconPicker((SavedPage)icon.Tag, (TabRenderer)strip.Renderer))
+        {
+            var field = picker.Controls.OfType<TableLayoutPanel>().Single().Controls.OfType<TextBox>().Single();
+            Check(field.Text == emoji && ((Button)picker.AcceptButton).Enabled, "The icon picker did not start with the current emoji.");
+            field.Text = "\U0001F469\U0001F3FD\u200D\U0001F3A4";
+            Check(picker.SelectedEmoji == field.Text && ((Button)picker.AcceptButton).Enabled,
+                "The entry field rejected a joined emoji with a skin tone.");
+            field.Text = "ab";
+            Check(!((Button)picker.AcceptButton).Enabled, "The picker allowed a text label in a single icon cell.");
+        }
+        Click(icon, true);
+        var commands = icon.ContextMenuStrip;
+        Check(VisibleFloatieTip(first.BookmarkTitle) == IntPtr.Zero && commands.Visible &&
+            commands.Items.Cast<ToolStripItem>().Any(i => i.Text == "Change icon…"),
+            "A Floatie lacks its change-icon command.");
+        var reset = commands.Items.Cast<ToolStripItem>().Single(i => i.Text == "Use page icon");
+        Check(reset.Enabled, "A custom Floatie icon could not be reset.");
+        reset.PerformClick();
+        commands.Close();
+        Check(((SavedPage)icon.Tag).FloatieEmoji == null && store.Read().Floaties.All(p => p.FloatieEmoji == null),
+            "Reset did not restore the default Floatie page icon.");
+    }
+
+    private delegate bool EnumWindow(IntPtr window, IntPtr parameter);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumWindow visit, IntPtr parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int length);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+
+    private static IntPtr VisibleFloatieTip(string title)
+    {
+        // A common-controls tooltip supplies its active text through WM_GETTEXT.
+        // FindWindowEx searches its creation-time caption, which remains empty.
+        IntPtr found = IntPtr.Zero;
+        EnumThreadWindows(GetCurrentThreadId(), delegate(IntPtr window, IntPtr unused) {
+            if (!IsWindowVisible(window) || !(NativeWindow.FromHandle(window) is FloatieTitleTip)) return true;
+            var text = new System.Text.StringBuilder(title.Length + 2);
+            GetWindowText(window, text, text.Capacity);
+            if (text.ToString() != title) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
     }
 
     private static void CheckBookmarkGlyph(FloatiePageButton icon, Color band)

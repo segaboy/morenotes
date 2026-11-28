@@ -146,6 +146,7 @@ internal static class BookmarkPickerTests
             CheckVisiblePages(menu, "b/sibling");
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), false);
             CheckVisiblePages(menu);
+            BlankSection(menu, "bs");
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), true);
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/1"), true);
             CheckVisiblePages(menu, "b/1", "b/sibling");
@@ -173,6 +174,11 @@ internal static class BookmarkPickerTests
             Check(!store.Read().Bookmarks.Any() && menu.DropDownItems.OfType<BookmarkHeader>().Count() == 2 &&
                 BlankSection(menu, "empty") != null && strip.IsSelected("b/1") && strip.TabCount == 2,
                 "The section X must remove just that section and its pages and preserve neighboring bookmarks and open tabs.");
+            blank = BlankSection(menu, "empty");
+            PrototypeTests.ClickInlineTarget(blank, blank.SectionCloseBounds);
+            Check(menu.DropDown.Visible && !menu.DropDownItems.OfType<PageMenuRow>().Any() &&
+                Notebook(menu, "b").GroupLast == Notebook(menu, "b"),
+                "Deleting the last section must leave the open notebook heading as a standalone pill.");
             header = Notebook(menu, "b");
             PrototypeTests.ClickInlineTarget(header, header.PickerBounds);
             section = Browse(Browse(header, "g"), "bs");

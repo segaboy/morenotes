@@ -70,7 +70,7 @@ internal sealed partial class PageStrip
                 }
             Func<WorkingSet, bool> refresh = s => {
                 bool changed = s.UpdateBookmarkOwners(owners);
-                if (catalog != null) changed |= s.UpdateBookmarkBranches(catalog.Notebooks, catalog.Sections);
+                if (catalog != null) changed |= s.UpdateBookmarkBranches(catalog);
                 return changed;
             };
             try { ApplyState(store.Change(refresh)); }
@@ -213,8 +213,10 @@ internal sealed partial class PageStrip
         Action removeSection = null;
         // Old files can have two identically named sections and no IDs. Until
         // OneNote identifies the section, only the page's own X is unambiguous.
-        if (section != null && section.SectionId.Length != 0)
-            removeSection = () => Perform(delegate { ApplyState(store.Change(s => s.SetBookmarked(section, false))); });
+        if (section != null && (section.SectionId.Length != 0 || page == null))
+            removeSection = () => Perform(delegate { ApplyState(store.Change(s =>
+                (section.SectionId.Length != 0 || !s.Bookmarks.Any(p => s.SameBookmarkSection(p.Location, section))) &&
+                s.SetBookmarked(section, false))); });
         row.EnableSectionActions(removeSection);
         if (page != null) row.Click += delegate { Perform(delegate { button.HideDropDown(); OpenSaved(page); }); };
         // An unknown section is still a scoped picker. Do not broaden it to the whole notebook.

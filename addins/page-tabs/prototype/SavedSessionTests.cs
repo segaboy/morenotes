@@ -102,6 +102,12 @@ internal static class SavedSessionTests
         var second = new SavedPage("b", "Reference", "");
         store.Change(s => WorkingSet.Keep(s.Floaties, first));
         store.Change(s => WorkingSet.Keep(s.Floaties, second));
+        const string guitarist = "\U0001F469\U0001F3FD\u200D\U0001F3A4";
+        Check(store.Read().Floaties.All(p => p.FloatieEmoji == null) &&
+            FloatieIconPicker.IsIcon("1\uFE0F\u20E3") && FloatieIconPicker.IsIcon("\U0001F1FA\U0001F1F8") &&
+            !FloatieIconPicker.IsIcon("\U0001F3B8\U0001F3B8") && !FloatieIconPicker.IsIcon("abc"),
+            "The Floatie picker must accept a single composite emoji and keep existing page icons by default.");
+        store.Change(s => s.SetFloatieEmoji(first, guitarist));
         var green = Color.FromArgb(50, 205, 50);
         const string paperRevision = "2026-02-12T08:00:00.000Z";
         Check(store.Read().Floaties.All(p => p.PaperColor.IsEmpty), "A Floatie without saved paper should follow Office.");
@@ -115,7 +121,8 @@ internal static class SavedSessionTests
             reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
             "Saving a Floatie must retain reference order, separate same-title pages, reuse a changed ID, and preserve pins and bookmarks.");
         var reference = reopened.Floaties[0];
-        Check(reference.PaperColor.ToArgb() == green.ToArgb() && reference.PaperRevision == paperRevision &&
+        Check(reference.FloatieEmoji == guitarist && reopened.Floaties[1].FloatieEmoji == null &&
+            reference.PaperColor.ToArgb() == green.ToArgb() && reference.PaperRevision == paperRevision &&
             reopened.Floaties[1].PaperColor.IsEmpty && reopened.Tabs[0].Page.PaperColor.IsEmpty && reopened.Bookmarks[0].PaperColor.IsEmpty,
             "A restart or new runtime page ID lost confirmed paper or applied it to another reference.");
         var savedXml = System.Xml.Linq.XElement.Load(path);
@@ -123,8 +130,12 @@ internal static class SavedSessionTests
             savedXml.Descendants("page").Count(p => p.Attribute("paperColor") != null) == 1, "Only the matching Floatie should store paper.");
         const string newerRevision = "2026-02-12T09:00:00.000Z";
         var newer = otherWindow.Change(s => s.SetFloatiePaper(observed.Floaties[0], Color.Orchid, newerRevision));
+        var defaultIcon = store.Change(s => s.SetFloatieEmoji(first, null));
+        Check(defaultIcon.Floaties[0].FloatieEmoji == null && defaultIcon.Floaties[0].PaperColor.ToArgb() == Color.Orchid.ToArgb() &&
+            System.Xml.Linq.XElement.Load(path).Descendants("page").All(p => p.Attribute("emoji") == null),
+            "Resetting a Floatie icon overwrote a concurrent change to its paper or left the emoji behind.");
         var delayed = store.Change(s => s.SetFloatiePaper(reference, Color.Empty, paperRevision));
-        Check(newer.Floaties[0].Id == "a2" && delayed.Revision == newer.Revision &&
+        Check(newer.Floaties[0].Id == "a2" && delayed.Revision == defaultIcon.Revision &&
             delayed.Floaties[0].PaperColor.ToArgb() == Color.Orchid.ToArgb() && delayed.Floaties[0].PaperRevision == newerRevision,
             "A late automatic-paper observation from another window erased the newer custom color.");
         reference = otherWindow.Read().Floaties[0];
@@ -132,6 +143,7 @@ internal static class SavedSessionTests
         Check(cleared.Floaties[0].Id == "a2" && cleared.Floaties[0].PaperRevision == null &&
             new SessionStore(path).Read().Floaties[0].PaperColor.IsEmpty, "Confirmed automatic paper did not clear the stored color.");
         store.Change(s => s.Floaties.RemoveAll(first.Matches) > 0);
+        store.Change(s => s.SetFloatieEmoji(first, guitarist));
         store.Change(s => s.SetFloatiePaper(first, green, paperRevision));
         reopened = new SessionStore(path).Read();
         Check(reopened.Floaties.Single().Id == "b" && reopened.Tabs.Single().Pinned && reopened.Bookmarks.Single().Id == "a",
@@ -534,13 +546,21 @@ internal static class SavedSessionTests
                         "The bookmark X must remove exactly the clicked reference and preserve the editor and tabs.");
                     dropdown.HideDropDown();
                     dropdown.ShowDropDown();
-                    var last = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
+                    var last = dropdown.DropDownItems.OfType<PageMenuRow>().Single(r => r.HasPage);
                     PrototypeTests.ClickInlineTarget(last, last.CloseBounds);
                     Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0 && !opened.Bookmarked &&
                         opened.Checked && ((SavedTab)opened.Tag).Pinned, "Removing the bookmark must clear its star while keeping the active pinned tab.");
                     dropdown.ShowDropDown();
+                    var emptySection = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
+                    Check(!emptySection.HasPage && emptySection.SectionName == "Projects",
+                        "Removing the last page lost its saved section.");
+                    PrototypeTests.ClickInlineTarget(emptySection, emptySection.SectionCloseBounds);
+                    Check(!dropdown.DropDownItems.OfType<PageMenuRow>().Any() && dropdown.DropDownItems.OfType<BookmarkHeader>().Any(),
+                        "Removing the saved section lost the notebook heading.");
+                    foreach (var heading in dropdown.DropDownItems.OfType<BookmarkHeader>().ToArray())
+                        PrototypeTests.ClickInlineTarget(heading, heading.CloseBounds);
                     Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Name == "NewTab",
-                        "Removing the last bookmark left a stale row or command in the list.");
+                        "Removing the remaining notebook bookmarks must empty the list.");
                     dropdown.HideDropDown();
                     foreach (var tab in store.Read().Tabs) strip.CloseTab(tab);
                     PrototypeTests.Option(strip, "Appearance", "RoboCop").PerformClick();

@@ -12,12 +12,6 @@ using WpfButton = System.Windows.Controls.Button;
 // The document and header inside the region use WPF device-independent units.
 internal sealed class FloatieViewer : Form
 {
-    private sealed class FrameOwner : IWin32Window
-    {
-        public IntPtr Handle { get; private set; }
-        internal FrameOwner(IntPtr frame) { Handle = frame; }
-    }
-
     internal readonly ScrollViewer Viewport;
     internal readonly WpfButton OpenTabButton;
     internal Rectangle CalloutBody { get; private set; }
@@ -93,7 +87,7 @@ internal sealed class FloatieViewer : Form
     internal bool ShowAnchored(IntPtr frame, Rectangle hostClientScreen, Rectangle iconScreen, bool atBottom)
     {
         if (frame == IntPtr.Zero || !Place(hostClientScreen, iconScreen, atBottom)) return false;
-        Show(new FrameOwner(frame));
+        Show(new OneNoteFrameOwner(frame));
         // The HWND now identifies its monitor and WPF's effective DPI.
         Reanchor(hostClientScreen, iconScreen, atBottom);
         if (IsDisposed) return false;

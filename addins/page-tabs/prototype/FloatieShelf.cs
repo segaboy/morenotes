@@ -30,6 +30,7 @@ internal sealed class FloatiePicker : AnchoredPicker
 internal sealed class FloatiePageButton : Button
 {
     internal TabRenderer Palette;
+    internal string NoteTitle { get { var page = Tag as SavedPage; return page == null ? AccessibleName : page.BookmarkTitle; } }
 
     internal FloatiePageButton()
     {
@@ -42,7 +43,6 @@ internal sealed class FloatiePageButton : Button
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Color.Transparent;
         TabStop = false;
-        Cursor = Cursors.Hand;
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -53,6 +53,14 @@ internal sealed class FloatiePageButton : Button
                 TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             return;
         }
+        var page = (SavedPage)Tag;
+        if (page.FloatieEmoji != null)
+        {
+            using (var emojiFont = new Font("Segoe UI Emoji", Math.Max(1, Height * .74f), FontStyle.Regular, GraphicsUnit.Pixel))
+                TextRenderer.DrawText(g, page.FloatieEmoji, emojiFont, ClientRectangle, ForeColor, TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
         float dpiScale = Palette == null ? 1f : Palette.Dpi / 96f;
         float scale = Math.Min(dpiScale, Math.Min(Width / 13f, Height / 15f));
         if (scale <= 0) return;
@@ -60,7 +68,7 @@ internal sealed class FloatiePageButton : Button
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform(Width / 2f, Height / 2f);
         g.ScaleTransform(scale, scale);
-        DrawPage(g, (SavedPage)Tag);
+        DrawPage(g, page);
         g.Restore(state);
     }
 
@@ -104,19 +112,21 @@ internal sealed class FloatieShelf : IDisposable
     private readonly List<FloatiePageButton> icons = new List<FloatiePageButton>();
     private readonly ContextMenuStrip moreMenu = new ContextMenuStrip();
     private FloatiePageButton more;
-    private readonly ToolTip notice;
+    private readonly FloatieTitleTip notice = new FloatieTitleTip();
     private readonly Action<SavedPage, Func<Rectangle>> open;
     private readonly Action<SavedPage> remove;
+    private readonly Action<SavedPage, string> changeIcon;
     private readonly PageStrip strip;
     private List<SavedPage> references = new List<SavedPage>();
 
-    internal FloatieShelf(PageStrip strip, IPages pages, ToolTip notice, Action<SavedPage> keep,
-        Action<SavedPage, Func<Rectangle>> open, Action<SavedPage> remove, Action<bool> showStickyPicker)
+    internal FloatieShelf(PageStrip strip, IPages pages, Action<SavedPage> keep, Action<SavedPage, Func<Rectangle>> open,
+        Action<SavedPage> remove, Action<SavedPage, string> changeIcon, Action<bool> showStickyPicker)
     {
         this.strip = strip;
-        this.notice = notice;
         this.open = open;
         this.remove = remove;
+        this.changeIcon = changeIcon;
+        Menu.DropDown.ShowItemToolTips = moreMenu.ShowItemToolTips = true;
         Picker = new FloatiePicker(pages, keep, showStickyPicker);
         FloatiePicker.AttachSources(add, pages, keep, showStickyPicker);
         Menu.DropDownItems.Add(add);
@@ -156,9 +166,14 @@ internal sealed class FloatieShelf : IDisposable
             {
                 var removeMenu = new ContextMenuStrip { Renderer = moreMenu.Renderer, Font = moreMenu.Font };
                 var icon = new FloatiePageButton { ContextMenuStrip = removeMenu, Palette = moreMenu.Renderer as TabRenderer };
-                SavedPage removeTarget = null;
-                removeMenu.Opening += delegate { removeTarget = icon.Tag as SavedPage; };
-                removeMenu.Items.Add("Remove Floatie", null, delegate { if (removeTarget != null) remove(removeTarget); });
+                SavedPage target = null;
+                var reset = AddIconCommands(removeMenu.Items, () => target);
+                removeMenu.Opening += delegate {
+                    target = icon.Tag as SavedPage;
+                    reset.Enabled = target != null && target.FloatieEmoji != null;
+                    notice.Hide(icon);
+                };
+                removeMenu.Items.Add("Remove Floatie", null, delegate { if (target != null) remove(target); });
                 icon.Disposed += delegate { removeMenu.Dispose(); };
                 icon.Click += delegate {
                     var page = (SavedPage)icon.Tag;
@@ -168,6 +183,7 @@ internal sealed class FloatieShelf : IDisposable
                         return current == null ? Rectangle.Empty : ScreenBounds(current);
                     });
                 };
+                AttachHint(icon);
                 label.Controls.Add(icon);
                 icons.Add(icon);
             }
@@ -175,9 +191,9 @@ internal sealed class FloatieShelf : IDisposable
             {
                 icons[i].Tag = pages[i];
                 icons[i].Invalidate();
+                notice.Refresh(icons[i]);
             }
             icons[i].AccessibleName = "Show Floatie: " + pages[i].BookmarkTitle;
-            notice.SetToolTip(icons[i], pages[i].Caption);
         }
         if (more == null)
         {
@@ -188,9 +204,41 @@ internal sealed class FloatieShelf : IDisposable
                 moreMenu.Show(more, new Point(0, strip.AtBottom ? 0 : more.Height),
                     strip.AtBottom ? ToolStripDropDownDirection.AboveRight : ToolStripDropDownDirection.BelowRight);
             };
-            notice.SetToolTip(more, more.AccessibleName);
+            AttachHint(more);
             label.Controls.Add(more);
         }
+    }
+
+    private void AttachHint(FloatiePageButton icon)
+    {
+        icon.MouseHover += delegate {
+            if (icon.ContextMenuStrip == null || !icon.ContextMenuStrip.Visible) notice.Show(icon);
+        };
+        icon.MouseLeave += delegate { notice.Hide(icon); };
+        icon.MouseDown += delegate { notice.Hide(icon); };
+        icon.VisibleChanged += delegate { if (!icon.Visible) notice.Hide(icon); };
+        icon.Disposed += delegate { notice.Hide(icon); };
+    }
+
+    private ToolStripMenuItem AddIconCommands(ToolStripItemCollection items, Func<SavedPage> target)
+    {
+        items.Add("Change icon…", null, delegate {
+            var page = target();
+            if (page == null) return;
+            strip.BeginInvoke((Action)delegate {
+                var current = references.Find(page.Matches);
+                if (strip.IsDisposed || !strip.Host.Visible || !strip.Host.Enabled || current == null) return;
+                using (var picker = new FloatieIconPicker(current, (TabRenderer)strip.Renderer))
+                    if (picker.ShowDialog(new OneNoteFrameOwner(NativeLayout.RootOf(strip.Host.Handle))) == DialogResult.OK)
+                        changeIcon(current, picker.SelectedEmoji);
+            });
+        });
+        var reset = new ToolStripMenuItem("Use page icon", null, delegate {
+            var page = target();
+            if (page != null) changeIcon(page, null);
+        });
+        items.Add(reset);
+        return reset;
     }
 
     private static Rectangle ScreenBounds(Control button)
@@ -203,10 +251,11 @@ internal sealed class FloatieShelf : IDisposable
         foreach (var page in pages)
         {
             var saved = page;
-            var row = new ToolStripMenuItem(page.BookmarkTitle.Replace("&", "&&")) { ToolTipText = page.Caption };
+            var row = new ToolStripMenuItem(page.BookmarkTitle.Replace("&", "&&")) { ToolTipText = page.BookmarkTitle };
             row.DropDownItems.Add("Show Floatie", null, delegate {
                 strip.BeginInvoke((Action)delegate { open(saved, anchor); });
             });
+            AddIconCommands(row.DropDownItems, () => saved).Enabled = page.FloatieEmoji != null;
             row.DropDownItems.Add("Remove Floatie", null, delegate { remove(saved); });
             items.Add(row);
         }
@@ -253,6 +302,7 @@ internal sealed class FloatieShelf : IDisposable
 
     public void Dispose()
     {
+        notice.Dispose();
         moreMenu.Dispose();
     }
 }

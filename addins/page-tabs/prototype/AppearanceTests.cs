@@ -485,6 +485,8 @@ internal static class AppearanceTests
         string active = strip.ActiveTabKey;
         using (var plain = CaptureGroupLayers(strip, target))
         {
+            Check(source.Cursor == source.Parent.Cursor && source.Pin.Cursor == source.Parent.Cursor &&
+                source.CloseGroup.Cursor == source.Parent.Cursor, "A group and its buttons must inherit the host pointer.");
             var grab = source.PointToScreen(new Point(source.Width / 3, source.Height / 2));
             var sourceBounds = strip.RectangleToScreen(source.EffectBounds);
             PrototypeTests.SendCaptionDrag(source, 0x0201, grab);
@@ -511,6 +513,7 @@ internal static class AppearanceTests
                     var intermediate = paints.Colors.Where(c => c != sourceColor.ToArgb() && c != plain.GetPixel(probe.X, probe.Y).ToArgb()).Distinct().Count();
                     Check(palette.HighContrast ? intermediate == 1 : intermediate >= 4, "The visible drop frame skipped the expected animation steps.");
                 }
+                Check(source.Cursor == Cursors.SizeAll, "The move cursor must stay visible during a group drag.");
                 CheckDragPreview(source, grab, band, sourceBounds);
                 // Passing over Pinned cancels the first dwell. Re-entering starts a fresh one.
                 var pinned = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.Pinned);
@@ -535,6 +538,7 @@ internal static class AppearanceTests
                 }
             }
             finally { source.Capture = false; }
+            Check(source.Cursor == source.Parent.Cursor, "Finishing a group drag must restore the host pointer.");
             Check(DragPreviewFor(source) == IntPtr.Zero, "Losing capture left the drag silhouette on screen.");
             PrototypeTests.SendCaptionDrag(source, 0x0201, grab);
             PrototypeTests.SendCaptionDrag(source, 0x0200, band);
@@ -618,7 +622,7 @@ internal static class AppearanceTests
                 var palette = (TabRenderer)strip.Renderer;
                 foreach (var tab in tabs)
                 {
-                    int fill = (tab.Checked ? palette.MutedSection(tab.SectionColor) : tab.Selected ? palette.Hover : palette.Tab).ToArgb();
+                int fill = palette.Background(tab).ToArgb();
                     int cy = tab.Bounds.Top + tab.Height / 2, right = tab.Bounds.Right;
                     int cx = right - (tab.CloseBounds.Width + 1) / 2;
                     // Check the ellipsis side throughout the cross, and the straight part of the outer edge.
@@ -730,7 +734,7 @@ internal static class AppearanceTests
         CheckCustomTheme(strip, layout, notebook, alf, colors);
         CheckCustomTheme(strip, layout, notebook, christmas, colors);
         strip.Attach(layout.Reserve(), layout);
-        Console.WriteLine("PASS shared star and gear tab, settings dependencies, remembered preferences and reclaimed document height with pins.");
+        Console.WriteLine("PASS shared Bookmarks and Settings tab, settings dependencies, remembered preferences and reclaimed document height with pins.");
     }
 
     private static void CheckCustomTheme(PageStrip strip, NativeLayout layout, ToolStripMenuItem notebook, ToolStripMenuItem choice, ToolStripMenuItem enable)
@@ -1074,6 +1078,57 @@ internal static class AppearanceTests
         }
     }
 
+    internal static void CheckExpandedMemberBands(PageStrip strip, NotebookTabLabel group)
+    {
+        var pages = strip.Items.OfType<PageTabButton>().Where(t => t.Group == group && t.Available)
+            .ToLookup(t => ((SavedTab)t.Tag).Page.Notebook.Id);
+        bool blend = group.Gradient;
+        var alignment = group.TextAlign;
+        using (var image = new Bitmap(group.Width, 1))
+        using (var graphics = Graphics.FromImage(image))
+        try
+        {
+            group.Gradient = false;
+            group.PaintSegments(graphics, 0, 1);
+            int start = 0, radius = TabRenderer.CornerRadius(group.Dpi);
+            for (int i = 0; i < group.Books.Length; i++)
+            {
+                var book = group.Books[i];
+                if (!pages.Contains(book.Id))
+                {
+                    Check(group.DetachBounds(i).IsEmpty, "An overflowed notebook retained a caption action.");
+                    continue;
+                }
+                var first = pages[book.Id].First();
+                var last = pages[book.Id].Last();
+                int end = Math.Min(group.Width, last.Bounds.Right + last.Margin.Right - group.Left);
+                if (group.BandColors != null)
+                {
+                    for (int x = start; x < end; x++)
+                        Check(image.GetPixel(x, 0).ToArgb() == group.BandColors[i].ToArgb(),
+                            "An expanded notebook's color extends outside its tabs.");
+                    if (start == 0) Check(group.Buttons.BackColor.ToArgb() == group.Palette.GroupButtonFill(group.BandColors[i]).ToArgb(),
+                        "The toolbox lost the leading visible notebook color.");
+                }
+                start = end;
+                int left = first.Bounds.Left - group.Left + radius, right = last.Bounds.Right - group.Left - radius;
+                int name = TextRenderer.MeasureText(book.Name, group.Font, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                int block = name + HostChrome.Px(18, group.Dpi);
+                foreach (var align in new[] { ContentAlignment.MiddleLeft, ContentAlignment.MiddleCenter, ContentAlignment.MiddleRight })
+                {
+                    group.TextAlign = align;
+                    int offset = align == ContentAlignment.MiddleLeft ? 0 : align == ContentAlignment.MiddleRight ?
+                        right - left - block : (right - left - block) / 2;
+                    Check(group.DetachBounds(i).Left == left + offset + name,
+                        "Notebook text and its detach action do not align with their own expanded tabs.");
+                }
+            }
+            Check(start == group.Width, "The expanded notebook colors stopped before the end of the group.");
+        }
+        finally { group.Gradient = blend; group.TextAlign = alignment; }
+    }
+
     private static void CheckToolboxGlyphSizes(uint dpi)
     {
         using (var band = new Panel())
@@ -1338,10 +1393,22 @@ internal static class AppearanceTests
             }
             Color starBackground = star.Pressed ? palette.Active : star.Selected ? palette.Hover : palette.Tab;
             Color gearBackground = gear.Pressed ? palette.Active : gear.Selected ? palette.Hover : palette.Tab;
-            // The star follows the native notebook inset even when its hit target has a larger minimum width.
-            int starCenter = star.Bounds.Left + strip.LeadingToolInset + HostChrome.Px(8, chrome.Dpi);
-            Check(bitmap.GetPixel(starCenter, star.Bounds.Top + star.Height / 2).ToArgb() == Color.Gold.ToArgb(),
-                "The bookmark star must have a solid yellow center at " + chrome.Dpi + " DPI with inset " + strip.LeadingToolInset + ".");
+            // Sample both legs, the chevron, and the open spaces above and below it in the logo M.
+            int markWidth = HostChrome.Px(16, chrome.Dpi);
+            int markHeight = (int)Math.Round(markWidth * 25 / 28.0);
+            int markLeft = star.Bounds.Left + strip.LeadingToolInset;
+            int markTop = star.Bounds.Top + (star.Height - markHeight) / 2;
+            int starCenter = markLeft + markWidth / 2;
+            int legY = markTop + markHeight * 4 / 5, legInset = markWidth / 8;
+            Color markInk = bitmap.GetPixel(markLeft + legInset, legY);
+            double inkLuma = TabRenderer.Luminance(markInk), faceLuma = TabRenderer.Luminance(starBackground);
+            Check(bitmap.GetPixel(markLeft + markWidth - 1 - legInset, legY).ToArgb() == markInk.ToArgb() &&
+                bitmap.GetPixel(starCenter, markTop + markHeight * 2 / 3).ToArgb() == markInk.ToArgb() &&
+                bitmap.GetPixel(starCenter, markTop + markHeight / 5).ToArgb() == starBackground.ToArgb() &&
+                bitmap.GetPixel(starCenter, markTop + markHeight - 2).ToArgb() == starBackground.ToArgb() &&
+                (chrome.HighContrast ? markInk.ToArgb() == palette.TextColor(star).ToArgb() :
+                    (Math.Max(inkLuma, faceLuma) + .05) / (Math.Min(inkLuma, faceLuma) + .05) >= 4.5),
+                "The Bookmarks M must retain its shape and contrast at " + chrome.Dpi + " DPI.");
             Check(bitmap.GetPixel(starCenter, star.Bounds.Top + 2 * edge).ToArgb() == starBackground.ToArgb() &&
                 bitmap.GetPixel(starCenter, star.Bounds.Bottom - 3 * edge).ToArgb() == starBackground.ToArgb() &&
                 bitmap.GetPixel(star.Bounds.Left, FlatEdgeY(star, !bottom, 0)).ToArgb() == toolsFill.ToArgb() &&
@@ -1360,8 +1427,8 @@ internal static class AppearanceTests
                     bitmap.GetPixel(gear.Bounds.Left, FlatEdgeY(star, !bottom, 0)).ToArgb() == border,
                     "The shared Tools perimeter must match the inactive page tab outline.");
             }
-            // Read through the two side points, ignoring very faint antialiasing pixels.
-            int armY = star.Bounds.Top + star.Height / 2 - HostChrome.Px(2, chrome.Dpi);
+            // The left leg follows the native notebook inset, independently of the button width.
+            int armY = star.Bounds.Top + star.Height / 2;
             int starLeft = -1;
             for (int x = star.Bounds.Left + edge; x < star.Bounds.Right && starLeft < 0; x++)
                 for (int y = armY - edge; y <= armY + edge; y++)
@@ -1403,7 +1470,9 @@ internal static class AppearanceTests
                     for (int y = 0; y < HostChrome.Px(3, chrome.Dpi); y++)
                         Check(bitmap.GetPixel(x, FlatEdgeY(tab, bottom, y)).ToArgb() == marker.ToArgb(),
                             "Missing full-width section color on " + (tab.Checked ? "active" : "inactive") + " tab.");
-                Color fill = tab.Checked ? palette.MutedSection(tab.SectionColor) : tab.Selected ? palette.Hover : palette.Tab;
+                Color fill = palette.Background(tab);
+                if (!tab.Checked && !tab.Selected && !tab.Pressed && !chrome.HighContrast && chrome.Surface.R >= 200)
+                    Check(fill.ToArgb() == Color.White.ToArgb(), "An open, inactive page tab on a light Office surface must be white.");
                 if (!chrome.HighContrast)
                 {
                     int midY = tab.Bounds.Top + tab.Height / 2;
@@ -1493,8 +1562,8 @@ internal static class AppearanceTests
         TogglePin(strip, schedule, false);
         Check(active.Checked, "Unpinning switched the active tab.");
         CheckGroupDividers(strip);
-        Console.WriteLine("PASS bookmark star, group boundaries and pin/unpin from the tab with the active tab preserved.");
-        Console.WriteLine("PASS tab rendering in OneNote: surface #{0:X6}, bookmark star X={1}px ({2}), DPI {3}; square top and rounded lower corners.",
+        Console.WriteLine("PASS Bookmarks M, group boundaries and pin/unpin from the tab with the active tab preserved.");
+        Console.WriteLine("PASS tab rendering in OneNote: surface #{0:X6}, Bookmarks M X={1}px ({2}), DPI {3}; square top and rounded lower corners.",
             chrome.Surface.ToArgb() & 0xffffff, chrome.Inset, !layout.VerticalTabs && chrome.Measured ? "measured notebook icon" : "default inset", chrome.Dpi);
     }
     internal static void TogglePin(PageStrip strip, PageTabButton button, bool pin)

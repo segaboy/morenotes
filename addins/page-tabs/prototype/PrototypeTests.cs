@@ -197,6 +197,7 @@ internal static class PrototypeTests
         BookmarkMenuEffectTests.Run();
         FloatieTests.Run();
         StickyNotesTests.Run();
+        SpecialGroupTests.Run();
         using (var frame = new Form { Text = "MoreTabs layout test", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
             Location = new Point(-16000, -16000), ClientSize = new Size(730, 420) })
         using (var ribbon = new Panel())
@@ -1240,11 +1241,15 @@ internal static class PrototypeTests
             ClickDisclosure(strip, label("Atlas / Workshop"));
             foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
             {
+                // This fixture inspects every open member's caption. At high DPI
+                // the same physical width can legitimately send a whole member to overflow.
+                strip.Host.Width = HostChrome.Px(1300, dpi);
                 strip.Host.Height = HostChrome.StripHeight(dpi, true, strip.AtBottom);
                 foreach (Color surface in new[] { Color.White, Color.FromArgb(31, 31, 31), SystemColors.Window })
                 {
                     strip.ApplyAppearance(new HostChrome { Dpi = dpi, Surface = surface, HighContrast = surface.IsSystemColor });
                     AppearanceTests.CheckCaptionArrows(label("Atlas / Workshop"));
+                    AppearanceTests.CheckExpandedMemberBands(strip, label("Atlas / Workshop"));
                 }
             }
             Console.WriteLine("PASS delayed drag, cancellation, compact notebook colors, list selection, pin, overflow and grouping toggle.");
@@ -1622,7 +1627,9 @@ internal static class PrototypeTests
                 Check(group.Visible && group.Collapsed == collapsed, "Long-name combined group is missing.");
                 for (int i = 0; i < group.Books.Length; i++)
                 {
-                    int segmentStart = group.Padding.Left + (group.Width - group.Padding.Horizontal) * i / group.Books.Length;
+                    int segmentStart = collapsed ? group.Padding.Left + (group.Width - group.Padding.Horizontal) * i / group.Books.Length :
+                        strip.Items.OfType<PageTabButton>().First(t => t.Group == group && t.Available &&
+                            ((SavedTab)t.Tag).Page.Notebook.Id == group.Books[i].Id).Bounds.Left - group.Left;
                     int measured = TextRenderer.MeasureText(group.Books[i].Name, group.Font, Size.Empty,
                         TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
                     Check(group.DetachBounds(i).Left - segmentStart >= measured,
@@ -1630,6 +1637,15 @@ internal static class PrototypeTests
                 }
                 if (collapsed) ClickDisclosure(strip, group);
             }
+            // The active long-name notebook remains visible when its neighbor overflows.
+            bool sawSingleMember = false;
+            for (int width = tab.Group.Right; width > 230 && !sawSingleMember; width -= 16)
+            {
+                strip.Host.Width = width;
+                sawSingleMember = tab.Available && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 1;
+            }
+            Check(sawSingleMember, "Expected a width with just one visible member of the expanded combination.");
+            AppearanceTests.CheckExpandedMemberBands(strip, tab.Group);
         }
         Console.WriteLine("PASS full-length notebook captions with short tabs, narrow windows, and collapsed or expanded combinations.");
     }

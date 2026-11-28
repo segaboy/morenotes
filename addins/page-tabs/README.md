@@ -4,7 +4,7 @@
 
 MoreTabs adds persistent page tabs, pins, bookmarks, and read-only Floaties to OneNote on Windows desktop. Pages from different notebooks open in the same editor. The prototype is part of [MoreNotes](../../README.md) and uses the release identifier `page-tabs`.
 
-![The dark tab strip with a pinned schedule, an active floor plan, and two Workshop pages](media/workspace.png)
+![Tools with the MoreNotes M, the pinned Run of show page, and a combined group with the active Floor plan and two white Workshop tabs. Each notebook name is centered under its own tabs.](appearance.png)
 
 [Watch MoreTabs in action](../../README.md#switch-notebooks-with-a-click)
 
@@ -45,29 +45,27 @@ When the window narrows, long tab titles shorten first. If the tabs still need m
 
 OneNote on Windows 11 can use **Mica** in its navigation area. Windows combines the desktop wallpaper and theme to produce the tint. The color can vary across a single window and can become neutral when OneNote loses focus or transparency effects are turned off. [OneNote's visual refresh](https://techcommunity.microsoft.com/blog/microsoft_365blog/refreshing-the-onenote-app-on-windows/3401914) · [Windows Mica behavior](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)
 
-MoreTabs follows the background OneNote displays. In horizontal view it samples the clear space above the native section tabs and carries the measured colors across the exposed strip. The notebook icon, when visible, sets the star's left inset independently. In vertical view MoreTabs samples the visible notebook header. The strip refreshes automatically as the Windows theme, wallpaper, or Office appearance changes. If the navigation area is covered, it keeps the last usable measurement until it can read the area again. Before the first measurement it uses the Office or Windows theme color. Windows high-contrast colors take precedence.
+MoreTabs follows the background OneNote displays. In horizontal view it samples the clear space above the native section tabs and carries the measured colors across the exposed strip. The notebook icon, when visible, sets the left inset of the Bookmarks button. In vertical view MoreTabs samples the visible notebook header. The strip refreshes automatically as the Windows theme, wallpaper, or Office appearance changes. If the navigation area is covered, it keeps the last usable measurement until it can read the area again. Before the first measurement it uses the Office or Windows theme color. Windows high-contrast colors take precedence.
 
-![Top dock with Tools, a pinned page, the pinned Workshop notebook, and the unpinned Open Studio notebook](appearance.png)
+![The same expanded group docked at the bottom. Open Studio is centered above its single tab, and Workshop is centered above its two tabs.](appearance-bottom.png)
 
-![MoreTabs docked at the bottom, with notebook captions above the tabs](appearance-bottom.png)
-
-The first rounded tab is labeled **Tools**. It holds Bookmarks (the star), Add Floatie (the life ring), Settings, Back, Forward, Home, and New note. Open **Bookmarks** to find the **+** page picker. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+The first rounded tab is labeled **Tools**. It holds Bookmarks (the MoreNotes **M**), Add Floatie (the life ring), Settings, Back, Forward, Home, and New note. Open **Bookmarks** to find the **+** page picker. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
 
 ### Bookmarks
 
-Click the star in **Tools** to open **Bookmarks**. If you’ve hidden the star, choose **Bookmarks** from **More commands** at the right end of the strip. The **New tab (+)** button at the top of Bookmarks browses all open notebooks. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section’s pages and subpages. Click a page name to open or activate its tab.
+Click the **M** in **Tools** to open **Bookmarks**. If you’ve hidden that button, choose **Bookmarks** from **More commands** at the right end of the strip. The **New tab (+)** button at the top of Bookmarks browses all open notebooks. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section’s pages and subpages. Click a page name to open or activate its tab.
 
 Click the star beside a notebook, section group, section, or page to toggle its bookmark. The Bookmarks menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
 
-Bookmarking a page also marks its section and notebook. Bookmarking a section marks its notebook. If you remove the last bookmark beneath a section or notebook, the parent disappears unless you starred it directly. A notebook starred on its own appears as a rounded pill. Its first bookmark sits flush against the heading, and additional rows extend the pill down to the rounded corners of its last bookmark. A section starred on its own shows its colored label beside a blank page area.
+Bookmarking a page saves its section and notebook too. Remove the last page bookmark in a section and the section stays, with its colored label beside a blank page area. Remove the last section and the notebook stays as a rounded pill. When the notebook has bookmarks, its first row sits flush against the heading, and the last row completes the rounded outline.
 
 To animate a notebook in Bookmarks, right-click its heading and choose **Apply effect**. The animation runs across the notebook heading and its section labels as one continuous scene. MoreTabs remembers this choice separately from the effect on the notebook's tab group. Choose **None** to turn off the bookmark effect. Turning off Windows animations gives you a still frame, and high contrast hides the artwork.
 
 | Control | What it does |
 | --- | --- |
 | **X** before a notebook name | Removes that notebook and all its section and page bookmarks. |
-| **X** inside a colored section label | Removes the section bookmark and every page bookmark in that section. |
-| **X** before a page name | Removes just that page bookmark. |
+| **X** inside a colored section label | Removes the section and its page bookmarks. The notebook and its other sections stay. |
+| **X** before a page name | Removes that page bookmark. Its section and notebook stay. |
 | **Pin** before a page name | Opens the page in **Pinned** and activates it, reusing its tab if it already has one. |
 
 Removing a bookmark leaves the OneNote content and any open tabs in place. Notebook headings appear alphabetically. The section labels share a column and their picker icons line up with the notebook pickers. MoreTabs remembers notebook and section names and colors for offline display. For an older bookmark whose section OneNote still needs to identify, the section X is dimmed. You can still remove the individual page bookmark.
@@ -76,7 +74,7 @@ Removing a bookmark leaves the OneNote content and any open tabs in place. Noteb
 
 ### Floaties
 
-Click the **life ring** in **Tools** to pick a reference page from any open notebook. The saved Floaties sit at the right edge of the **Tools** label. Each uses a folded-page icon with a ribbon in its section color. Click one to read the page while keeping your place in the editor. The viewer opens below its icon when the strip is docked at the top and above its icon when docked at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
+Click the **life ring** in **Tools** to pick a reference page from any open notebook. The saved Floaties sit at the right edge of the **Tools** label. Each starts with a folded-page icon and a ribbon in its section color. Hover over an icon to see the note title. Click it to read the page while keeping your place in the editor. The viewer opens below its icon when the strip is docked at the top and above its icon when docked at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
 
 The frame, inset paper and top-right button use the same corner radius as the tabs. The frame follows the Office theme. The inset page and the pointer leading back to the Floatie icon use the page’s own paper color. Automatic paper follows the Office canvas, including OneNote’s **Switch Background** setting. The button shows the notebook, page title and section in one line. Its top stripe matches the section color. Click the outward arrow to edit the page. MoreTabs activates its existing tab or creates one if needed. The Floatie stays in **Tools**.
 
@@ -86,7 +84,7 @@ The first time you open a Floatie, its source page can stay closed in the editor
 
 The viewer displays text, tables, embedded images, supported handwriting and file attachment names. Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all page text. To copy an embedded image, right-click it and choose **Copy image**.
 
-Press **Esc** or click outside the viewer to dismiss it. Right-click a Floatie icon and choose **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden. From there you can add a Floatie or open any saved reference.
+Press **Esc** or click outside the viewer to dismiss it. Right-click a Floatie and choose **Change icon…** to pick an emoji. You can also paste an emoji or press **Windows + period** in the entry field. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden.
 
 The life-ring picker also supports **Microsoft Sticky Notes**. Choose **Microsoft Sticky Notes (classic Outlook)** to read note text from an account configured in classic Outlook. To use **Synced Microsoft Sticky Notes** directly, install the Graph authentication module once in Windows PowerShell 5.1, then pick that menu item and sign in with the account where your notes sync. MoreTabs requests read access (`ShortNotes.Read`). [Microsoft Sticky Notes sync](https://support.microsoft.com/en-us/windows/apps/stickynotes/see-your-sticky-notes-on-other-devices-and-the-web) · [Microsoft Graph notes permissions](https://learn.microsoft.com/en-us/graph/api/user-list-notes?view=graph-rest-1.0)
 
@@ -147,7 +145,7 @@ To pair the theme with a moving visor, choose **Tools gear → Appearance → Ro
 
 ![Christmas in dark and light appearances, with a tree on the active tab and a snowy village at the end of the strip](christmas-appearance.png)
 
-On the light surfaces used by Colorful and White, the four custom themes give inactive page tabs a white face with a colored stripe. Hovering adds a light tint. The selected page has a stronger fill in its section's theme color. Dark appearances keep their darker tab faces, and Windows high contrast uses system colors.
+On light Office surfaces, including the Colorful and White themes, inactive page tabs have white faces and section-colored stripes. Hovering adds a light tint. The active tab has a stronger fill in its section color. Dark appearances keep their darker tab faces, and Windows high contrast uses system colors.
 
 With **Notebook Colors** and grouping enabled, each notebook band matches the cover color of its icon in OneNote's navigation. The band and notebook picker use the same 16 standard light and dark cover colors, verified against OneNote build `16.0.20719.20000`. For example, a notebook stored as `#AB9CB7` appears as `#5B2D90` in a light theme and `#B973D3` in a dark theme. Custom colors use the notebook's stored RGB.
 
@@ -155,15 +153,17 @@ The notebook color spans the caption and the space behind its visible tabs. The 
 
 Each notebook group has an **X** above its pushpin. Click the X to close every tab in the group, including tabs hidden in the list or overflow. For a combined group, this closes the tabs from all its member notebooks. Individually pinned tabs stay in **Pinned**, and the pages remain in OneNote. The first pinned tab starts at the left of the **Pinned** band.
 
-The toolbox uses a solid shade of the group color, with a rounded outer corner and a straight right edge. Combined groups use the leftmost notebook's color, even when a page from another notebook is active. In either dock position, a normal tab gap separates the toolbox from the first tab, and the page tabs and list button meet the top edge of the tab row. The notebook label aligns with the span of its tabs and starts left-aligned. Left-click any notebook name, **Tools**, or **Pinned** to center all labels. Click again to align them right, then again to return them to the left. MoreTabs remembers the alignment across windows and restarts.
+The toolbox uses a solid shade of the group color, with a rounded outer corner and a straight right edge. Combined groups use the leftmost notebook's color for the toolbox, even when a page from another notebook is active. In either dock position, a normal tab gap separates the toolbox from the first tab, and the page tabs and list button meet the top edge of the tab row. In an expanded combined group, each notebook's color spans its own visible tabs. Its name aligns left, center, or right within that span. The labels start left-aligned. Left-click any notebook name, **Tools**, or **Pinned** to center all labels. Click again to align them right, then again to return them to the left. MoreTabs remembers the alignment across windows and restarts.
 
-The Tools buttons share the outline of an inactive page tab. With **Notebook Colors**, a neutral gray band wraps the buttons and their label, follows the OneNote theme, and resizes to fit the visible tools. In the bottom dock, the outer left edge of this band lines up with the visible ribbon. In the top dock, the first icon lines up with the notebook icon. With **Notebook Colors**, **Pinned** has a gold band in light themes and an amber band in dark themes. Each pinned tab retains its page's section stripe. Windows high contrast uses system colors.
+The Tools buttons share the outline of an inactive page tab. With **Notebook Colors**, the default Tools band is neutral gray, and **Pinned** is gold in light themes and amber in dark themes. The Tools band fits the visible buttons. Its outer left edge lines up with the ribbon in the bottom dock, and its first icon lines up with the notebook icon in the top dock. Each pinned tab retains its page's section stripe.
+
+To change the color of **Tools** or **Pinned**, right-click its label or exposed band and choose **Group color**. Pick a named color, choose **Custom color...** for a specific shade, or choose **Default** to follow the theme again. Each group remembers its own choice. Windows high contrast uses system colors.
 
 Click the outlined pushpin at the left of a notebook group to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
 Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing tab or opens a new tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a new Workshop page tab goes straight into that combined group. With notebook grouping off, a new tab joins the unpinned tabs.
 
-Right-click the group name or the exposed band beside its tabs and choose **Apply effect**. This works for individual notebooks, combined groups, and **Pinned**. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
+Right-click the group name or its exposed band and choose **Apply effect**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
 
 **Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.
 
@@ -193,7 +193,7 @@ Up to two previews sit between the visible page and the list icon, tucked behind
 
 ![Two narrow tab previews and the list icon behind the visible page, with the notebook name aligned left, center, and right](media/collapsed-alignment.png)
 
-To combine notebook groups, drag one notebook's **label**. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
+To combine notebook groups, drag one notebook's **label**. The standard pointer changes to the move cursor when the drag starts. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
 To take one notebook out of a combined group, click the small tab with an outward arrow beside its name on the strip or in the tab list. Its open tabs move together, and the current page stays active. If you separate one of three open notebooks, the other two stay combined. When only one notebook has tabs in the group, the arrow disappears from both its label and its list heading.
 
@@ -241,7 +241,7 @@ Run the launcher with `-Mode HandsOn` in a desktop PowerShell window. Wait for t
 
 ### Live desktop verification
 
-On November 24, 2026, the live verifier passed in OneNote `16.0.20715.20004` (x64) at 96 DPI. The verifier renamed a Quick Note, navigated its tab to the Dashboard page already open in a different tab, and returned to the renamed note. A subsequent live run also pinned and unpinned a tab while preserving the selection. The notebook icon started 25 pixels into the navigation row on a `#110C08` background. Controlled tests checked that the star's visible edge matches the notebook icon in dark, light and high-contrast palettes at 96, 120, 144 and 192 DPI.
+On November 24, 2026, the live verifier passed in OneNote `16.0.20715.20004` (x64) at 96 DPI. The verifier renamed a Quick Note, navigated its tab to the Dashboard page already open in a different tab, and returned to the renamed note. A subsequent live run also pinned and unpinned a tab while preserving the selection. The notebook icon started 25 pixels into the navigation row on a `#110C08` background. Controlled tests of that build checked the Bookmarks icon's alignment against the notebook icon in dark, light and high-contrast palettes at 96, 120, 144 and 192 DPI.
 
 On November 24, 2026, prototype `bb88678` passed `Verify` in Windows desktop OneNote `16.0.20715.20004` (x64) at 96 DPI. The COM window handle belonged to a child of the measured editor frame. Matching its top-level ancestor selected the correct editor.
 

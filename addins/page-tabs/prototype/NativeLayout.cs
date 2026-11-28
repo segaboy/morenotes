@@ -5,6 +5,12 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
 
+internal sealed class OneNoteFrameOwner : System.Windows.Forms.IWin32Window
+{
+    public IntPtr Handle { get; private set; }
+    internal OneNoteFrameOwner(IntPtr frame) { Handle = frame; }
+}
+
 // Experimental native window classes observed in OneNote build 16.0.20715.20004.
 internal sealed class NativeLayout : IDisposable
 {

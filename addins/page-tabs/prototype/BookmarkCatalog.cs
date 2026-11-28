@@ -13,17 +13,21 @@ internal sealed class BookmarkCatalog
 {
     private readonly Dictionary<string, BookmarkNotebook> books = new Dictionary<string, BookmarkNotebook>();
     private readonly Dictionary<string, BookmarkLocation> branches;
-    internal IEnumerable<BookmarkNotebook> Notebooks { get { return books.Values; } }
-    internal IEnumerable<BookmarkLocation> Sections { get { return branches.Values; } }
-
     internal BookmarkCatalog(XElement hierarchy)
+        : this(hierarchy.DescendantsAndSelf().Where(n => n.Name.LocalName == "Notebook")
+            .Select(n => BookmarkNotebook.FromXml(n)).Where(book => book != null), BookmarkLocation.IndexSections(hierarchy, true))
     {
-        foreach (var node in hierarchy.DescendantsAndSelf().Where(n => n.Name.LocalName == "Notebook"))
-        {
-            var book = BookmarkNotebook.FromXml(node);
-            if (book != null) books[book.Id] = book;
-        }
-        branches = BookmarkLocation.IndexSections(hierarchy, true);
+    }
+
+    internal BookmarkCatalog(IEnumerable<BookmarkNotebook> notebooks, IEnumerable<BookmarkLocation> sections)
+        : this(notebooks, sections.ToDictionary(s => s.SectionId, StringComparer.Ordinal))
+    {
+    }
+
+    private BookmarkCatalog(IEnumerable<BookmarkNotebook> notebooks, Dictionary<string, BookmarkLocation> sections)
+    {
+        foreach (var book in notebooks) books[book.Id] = book;
+        branches = sections;
     }
 
     internal BookmarkNotebook FindNotebook(BookmarkNotebook saved)

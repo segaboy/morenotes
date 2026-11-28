@@ -36,7 +36,12 @@ internal static class BookmarkTreeTests
         Check(state.Bookmarks.Single().Location.SameAs(first) && state.IsBookmarked(first) && state.IsBookmarked(folder) &&
             !state.IsBookmarked(second) && state.BookmarkedSections.Count == 0, "A migrated page lost a parent or included a same-name sibling.");
         state = store.Change(s => s.SetBookmarked(original, false));
-        Check(!state.IsBookmarked(first) && !state.IsBookmarked(books[0]), "An implied bookmark survived removal of its last child.");
+        Check(!state.IsBookmarked(original) && state.IsBookmarked(first) && state.IsBookmarked(books[0]) &&
+            new SessionStore(path).Read().BookmarkedSections.Single().SameAs(first),
+            "Removing the last page must leave its section and notebook in the saved file.");
+        state = store.Change(s => s.SetBookmarked(first, false));
+        Check(!state.IsBookmarked(first) && new SessionStore(path).Read().BookmarkedNotebooks.Single().SameAs(books[0]),
+            "Removing the last section must leave its notebook in the saved file.");
 
         // Independent windows can save an empty notebook, a section and a page without replacing the others.
         Parallel.Invoke(
@@ -57,7 +62,7 @@ internal static class BookmarkTreeTests
             "Removing a section also removed an independently bookmarked notebook.");
         store.Change(s => s.SetBookmarked(first, true));
         var renamed = new BookmarkLocation(books[0], "Designs", Color.Maroon, first.SectionId, false, first.AncestorIds);
-        store.Change(s => s.UpdateBookmarkBranches(books, new[] { renamed }));
+        store.Change(s => s.UpdateBookmarkBranches(new BookmarkCatalog(books, new[] { renamed })));
         Check(store.Read().BookmarkedSections.Single().SameAs(renamed), "An empty bookmark did not retain its updated section metadata.");
         store.Change(s => s.SetBookmarked(original, true));
         state = store.Change(s => s.SetBookmarked(books[0], false));
@@ -78,7 +83,7 @@ internal static class BookmarkTreeTests
         store.Change(s => s.SetBookmarked(original, true));
         var moved = new BookmarkLocation(books[1], "Designs", Color.Coral, first.SectionId, false, first.AncestorIds);
         state = store.Change(s => {
-            bool changed = s.UpdateBookmarkBranches(books, new[] { moved });
+            bool changed = s.UpdateBookmarkBranches(new BookmarkCatalog(books, new[] { moved }));
             return s.UpdateBookmarkOwners(new Dictionary<string, BookmarkLocation> { { original.Id, moved } }) || changed;
         });
         Check(!state.IsBookmarked(books[0]) && state.IsBookmarked(moved) && state.IsBookmarked(first) && state.IsBookmarked(folder),
@@ -89,6 +94,32 @@ internal static class BookmarkTreeTests
         state = store.Change(s => s.SetBookmarked(folder, false));
         Check(!state.IsBookmarked(moved) && !state.IsBookmarked(original) && state.IsBookmarked(outside),
             "A folder removal from an older window missed its moved descendants or removed unrelated pages.");
-        Console.WriteLine("PASS notebook, section and folder bookmarks: migration, empty branches, moved sections, legacy ambiguity, cascades and concurrent edits.");
+
+        // Two pages alone create the entire hierarchy. Deleting their section still leaves its notebook.
+        var another = new SavedPage("otherPage2", outside.Caption, "", third);
+        store.Change(s => s.SetBookmarked(another, true));
+        store.Change(s => s.SetBookmarked(third, false));
+        state = new SessionStore(path).Read();
+        Check(state.Bookmarks.Count == 0 && state.BookmarkedSections.Count == 0 &&
+            state.BookmarkedNotebooks.Single().SameAs(books[1]), "Deleting the last two pages' section also deleted their notebook.");
+
+        // Retain name-only parents from old files until a unique live identity is available.
+        var legacySection = new BookmarkLocation(books[0], first.SectionName, first.SectionColor);
+        var oldPage = new SavedPage("old", original.Caption, "", legacySection);
+        store.Change(s => s.SetBookmarked(oldPage, true));
+        store.Change(s => s.SetBookmarked(oldPage, false));
+        store.Change(s => s.SetBookmarked(unresolved, true));
+        store.Change(s => s.SetBookmarked(unresolved, false));
+        var ambiguous = new BookmarkCatalog(books, new[] { first, second });
+        state = store.Change(s => s.UpdateBookmarkBranches(ambiguous));
+        Check(state.IsBookmarked(unresolved.NotebookForMenu()) && !state.IsBookmarked(first) &&
+            state.BookmarkedSections.Single().SameAs(legacySection), "An ambiguous saved parent was lost or bound to the wrong target.");
+        store.Change(s => s.SetBookmarked(first, true));
+        store.Change(s => s.SetBookmarked(books[0], true));
+        var unique = new BookmarkCatalog(new[] { books[0] }, new[] { first });
+        state = store.Change(s => s.UpdateBookmarkBranches(unique));
+        Check(state.BookmarkedSections.Single().SameAs(first) && state.BookmarkedNotebooks.Count == 2 &&
+            !state.IsBookmarked(unresolved.NotebookForMenu()), "Resolving a legacy parent duplicated an existing bookmark.");
+        Console.WriteLine("PASS durable bookmark parents, page and branch removal, legacy name resolution, nested moves and concurrent edits.");
     }
 }

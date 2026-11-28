@@ -203,11 +203,11 @@ internal static class BookmarkMenuEffectTests
         var sections = new BookmarkLocation[0];
         state.SetBookmarked(page, true);
         Check(state.SetBookmarkEffect(legacy, GroupEffect.Snowfall), "A legacy notebook heading could not save an effect.");
-        state.UpdateBookmarkBranches(new[] { atlas, other }, sections);
+        state.UpdateBookmarkBranches(new BookmarkCatalog(new[] { atlas, other }, sections));
         Check(state.BookmarkEffectFor(legacy) == GroupEffect.Snowfall &&
             state.BookmarkEffectFor(atlas) == GroupEffect.None && state.BookmarkEffectFor(other) == GroupEffect.None,
             "An ambiguous notebook name applied a bookmark effect to an identified notebook.");
-        state.UpdateBookmarkBranches(new[] { atlas }, sections);
+        state.UpdateBookmarkBranches(new BookmarkCatalog(new[] { atlas }, sections));
         Check(state.BookmarkEffectFor(atlas) == GroupEffect.Snowfall && state.BookmarkEffectFor(legacy) == GroupEffect.None &&
             state.BookmarkEffectFor(other) == GroupEffect.None && state.EffectFor(atlas.GroupKey) == GroupEffect.None,
             "Resolving a legacy notebook did not move its bookmark effect to the resolved identity.");

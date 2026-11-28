@@ -3,7 +3,6 @@ using System.Drawing.Imaging;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Gdi = System.Drawing;
@@ -62,7 +61,6 @@ internal sealed class FloatieTabButton : Button
         Template = new ControlTemplate(typeof(Button)) { VisualTree = new FrameworkElementFactory(typeof(ContentPresenter)) };
         HorizontalAlignment = HorizontalAlignment.Right;
         UseLayoutRounding = SnapsToDevicePixels = true;
-        Cursor = Cursors.Hand;
         ToolTip = "Open " + pageTitle + " in a tab" + Environment.NewLine + bookName + " / " + sectionName;
         AutomationProperties.SetName(this, "Open " + pageTitle + " in a tab");
         AutomationProperties.SetHelpText(this, "Open this Floatie for editing in OneNote.");

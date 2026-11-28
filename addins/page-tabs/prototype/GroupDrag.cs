@@ -69,6 +69,7 @@ internal sealed class GroupDrag : IDisposable
         {
             if (clickArea.Contains(screen)) return;
             SuppressClick = true;
+            source.Cursor = Cursors.SizeAll;
             ghost = new GroupDragGhost(source, grab);
             timer.Start();
         }
@@ -101,7 +102,6 @@ internal sealed class GroupDrag : IDisposable
                 preview(target, source, opacity);
             }
         }
-        source.Cursor = target != null && target.DropReady ? Cursors.Hand : Cursors.SizeAll;
     }
     private void ClearTarget()
     {
@@ -123,7 +123,7 @@ internal sealed class GroupDrag : IDisposable
         if (ghost != null) { ghost.Dispose(); ghost = null; }
         if (previous != null && !previous.IsDisposed)
         {
-            previous.Cursor = Cursors.Hand;
+            previous.Cursor = null;
             previous.Capture = false;
         }
     }

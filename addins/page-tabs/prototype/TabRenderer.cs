@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -163,6 +164,8 @@ internal enum TabAction { None, Collapse, Expand, Pin, Bookmark, Close }
 internal sealed class PageTabButton : ToolStripButton
 {
     internal NotebookTabLabel Group;
+    internal BookmarkNotebook GroupBook;
+    internal string CaptionKey { get { return Group.ExpandedMembers ? GroupBook.GroupKey : Group.GroupKey; } }
     internal int WidthLimit;
     internal int CaptionWidth;
     internal Color SectionColor { get; set; }
@@ -334,7 +337,6 @@ internal sealed class NotebookCaptionButton : CheckBox
         AutoSize = AutoCheck = TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
-        Cursor = Cursors.Hand;
         AccessibleRole = icon == CaptionIcon.Close ? AccessibleRole.PushButton :
             icon == CaptionIcon.Pin ? AccessibleRole.CheckButton : AccessibleRole.ButtonMenu;
         if (icon == CaptionIcon.Close) AccessibleDefaultActionDescription = "Close group";
@@ -384,6 +386,21 @@ internal sealed class NotebookTabLabel : Label
     internal bool CanCollapse, Collapsed, IsCombined;
     // Saved combinations may include notebooks with no open group tabs.
     internal bool CanSeparateNotebook { get { return IsCombined && Books.Length > 1; } }
+    internal bool ExpandedMembers { get { return CanSeparateNotebook && !Collapsed; } }
+    private struct MemberBand
+    {
+        internal int TabLeft, TabRight, End;
+    }
+    private MemberBand[] memberBands;
+    internal Color LeadingBandFill
+    {
+        get
+        {
+            if (BandColors == null) return GroupFill;
+            int i = memberBands == null ? 0 : Array.FindIndex(memberBands, b => b.End > 0);
+            return BandColors[Math.Max(0, i)];
+        }
+    }
     internal TabRenderer Palette;
     internal event Action<string> DetachRequested;
     internal event Action<BookmarkNotebook> DetachHoverChanged;
@@ -405,7 +422,6 @@ internal sealed class NotebookTabLabel : Label
         AccessibleRole = AccessibleRole.StaticText;
         AccessibleDescription = "Click to cycle all group labels through left, center, and right alignment.";
         TextAlign = ContentAlignment.MiddleLeft;
-        Cursor = Cursors.Hand;
         TabStop = false;
         UseMnemonic = false;
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
@@ -453,15 +469,45 @@ internal sealed class NotebookTabLabel : Label
     private int Boundary(int index)
     {
         if (index == 0) return 0;
+        if (memberBands != null && memberBands.Length == Books.Length) return memberBands[index - 1].End;
         if (index == Books.Length) return Width;
         int span = Width - Padding.Horizontal;
         return Padding.Left + Math.Max(0, span) * index / Books.Length;
     }
-    // Align gives the tab span a rounded inset at each end. Combined notebook names
-    // occupy equal segments, with space for the detach button and adjacent color seams.
-    internal int MinimumTabSpan(uint dpi)
+    // Once WinForms has placed the expanded tabs, use each notebook's last visible tab
+    // to locate its color seam. A notebook entirely in overflow occupies zero pixels.
+    internal bool AlignMemberBands(IEnumerable<PageTabButton> tabs)
+    {
+        MemberBand[] bands = null;
+        if (ExpandedMembers)
+        {
+            var byBook = tabs.ToLookup(t => t.GroupBook.GroupKey);
+            bands = new MemberBand[Books.Length];
+            int right = 0;
+            for (int i = 0; i < Books.Length; i++)
+            {
+                var pages = byBook[Books[i].GroupKey];
+                var first = pages.FirstOrDefault();
+                if (first != null)
+                {
+                    var last = pages.Last();
+                    bands[i].TabLeft = first.Bounds.Left - Left;
+                    bands[i].TabRight = last.Bounds.Right - Left;
+                    right = Math.Min(Width, bands[i].TabRight + last.Margin.Right);
+                }
+                bands[i].End = right;
+            }
+        }
+        if (bands == null ? memberBands == null : memberBands != null && bands.SequenceEqual(memberBands)) return false;
+        memberBands = bands;
+        Invalidate();
+        return true;
+    }
+    internal int MinimumTabSpan(uint dpi, BookmarkNotebook member = null)
     {
         int radius = TabRenderer.CornerRadius(dpi);
+        if (member != null)
+            return 2 * radius + HostChrome.Px(18, dpi) + TextRenderer.MeasureText(member.Name, Font, Size.Empty, Flags).Width;
         if (!CanSeparateNotebook)
             return 2 * radius + TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width;
         int segment = 0;
@@ -477,16 +523,18 @@ internal sealed class NotebookTabLabel : Label
     {
         name = button = Rectangle.Empty;
         if (!CanSeparateNotebook || index < 0 || index >= Books.Length) return;
-        int left = index == 0 ? Padding.Left : Boundary(index);
-        int right = index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
+        bool expanded = memberBands != null && memberBands.Length == Books.Length;
+        int left = expanded ? memberBands[index].TabLeft + cornerRadius : index == 0 ? Padding.Left : Boundary(index);
+        int right = expanded ? memberBands[index].TabRight - cornerRadius :
+            index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
         int width = right - left;
         if (width <= 0 || Height <= 0) return;
 
         // Leave a gap at the color seam when there is room. The action gets priority over a clipped name.
         int buttonWidth = Math.Min(width, HostChrome.Px(18, Dpi));
         int inset = Math.Min(cornerRadius / 2, (width - buttonWidth) / 2);
-        if (index > 0) left += inset;
-        if (index < Books.Length - 1) right -= inset;
+        if (!expanded && index > 0) left += inset;
+        if (!expanded && index < Books.Length - 1) right -= inset;
         int textWidth = Math.Min(right - left - buttonWidth,
             TextRenderer.MeasureText(Books[index].Name, Font, Size.Empty, Flags).Width);
         int block = textWidth + buttonWidth;
@@ -568,18 +616,20 @@ internal sealed class NotebookTabLabel : Label
     {
         colors = colors ?? BandColors;
         if (colors == null) return;
+        int previous = -1;
         for (int i = 0; i < Books.Length; i++)
-            using (var fill = new SolidBrush(colors[i]))
-                graphics.FillRectangle(fill, Boundary(i), y, Boundary(i + 1) - Boundary(i), height);
-        if (!Gradient) return;
-        for (int i = 1; i < Books.Length; i++)
         {
-            int seam = Boundary(i);
-            int radius = Math.Min(seam - Boundary(i - 1), Boundary(i + 1) - seam) / 3;
-            if (radius == 0) continue;
-            var area = new Rectangle(seam - radius, y, 2 * radius, height);
-            using (var blend = new LinearGradientBrush(area, colors[i - 1], colors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
-                graphics.FillRectangle(blend, area);
+            int start = Boundary(i), width = Boundary(i + 1) - start;
+            if (width <= 0) continue;
+            using (var fill = new SolidBrush(colors[i])) graphics.FillRectangle(fill, start, y, width, height);
+            int radius = Gradient && previous >= 0 ? Math.Min(start - Boundary(previous), width) / 3 : 0;
+            if (radius > 0)
+            {
+                var area = new Rectangle(start - radius, y, 2 * radius, height);
+                using (var blend = new LinearGradientBrush(area, colors[previous], colors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
+                    graphics.FillRectangle(blend, area);
+            }
+            previous = i;
         }
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -754,16 +804,13 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     }
     internal Color PageFill(Color section, string name, bool current, bool selected, bool pressed)
     {
+        if (!current && !selected && !pressed) return RestingPageFill;
         if (UsesCustomColors && !dark && !contrast)
-        {
-            var accent = SectionFill(section, name);
-            if (current) return Blend(Color.White, accent, 46);
-            if (pressed || selected) return Blend(Color.White, accent, 15);
-            return Color.White;
-        }
+            return Blend(Color.White, SectionFill(section, name), current ? 46 : 15);
         if (current) return MutedSection(section, name);
-        return pressed ? Active : selected ? Hover : Tab;
+        return pressed ? Active : Hover;
     }
+    private Color RestingPageFill { get { return dark || contrast ? Tab : Color.White; } }
     internal Color TextColor(ToolStripItem item)
     {
         if (!item.Enabled) return contrast ? SystemColors.GrayText : Blend(Ink, Surface, 40);
@@ -1008,7 +1055,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     PaintListTab(e.Graphics, list, w, bottom);
             }
             Color face = Background(e.Item);
-            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? Tab : page != null ? face : Color.Empty);
+            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty);
             if (page != null)
             {
                 PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
@@ -1110,25 +1157,60 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (strip != null && e.Item == strip.MoreTabs) return;
         if (e.Item is FloatiePicker) { DrawToolIcon(e, ToolIcon.Floatie); return; }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
-        float cy = e.Item.Height / 2f;
-        float radius = Math.Min(7.5f * Dpi / 96f, cy - 1);
-        if (radius < 1) return;
-        float stroke = 1.5f * Dpi / 96f;
-        // The left point is 18 degrees above horizontal. Include the outline's half-width.
-        float cx = e.Item.Padding.Left + radius * (float)Math.Cos(Math.PI / 10) + stroke / 2;
-        var points = StarPoints(cx, cy, radius);
-        var saved = e.Graphics.Save();
+        var ink = TextColor(e.Item);
+        if (e.Item.Enabled && !contrast)
+        {
+            double face = Luminance(Background(e.Item));
+            var violet = Color.FromArgb(65, 40, 174);
+            var lilac = Color.FromArgb(202, 187, 255);
+            if ((face + .05) / (Luminance(violet) + .05) >= 4.5) ink = violet;
+            else if ((Luminance(lilac) + .05) / (face + .05) >= 4.5) ink = lilac;
+        }
+        int width = Math.Min(HostChrome.Px(16, Dpi), Math.Min(e.Item.Width - e.Item.Padding.Left, e.Item.Height));
+        if (width < 1) return;
+        int height = (int)Math.Round(width * 25 / 28.0);
+        PaintBookmarksMark(e.Graphics, new Rectangle(e.Item.Padding.Left, (e.Item.Height - height) / 2, width, height), ink);
+        DrawFocus(e, TextColor(e.Item));
+    }
+
+    // Outline of the M from media/moretabs-logo.png, on its original 28:25 grid.
+    private static void PaintBookmarksMark(Graphics g, Rectangle bounds, Color ink)
+    {
+        var saved = g.Save();
         try
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-            e.Graphics.FillPolygon(Brushes.Gold, points);
-            Color outline = contrast ? TextColor(e.Item) : Luminance(Background(e.Item)) > 0.5 ? Color.DarkGoldenrod : Color.Gold;
-            using (var pen = new Pen(outline, stroke) { LineJoin = LineJoin.Round })
-                e.Graphics.DrawPolygon(pen, points);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.TranslateTransform(bounds.X, bounds.Y);
+            g.ScaleTransform(bounds.Width / 28f, bounds.Height / 25f);
+            using (var shape = new GraphicsPath())
+            using (var fill = new SolidBrush(ink))
+            {
+                shape.AddBezier(0, 1.9f, 0, .8f, .8f, 0, 1.9f, 0);
+                shape.AddLine(1.9f, 0, 5.5f, 0);
+                shape.AddBezier(5.5f, 0, 6.5f, 0, 7, .4f, 7.5f, 1.2f);
+                shape.AddLine(7.5f, 1.2f, 14, 11.8f);
+                shape.AddLine(14, 11.8f, 20.5f, 1.2f);
+                shape.AddBezier(20.5f, 1.2f, 21, .4f, 21.5f, 0, 22.5f, 0);
+                shape.AddLine(22.5f, 0, 26.1f, 0);
+                shape.AddBezier(26.1f, 0, 27.2f, 0, 28, .8f, 28, 1.9f);
+                shape.AddLine(28, 1.9f, 28, 23.1f);
+                shape.AddBezier(28, 23.1f, 28, 24.2f, 27.2f, 25, 26.1f, 25);
+                shape.AddLine(26.1f, 25, 23.2f, 25);
+                shape.AddBezier(23.2f, 25, 22.1f, 25, 21.3f, 24.2f, 21.3f, 23.1f);
+                shape.AddLine(21.3f, 23.1f, 21.3f, 11.8f);
+                shape.AddLine(21.3f, 11.8f, 16.3f, 19.6f);
+                shape.AddBezier(16.3f, 19.6f, 15.4f, 21.1f, 12.6f, 21.1f, 11.7f, 19.6f);
+                shape.AddLine(11.7f, 19.6f, 6.7f, 11.8f);
+                shape.AddLine(6.7f, 11.8f, 6.7f, 23.1f);
+                shape.AddBezier(6.7f, 23.1f, 6.7f, 24.2f, 5.9f, 25, 4.8f, 25);
+                shape.AddLine(4.8f, 25, 1.9f, 25);
+                shape.AddBezier(1.9f, 25, .8f, 25, 0, 24.2f, 0, 23.1f);
+                shape.CloseFigure();
+                g.FillPath(fill, shape);
+            }
         }
-        finally { e.Graphics.Restore(saved); }
-        DrawFocus(e, TextColor(e.Item));
+        finally { g.Restore(saved); }
     }
     private static PointF[] StarPoints(float cx, float cy, float radius)
     {

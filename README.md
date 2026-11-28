@@ -12,9 +12,9 @@ Keep the pages you use together in one OneNote window, even when they live in di
 
 **Available as a Windows desktop prototype.** [Build and run MoreTabs](addins/page-tabs/README.md#run-the-prototype) · [Browse the source](addins/page-tabs/prototype)
 
-![Dark MoreTabs strip below the Quick Access Toolbar. Run of show is pinned, Floor plan is active, and two Workshop pages are open.](addins/page-tabs/media/workspace.png)
+![Light MoreTabs strip with the M button in Tools, Run of show pinned, and an expanded combined group. Open Studio spans the active Floor plan tab and Workshop spans two white tabs.](addins/page-tabs/appearance.png)
 
-The strip sits below the Quick Access Toolbar. The arrow at the far right moves it to the bottom of the window. The previews use the actual MoreTabs controls with fictional notebooks and a sample page canvas.
+The strip sits below the Quick Access Toolbar. The arrow at the far right moves it to the bottom of the window. The previews use actual MoreTabs controls with fictional notebooks. The animated examples show an earlier build.
 
 ### Switch notebooks with a click
 
@@ -24,13 +24,13 @@ Click a tab to display its page. Here, **Floor plan** belongs to *Open Studio*, 
 
 ### Open an existing page in a new tab
 
-Open **Bookmarks** from the star in **Tools**, click **New tab (+)**, and follow the notebook and colored section marker to the page you want. In **Workshop → Furniture**, the **Cut list** subpage is indented beneath **Bench build**. Click it to open a separate tab.
+Click the **M** in **Tools** to open **Bookmarks**, then choose **New tab (+)** and browse to the page you want. In **Workshop → Furniture**, the **Cut list** subpage is indented beneath **Bench build**. Click it to open a separate tab.
 
 ![The plus menu opens, the pointer follows Workshop and Furniture, and Cut list appears in its own active tab.](addins/page-tabs/media/pick-a-page.gif)
 
 ### Find a bookmark by notebook and section
 
-The gold star opens your bookmarks. Notebooks appear in alphabetical order, and each colored section label shows where a page lives. Bookmarks stay available after you close their tabs.
+Click the star on a page tab to bookmark it. In the Bookmarks menu, notebooks appear in alphabetical order, and each colored section label shows where a page lives. Bookmarks stay available after you close their tabs.
 
 ![The Field guide bookmark group contains the Morning route page and the Equipment section. Open Studio is bookmarked on its own.](addins/page-tabs/bookmarks.png)
 

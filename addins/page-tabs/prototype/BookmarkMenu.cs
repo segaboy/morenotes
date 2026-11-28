@@ -30,13 +30,13 @@ internal sealed class BookmarkNotebook
             Int32.TryParse(value.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out rgb)
             ? Color.FromArgb(255, Color.FromArgb(rgb)) : Color.Empty;
     }
-    internal static BookmarkNotebook FromXml(XElement node)
+    internal static BookmarkNotebook FromXml(XElement node, bool allowNameOnly = false)
     {
         if (node == null) return null;
         string id = (string)node.Attribute("ID") ?? (string)node.Attribute("id");
         string name = (string)node.Attribute("nickname");
         if (String.IsNullOrWhiteSpace(name)) name = (string)node.Attribute("name");
-        return String.IsNullOrEmpty(id) || String.IsNullOrWhiteSpace(name) ? null :
+        return id == null || (id.Length == 0 && !allowNameOnly) || String.IsNullOrWhiteSpace(name) ? null :
             new BookmarkNotebook(id, name, ReadColor((string)node.Attribute("color")));
     }
 }
@@ -75,9 +75,9 @@ internal sealed class BookmarkLocation
             SectionColor.IsEmpty ? null : new XAttribute("color", "#" + (SectionColor.ToArgb() & 0xffffff).ToString("X6")),
             AncestorIds.Select(id => new XElement("ancestor", new XAttribute("id", id))));
     }
-    internal static BookmarkLocation FromXml(XElement page)
+    internal static BookmarkLocation FromXml(XElement page, bool allowNameOnly = false)
     {
-        var notebook = BookmarkNotebook.FromXml(page.Element("notebook"));
+        var notebook = BookmarkNotebook.FromXml(page.Element("notebook"), allowNameOnly);
         var section = page.Element("section");
         return notebook == null ? null : new BookmarkLocation(notebook, section == null ? null : (string)section.Attribute("name"),
             section == null ? Color.Empty : BookmarkNotebook.ReadColor((string)section.Attribute("color")),
