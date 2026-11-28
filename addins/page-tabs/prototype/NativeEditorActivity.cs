@@ -9,6 +9,7 @@ using System.Windows.Forms;
 internal sealed class NativeEditorActivity : NativeWindow, IDisposable
 {
     private const uint PopupStart = 6, PopupEnd = 7, MoveSizeStart = 10, MoveSizeEnd = 11, LocationChange = 0x800B;
+    private const int SidebarChanged = 0x8001; // Private WM_APP message on this receiver.
     private readonly HashSet<IntPtr> popups = new HashSet<IntPtr>();
     private readonly WinEvent callback;
     private readonly IntPtr hook, locationHook, frame, document;
@@ -44,7 +45,13 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
         // Observe the secondary press before OneNote switches pages. Its custom popup can appear later.
         // Broadcast theme and wallpaper changes reach top-level windows. Keep this receiver hidden.
         CreateHandle(new CreateParams { Style = unchecked((int)0x80000000), ExStyle = 0x08000080 }); // POPUP, NOACTIVATE, TOOLWINDOW
+        layout.NativeSidebarChanged += PostSidebarChange;
         mouseRegistered = RegisterMouse(0x100, Handle); // RIDEV_INPUTSINK
+    }
+    private void PostSidebarChange()
+    {
+        IntPtr receiver = Handle;
+        if (receiver != IntPtr.Zero) PostMessage(receiver, SidebarChanged, IntPtr.Zero, IntPtr.Zero);
     }
     private void OnEvent(IntPtr handle, uint kind, IntPtr window, int obj, int child, uint threadId, uint time)
     {
@@ -95,6 +102,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     }
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == SidebarChanged) { wakeLayout(); return; }
         const int settingChange = 0x001A, sysColorChange = 0x0015, displayChange = 0x007E, themeChanged = 0x031A;
         const int dwmCompositionChanged = 0x031E, dwmColorizationColorChanged = 0x0320;
         if (m.Msg == settingChange || m.Msg == themeChanged || m.Msg == sysColorChange || m.Msg == displayChange ||
@@ -131,6 +139,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     }
     public void Dispose()
     {
+        layout.NativeSidebarChanged -= PostSidebarChange;
         if (mouseRegistered) RegisterMouse(1, IntPtr.Zero); // RIDEV_REMOVE
         if (hook != IntPtr.Zero) UnhookWinEvent(hook);
         if (locationHook != IntPtr.Zero) UnhookWinEvent(locationHook);
@@ -157,6 +166,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern bool RegisterRawInputDevices(ref RawDevice device, uint count, uint size);
     [DllImport("user32.dll")] private static extern uint GetRawInputData(IntPtr input, uint command, out MouseInput data, ref uint size, uint headerSize);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern int GetMessagePos();
     [DllImport("user32.dll")] private static extern int GetMessageTime();
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);

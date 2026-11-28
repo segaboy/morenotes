@@ -8,6 +8,11 @@ internal sealed partial class NativeLayout
     private NativeTabLayout hiddenTabs;
     private readonly Dictionary<IntPtr, NativeTabClip> sectionClips = new Dictionary<IntPtr, NativeTabClip>();
     private readonly NativeNotebookCollapse notebookCollapse = new NativeNotebookCollapse();
+    internal event Action NativeSidebarChanged
+    {
+        add { notebookCollapse.StateChanged += value; }
+        remove { notebookCollapse.StateChanged -= value; }
+    }
     private bool wantNativeTabs = true;
     internal bool SectionTabsUnavailable { get; private set; }
     internal IntPtr SectionHeaderWindow;

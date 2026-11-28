@@ -18,6 +18,7 @@ internal sealed class NativeNotebookCollapse
     private AutomationElement watched;
     private IntPtr watchedDocument;
     private int stateChanged;
+    internal event Action StateChanged;
     // Invoke can return before the provider changes state. Never send a second
     // toggle while the first is outstanding, even if the setting has changed.
     private bool? pendingExpanded;
@@ -123,9 +124,11 @@ internal sealed class NativeNotebookCollapse
 
     private void OnNativeStateChanged(object sender, AutomationPropertyChangedEventArgs args)
     {
-        // UIA delivers on a provider thread. Leave all OneNote calls to the
-        // strip's next idle pass, including the fallback for a silent provider.
-        Interlocked.Exchange(ref stateChanged, 1);
+        // UIA delivers on a provider thread. Wake the layout loop once for a
+        // burst of notifications. All calls to OneNote stay on the UI thread.
+        if (Interlocked.Exchange(ref stateChanged, 1) != 0) return;
+        var changed = StateChanged;
+        if (changed != null) changed();
     }
 
     private static bool IsCollapseButton(AutomationElement button)
