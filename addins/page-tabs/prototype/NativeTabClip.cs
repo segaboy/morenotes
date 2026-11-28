@@ -7,6 +7,11 @@ internal sealed class NativeTabClip
 {
     private IntPtr previous;
     private bool installed;
+    private readonly string windowClass;
+    internal bool Column;
+
+    internal NativeTabClip(string windowClass) { this.windowClass = windowClass; }
+    internal bool Matches(string name) { return windowClass == name; }
 
     internal bool Maintain(IntPtr window)
     {

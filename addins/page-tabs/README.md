@@ -127,6 +127,8 @@ To give the editor more room, open **Tools gear → Tab layout** and clear **Sho
 
 With native tabs hidden, a small gap separates the top of the page from the controls above it. Below the gap, a line in the active OneNote section’s color spans the editor and the page list. The line has rounded upper corners and a flat lower edge where the content begins.
 
+As you drag a window border, the strip follows the edge and keeps the existing page tabs in place. When you pause or release the border, MoreTabs fits the tabs to the new width, updates overflow, and reserves the final space for the editor. This works in both dock positions.
+
 The setting starts checked and is saved across sessions. Check it again to bring native navigation back. Closing MoreTabs also releases the space to OneNote. You can still switch layouts from OneNote's **View → Tabs Layout** while the tabs are hidden. The toggle applies in either MoreTabs dock position and with notebook grouping turned off.
 
 Use **Close prototype** when switching builds so MoreTabs can restore OneNote’s original controls. If MoreTabs is forcibly terminated while the tabs are hidden, reopening OneNote recreates those controls.
@@ -361,6 +363,10 @@ On November 28, 2026, a read-only check against OneNote `16.0.20723.20002` (x64,
 A later read-only trace on the same installed build at 96 DPI reproduced the flicker with the original toggle. Roughly every ten seconds the horizontal row returned to its native position and the editor and page list dropped by 43 pixels. This happened even after 85 seconds without mouse or keyboard input. The old prototype took 125–244 ms to reapply its layout. MoreTabs now gives each hidden section control an empty window region throughout these moves, and listens for native pane position changes to put the content back promptly. Controlled Windows tests force mouse and idle relayouts in both orientations and check the region before the next MoreTabs layout pass. Separate paint checks cover the four-DIP gap, the active section color, and the eight-DIP top corners. The rebuilt prototype still needs live confirmation in OneNote.
 
 Bottom placement requires the document to reach the bottom of the frame and a free row spanning the visible ribbon. MoreTabs shortens the document below its native footer and reserves room for both the controls and their padding. A separate frame control in the proposed row prevents the move. MoreTabs samples the ribbon's left and right edges where the ribbon or its children receive input. It uses the most recent insets if the ribbon is obscured and the native dock bounds until a measurement is available. On November 25, 2026, the visible ribbon in the 96-DPI editor measured 1,329 pixels across inside a 1,345-pixel dock, with an eight-pixel inset on each side. The top strip continues to use the width of its document.
+
+The controlled Windows host reproduced flicker by restoring the entire document or moving a splitter in stages. The previous prototype released its clipping region while measuring the new layout. MoreTabs now retains the region through those moves. The regression test checks whether a native section control can paint between updates to the page list and editor. For vertical layouts that draw multiple controls on a shared surface, MoreTabs also watches OneNote’s own notebook-collapse command for changes.
+
+In a controlled Windows editor at 96 DPI, a 48-step border drag with 36 page tabs previously triggered 48 additional document resizes and 45 tab layouts. With the revised sizing path, all four combinations of native tab layout and dock position recorded zero of each during the drag and one document resize after release. These measurements count layout work in the fixture. The installed OneNote `16.0.20723.20002` (x64, 96 DPI) was available for read-only inspection. Interactive resize performance in that build still needs desktop verification.
 
 ## Follow-up requirements
 

@@ -15,6 +15,9 @@ internal sealed class NativeNotebookCollapse
     private IntPtr owner, lastDocument;
     private DateTime nextProbe;
     private bool lastHide, accepted;
+    private AutomationElement watched;
+    private IntPtr watchedDocument;
+    private int stateChanged;
     // Invoke can return before the provider changes state. Never send a second
     // toggle while the first is outstanding, even if the setting has changed.
     private bool? pendingExpanded;
@@ -28,8 +31,9 @@ internal sealed class NativeNotebookCollapse
 
     internal void Restore(IntPtr document, bool finalAttempt = false)
     {
+        if (NeedsRestore && owner != document) return;
+        StopWatching();
         if (!NeedsRestore) { lastDocument = IntPtr.Zero; return; }
-        if (owner != document) return;
         Update(document, false, finalAttempt);
         if (!finalAttempt || !NeedsRestore) return;
         // There will be no later attachment tick. Give OneNote a short
@@ -45,17 +49,24 @@ internal sealed class NativeNotebookCollapse
     private bool Update(IntPtr document, bool hide, bool force)
     {
         if (document == IntPtr.Zero || (NeedsRestore && owner != document)) return false;
-        if (!force && lastDocument == document && lastHide == hide && DateTime.UtcNow < nextProbe) return accepted;
+        bool dirty = Interlocked.Exchange(ref stateChanged, 0) != 0;
+        if (!force && !dirty && lastDocument == document && lastHide == hide && DateTime.UtcNow < nextProbe) return accepted;
         lastDocument = document;
         lastHide = hide;
         nextProbe = DateTime.UtcNow.AddSeconds(3);
         accepted = hide && pendingExpanded.HasValue;
         try
         {
-            var button = FindButton(document);
+            var button = hide && watchedDocument == document ? watched : null;
+            if (button == null) button = FindButton(document);
             Action change;
             bool expanded;
-            if (button == null || !ReadCommand(button, out expanded, out change)) return accepted;
+            if (button == null || !ReadCommand(button, out expanded, out change)) { StopWatching(); return accepted; }
+            if (hide && watched != button) Watch(document, button);
+            // Some Invoke-only providers update the displayed command without
+            // raising a Name event. Checking the cached button on an idle tick
+            // avoids another search through the navigation accessibility tree.
+            if (hide) nextProbe = DateTime.UtcNow.AddMilliseconds(350);
             if (pendingExpanded.HasValue && pendingExpanded.Value != expanded)
             {
                 nextProbe = DateTime.UtcNow.AddMilliseconds(250);
@@ -65,6 +76,9 @@ internal sealed class NativeNotebookCollapse
             bool wantExpanded = !hide;
             if (expanded != wantExpanded)
             {
+                // A rebuilt provider may reuse an accessible element for a
+                // different command. Recheck its identity before invoking it.
+                if (hide && !IsCollapseButton(button)) { StopWatching(); return false; }
                 change();
                 owner = document;
                 pendingExpanded = wantExpanded;
@@ -81,7 +95,45 @@ internal sealed class NativeNotebookCollapse
             if (!hide) owner = IntPtr.Zero;
             return accepted = true;
         }
-        catch (Exception e) { if (!ProviderUnavailable(e)) throw; return accepted; }
+        catch (Exception e) { if (!ProviderUnavailable(e)) throw; StopWatching(); return accepted; }
+    }
+
+    private void Watch(IntPtr document, AutomationElement button)
+    {
+        StopWatching();
+        watched = button;
+        watchedDocument = document;
+        try
+        {
+            Automation.AddAutomationPropertyChangedEventHandler(button, TreeScope.Element, OnNativeStateChanged,
+                ExpandCollapsePattern.ExpandCollapseStateProperty, AutomationElement.NameProperty);
+        }
+        catch (Exception e) { if (!ProviderUnavailable(e)) throw; }
+    }
+
+    private void StopWatching()
+    {
+        if (watched == null) return;
+        var old = watched;
+        watched = null;
+        watchedDocument = IntPtr.Zero;
+        try { Automation.RemoveAutomationPropertyChangedEventHandler(old, OnNativeStateChanged); }
+        catch (Exception e) { if (!ProviderUnavailable(e)) throw; }
+    }
+
+    private void OnNativeStateChanged(object sender, AutomationPropertyChangedEventArgs args)
+    {
+        // UIA delivers on a provider thread. Leave all OneNote calls to the
+        // strip's next idle pass, including the fallback for a silent provider.
+        Interlocked.Exchange(ref stateChanged, 1);
+    }
+
+    private static bool IsCollapseButton(AutomationElement button)
+    {
+        var current = button.Current;
+        string id = current.AutomationId;
+        return current.IsEnabled && !current.IsOffscreen && (id == "NavBarCollapseNotebooksButton" ||
+            id == "VTCollapseNavBarAnchorID" || current.ClassName == "NavBarCollapseNotebooksButton");
     }
 
     private static bool ProviderUnavailable(Exception e)

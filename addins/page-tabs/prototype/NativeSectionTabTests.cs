@@ -8,7 +8,7 @@ using System.Windows.Forms;
 // child geometry on every document resize, as it does on a ribbon or dock change.
 internal static class NativeSectionTabTests
 {
-    private const int RowHeight = 36, BookWidth = 138, PageWidth = 151;
+    private const int RowHeight = 36, BookWidth = 138;
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point p, uint skip);
@@ -50,6 +50,8 @@ internal static class NativeSectionTabTests
         private readonly Panel ribbon = new Panel { Height = 80, Width = 900 };
         private readonly Panel document = new Panel { Bounds = new Rectangle(0, 80, 900, 490) };
         internal readonly IntPtr Row, Books, Pages, Workspace;
+        private readonly IntPtr navigationBacking;
+        private int pageWidth = 151;
         internal readonly NativeLayout Layout;
         internal bool Vertical, Pinned, PagesOnLeft, Collapsed;
 
@@ -57,6 +59,10 @@ internal static class NativeSectionTabTests
         {
             Frame.Controls.AddRange(new Control[] { ribbon, document });
             Frame.Show();
+            // The horizontal desktop layout also has a full-document navigation
+            // window behind the actual section and page controls.
+            navigationBacking = Child(document.Handle, "OneNote::NavigationUI");
+            Child(navigationBacking, "OneNote::NavigationUIHost");
             Row = Child(document.Handle, "OneNote::NavigationUI");
             Books = Child(document.Handle, "OneNote::NavigationUI");
             Pages = Child(document.Handle, "OneNote::NavigationUI");
@@ -77,23 +83,62 @@ internal static class NativeSectionTabTests
             int w = document.ClientSize.Width, h = document.ClientSize.Height;
             int left = Vertical ? (Collapsed ? 0 : BookWidth) : (Pinned ? BookWidth : 0);
             int top = Vertical ? HostChrome.Px(12, Layout.Dpi) : RowHeight;
+            NativeLayout.Move(navigationBacking, document.ClientRectangle);
+            ShowWindow(navigationBacking, Vertical ? 0 : 8);
             NativeLayout.Move(Row, Rectangle.FromLTRB(Vertical ? 0 : left, 0, w, RowHeight));
             NativeLayout.Move(Books, Rectangle.FromLTRB(0, Vertical ? RowHeight : 0, BookWidth, h));
-            NativeLayout.Move(Pages, new Rectangle(PagesOnLeft ? left : w - PageWidth, top, PageWidth, h - top));
-            NativeLayout.Move(Workspace, Rectangle.FromLTRB(left + (PagesOnLeft ? PageWidth : 0),
-                top, PagesOnLeft ? w : w - PageWidth, h));
+            NativeLayout.Move(Pages, new Rectangle(PagesOnLeft ? left : w - pageWidth, top, pageWidth, h - top));
+            NativeLayout.Move(Workspace, Rectangle.FromLTRB(left + (PagesOnLeft ? pageWidth : 0),
+                top, PagesOnLeft ? w : w - pageWidth, h));
             ShowWindow(Books, (Vertical && !Collapsed) || (!Vertical && Pinned) ? 8 : 0);
             ShowWindow(Row, Vertical && Collapsed ? 0 : 8);
             // In vertical layout the page editor and page list cover the header
             // everywhere except above the notebook column.
             SetWindowPos(Row, Vertical ? new IntPtr(1) : IntPtr.Zero, 0, 0, 0, 0, 0x13);
+            SetWindowPos(navigationBacking, new IntPtr(1), 0, 0, 0, 0, 0x13);
         }
 
         internal void ResizeHost()
         {
-            Frame.ClientSize = new Size(1010, 620);
+            ResizeHost(new Size(1010, 620));
+        }
+        internal void ResizeHost(Size size)
+        {
+            Frame.ClientSize = size;
             ribbon.Width = Frame.ClientSize.Width;
             document.Bounds = Rectangle.FromLTRB(0, ribbon.Bottom, Frame.ClientSize.Width, Frame.ClientSize.Height);
+        }
+
+        internal void ExerciseNativeReflow()
+        {
+            var section = Vertical ? Books : Row;
+            int flashes = 0;
+            Action checkPaint = delegate { if (TabCanPaint(section) || (Vertical && TabCanPaint(Row))) flashes++; };
+            using (var sectionMonitor = new RowObserver(section, checkPaint))
+            using (var headerMonitor = Vertical ? new RowObserver(Row, checkPaint) : null)
+            {
+                // Office returns the whole document to its native position,
+                // then sizes each child. MoreTabs must still own the clip while
+                // putting the document back in its reserved slot.
+                ResizeHost(Frame.ClientSize);
+                Layout.Reserve();
+                Check(flashes == 0, "Reapplying the document reservation exposed native section tabs.");
+                CheckHidden();
+
+                // A splitter moves the page list before the workspace catches
+                // up. Exercise a normal poll in the middle of that sequence.
+                var list = Bounds(Pages);
+                pageWidth += 19;
+                if (!PagesOnLeft) list.X -= 19;
+                list.Width = pageWidth;
+                NativeLayout.Move(Pages, list);
+                Layout.Reserve(true);
+                Arrange();
+                Layout.Reserve();
+                Check(flashes == 0, "A mixed page-list and editor layout temporarily exposed native section tabs.");
+                CheckHidden();
+                Check(Vertical || TabCanPaint(navigationBacking), "Hiding sections clipped the full-document backing window.");
+            }
         }
 
         internal Rectangle Bounds(IntPtr control) { return NativeLayout.Bounds(control, document.Handle); }
@@ -107,6 +152,11 @@ internal static class NativeSectionTabTests
             var region = CreateRectRgn(0, 0, 0, 0);
             try { return GetWindowRgn(handle, region) != 1; } // NULLREGION
             finally { DeleteObject(region); }
+        }
+
+        internal IDisposable WatchTabRedraw(IntPtr handle, Action exposed)
+        {
+            return new RowObserver(handle, delegate { if (TabCanPaint(handle)) exposed(); });
         }
 
         internal void ExerciseRedraw(Rectangle slot)
@@ -219,9 +269,10 @@ internal static class NativeSectionTabTests
             int headerLeft = !Vertical && Pinned ? BookWidth : 0;
             Check(header == new Rectangle(body.Left + headerLeft, body.Top, body.Width - headerLeft, inset) &&
                 page.Top == inset && editor.Top == inset && page.Bottom == body.Height && editor.Bottom == body.Height,
-                "The header must span the editor and page list and meet both panes without overlapping them.");
+                "The section header " + header + " must span the editor " + editor + " and page list " + page +
+                " inside the document " + body + " (expected header inset " + headerLeft + ", vertical=" + Vertical + ").");
             Check(Layout.VerticalTabs == Vertical, "Hiding tabs changed the detected native orientation.");
-            Check(page.Width == PageWidth && Hit(page.Left + PageWidth / 2, page.Top + 15) == Pages,
+            Check(page.Width == pageWidth && Hit(page.Left + pageWidth / 2, page.Top + 15) == Pages,
                 "The separate OneNote page list lost width or its mouse hit target.");
             if (Vertical)
             {
@@ -244,7 +295,7 @@ internal static class NativeSectionTabTests
             Check(TabCanPaint(Row) && (!Vertical || TabCanPaint(Books)),
                 "Restoring the native section tabs left a native navigation surface clipped.");
             Check(Hit(Vertical ? 6 : Bounds(Row).Left + 8, 6) == Row, "The native section header lost its original mouse target.");
-            Check(Bounds(Pages).Width == PageWidth && Hit(Bounds(Pages).Left + 10, RowHeight + 10) == Pages,
+            Check(Bounds(Pages).Width == pageWidth && Hit(Bounds(Pages).Left + 10, RowHeight + 10) == Pages,
                 "Restoring section tabs displaced the OneNote page list.");
             if (Vertical) Check(Hit(20, RowHeight + 20) == Books, "The vertical notebook tree was not restored.");
         }
@@ -257,8 +308,102 @@ internal static class NativeSectionTabTests
         if (!passed) throw new InvalidOperationException(message);
     }
 
+    private static void CheckRapidResize(bool vertical, bool bottom)
+    {
+        using (var host = new Editor { Vertical = vertical, PagesOnLeft = vertical })
+        using (var drag = new Timer { Interval = 25 })
+        {
+            host.Arrange();
+            var store = new SessionStore(null);
+            store.Change(s => s.ShowNativeSectionTabs = false);
+            var pages = new PrototypeTests.TestPages();
+            pages.Navigate("a/1");
+            using (var strip = new PageStrip(host.Frame.Handle, pages, delegate {}, error => { throw error; }, store))
+            {
+                var layout = host.Layout;
+                strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                strip.RestoreOrSeed();
+                int step = 0, documentWrites = 0, writesDuringDrag = 0, previews = 0, flashes = 0;
+                const int steps = 24;
+                bool sizingOffice = false;
+                var settledBody = Rectangle.Empty;
+                Exception failure = null;
+                Control.FromHandle(layout.Document).SizeChanged += delegate { if (!sizingOffice) documentWrites++; };
+                strip.Host.SizeChanged += delegate { if (step > 0 && step < steps) previews++; };
+                drag.Tick += delegate {
+                    try
+                    {
+                        if (step < steps)
+                        {
+                            if (step == 0) NotifyWinEvent(10, host.Frame.Handle, 0, 0);
+                            sizingOffice = true;
+                            host.ResizeHost(new Size(900 + 4 * (step + 1), 570 + 2 * (step + 1)));
+                            sizingOffice = false;
+                        }
+                        else if (step == steps)
+                        {
+                            writesDuringDrag = documentWrites;
+                            NotifyWinEvent(11, host.Frame.Handle, 0, 0);
+                            drag.Interval = 650;
+                        }
+                        else if (step == steps + 1)
+                        {
+                            Check(previews > 0 && writesDuringDrag < steps / 3,
+                                "During " + steps + " host size changes the strip preview changed " + previews +
+                                " times and MoreTabs resized the native document " + writesDuringDrag + " times.");
+                            var slot = strip.Host.StripBounds;
+                            Check(!slot.IsEmpty && slot.Width == host.Frame.ClientSize.Width &&
+                                (bottom ? slot.Top == layout.DocumentBounds.Bottom : slot.Bottom == layout.DocumentBounds.Top),
+                                "The released drag did not restore the final native document reservation.");
+                            host.CheckHidden();
+                            // Office can briefly move an enabled editor before moving the
+                            // adjacent ribbon. Wake the regular (non-resize) layout pass.
+                            settledBody = layout.DocumentBounds;
+                            var intermediate = settledBody;
+                            intermediate.Y += 3;
+                            NativeLayout.Move(layout.Document, intermediate);
+                            NotifyWinEvent(0x800B, host.Frame.Handle, 0, 0);
+                            drag.Interval = 60;
+                        }
+                        else if (step == steps + 2)
+                        {
+                            Check(strip.Host.Visible && strip.Host.Enabled && !layout.HiddenSectionHeaderBounds.IsEmpty &&
+                                strip.AtBottom == bottom, "A transient document/ribbon mismatch detached or moved the strip.");
+                            NativeLayout.Move(layout.Document, settledBody);
+                            drag.Interval = 350;
+                        }
+                        else
+                        {
+                            Check(layout.StillReserved(strip.Host.StripBounds) && layout.AtBottom == bottom,
+                                "The original native layout was not recovered after the transient document move.");
+                            host.CheckHidden();
+                            drag.Stop();
+                            Application.ExitThread();
+                        }
+                        step++;
+                    }
+                    catch (Exception e) { failure = e; drag.Stop(); Application.ExitThread(); }
+                };
+                using (host.WatchTabRedraw(host.Row, delegate { flashes++; }))
+                using (vertical ? host.WatchTabRedraw(host.Books, delegate { flashes++; }) : null)
+                {
+                    drag.Start();
+                    Program.RunInteractive(layout, strip, null);
+                }
+                if (failure != null) throw failure;
+                Check(step == steps + 4, "The rapid resize test exited before the frame settled.");
+                Check(flashes == 0, "Native section tabs flashed during an interactive resize or its final layout.");
+                Console.WriteLine("PASS " + (vertical ? "vertical" : "horizontal") + " sections, " +
+                    (bottom ? "bottom" : "top") + " dock, " + steps + " rapid host size changes, " +
+                    writesDuringDrag + " native document resizes from MoreTabs during the drag.");
+            }
+        }
+    }
+
     internal static void Run()
     {
+        foreach (bool vertical in new[] { false, true })
+            foreach (bool bottom in new[] { false, true }) CheckRapidResize(vertical, bottom);
         foreach (bool dockBottom in new[] { false, true })
         foreach (bool pagesLeft in new[] { false, true })
         using (var host = new Editor { Pinned = !pagesLeft, PagesOnLeft = pagesLeft })
@@ -269,6 +414,7 @@ internal static class NativeSectionTabTests
             host.Layout.SetNativeSectionTabsVisible(false);
             host.CheckHidden();
             host.ExerciseRedraw(slot);
+            host.ExerciseNativeReflow();
             host.CheckLocationNotifications();
             Check(host.Layout.StillReserved(slot), "Hiding native tabs invalidated the MoreTabs reservation.");
             host.Layout.CheckHitTargets(IntPtr.Zero, slot);
@@ -281,6 +427,7 @@ internal static class NativeSectionTabTests
             slot = host.Layout.Reserve(atBottom: !dockBottom);
             host.CheckHidden();
             host.ExerciseRedraw(slot);
+            host.ExerciseNativeReflow();
             host.CheckLocationNotifications();
             host.Layout.CheckHitTargets(IntPtr.Zero, slot);
             host.ResizeHost();

@@ -34,11 +34,15 @@ internal sealed partial class NativeLayout : IDisposable
         return chrome;
     }
     private Rectangle original, applied, editorSlot;
+    private Size reservedClientSize;
     private IntPtr filePane;
     private Rectangle fileFull, fileReduced;
     internal bool HasReservation { get { return !applied.IsEmpty; } }
+    internal bool HidingSectionTabs { get { return !wantNativeTabs; } }
     internal bool AtBottom { get; private set; }
     internal Rectangle RowBounds { get; private set; }
+    internal Rectangle PreviewRowBounds { get; private set; }
+    internal Rectangle PreviewSectionHeaderBounds { get; private set; }
     internal IntPtr StripWindow;
     internal bool ShowCaptions = true;
 
@@ -162,6 +166,15 @@ internal sealed partial class NativeLayout : IDisposable
     }
     internal bool Alive { get { return IsWindow(Frame) && GetParent(Document) == Frame && GetParent(Ribbon) == Frame; } }
     internal bool FrameEnabled { get { return IsWindowEnabled(Frame); } }
+    internal bool DocumentDisplaced
+    {
+        get
+        {
+            if (!HasReservation || GetParent(Document) != Frame) return false;
+            try { return DocumentBounds != applied; }
+            catch (Win32Exception) { return false; }
+        }
+    }
 
     // Backstage can put a frame-sized child in front of the page. Make physical space
     // at its edge, and give that space back only if our dimensions are still in effect.
@@ -251,7 +264,7 @@ internal sealed partial class NativeLayout : IDisposable
             if (hit != Document && (StripWindow == IntPtr.Zero || hit != StripWindow)) return false;
             var local = point;
             MapWindowPoints(Frame, Document, ref local, 1);
-            if (ChildWindowFromPointEx(Document, local, 7) != child) return false;
+            if (NativeTabChildAt(local) != child) return false;
         }
         VerticalTabs = editor;
         landmark = child;
@@ -277,7 +290,7 @@ internal sealed partial class NativeLayout : IDisposable
             if (area.Top != body.Top || area.Left < body.Left ||
                 area.Height < 12 || area.Height > dpi || area.Height >= body.Height) continue;
             // In vertical view the editor can cover most of this row, leaving its notebook header at the left.
-            if (area.Left == body.Left && ChildWindowFromPointEx(Document, new Point(HostChrome.Px(6, dpi), HostChrome.Px(6, dpi)), 7) == row)
+            if (area.Left == body.Left && NativeTabChildAt(new Point(HostChrome.Px(6, dpi), HostChrome.Px(6, dpi))) == row)
                 NavigationHeader = row;
             if (area.Right != body.Right || area.Width < HostChrome.Px(48, dpi)) continue;
             rowBottom = Math.Max(rowBottom, area.Bottom);
@@ -286,7 +299,7 @@ internal sealed partial class NativeLayout : IDisposable
             {
                 // Pinning the notebook list gives it a separate NavigationUI sibling.
                 // Only accept the shortened section row when that pane accounts for the missing width.
-                pane = ChildWindowFromPointEx(Document, new Point((area.Left - body.Left) / 2, area.Height / 2), 7);
+                pane = NativeTabChildAt(new Point((area.Left - body.Left) / 2, area.Height / 2));
                 if (GetParent(pane) != Document || !HasClass(pane, WindowClass(row))) continue;
                 Rectangle sidebar = Bounds(pane, Frame);
                 if (sidebar.Left != body.Left || sidebar.Top != body.Top || sidebar.Right != area.Left || sidebar.Bottom <= area.Bottom) continue;
@@ -307,6 +320,28 @@ internal sealed partial class NativeLayout : IDisposable
         return editor.Width >= HostChrome.Px(48, dpi) && editor.Height >= HostChrome.Px(48, dpi) &&
             editor.Top - body.Top <= dpi && (rowBottom == body.Top || editor.Top < rowBottom) &&
             TryUseLandmark(workspace, editor, true, dpi);
+    }
+
+    // While the border is moving, follow it with our own windows. Resizing OneNote's
+    // document here would synchronously trigger a second page layout on each mouse move.
+    internal Rectangle PreviewResize(Size client)
+    {
+        PreviewRowBounds = PreviewSectionHeaderBounds = Rectangle.Empty;
+        if (!HasReservation || editorSlot.IsEmpty || reservedClientSize.IsEmpty) return Rectangle.Empty;
+        int widthChange = client.Width - reservedClientSize.Width;
+        int top = RibbonBounds.Bottom;
+        int height = HostChrome.StripHeight(Dpi, ShowCaptions, AtBottom);
+        if (client.Height - top < 3 * height || editorSlot.Width + widthChange < 120) return Rectangle.Empty;
+        int y = AtBottom ? client.Height - height : top;
+        PreviewRowBounds = new Rectangle(RowBounds.Left, y, RowBounds.Width + widthChange, height);
+        if (hiddenTabs != null)
+        {
+            var header = hiddenTabs.Header;
+            if (header.Width + widthChange > 0)
+                PreviewSectionHeaderBounds = new Rectangle(applied.Left + header.Left,
+                    (AtBottom ? top : y + height) + header.Top, header.Width + widthChange, header.Height);
+        }
+        return new Rectangle(editorSlot.Left, y, editorSlot.Width + widthChange, height);
     }
 
     internal Rectangle Reserve(bool waitForEditor = false, bool? atBottom = null, bool resizing = false, bool modal = false)
@@ -346,18 +381,16 @@ internal sealed partial class NativeLayout : IDisposable
         var next = Rectangle.FromLTRB(full.Left, bottom ? full.Top : slot.Bottom, full.Right, bottom ? slot.Top : full.Bottom);
         if (bottom && next.Bottom > body.Bottom && FreeBottom(Rectangle.FromLTRB(body.Left, body.Bottom, body.Right, next.Bottom)) != next.Bottom)
             return Unavailable(waitForEditor, "Another OneNote control occupies the space below the document.");
-        if (next != body)
-        {
-            ReleaseTabGeometry();
-            Move(Document, next);
-        }
+        if (next != body) Move(Document, next);
         original = full;
         applied = next;
         AtBottom = bottom;
+        if (follow && !modal && hiddenTabs != null) ReflowHiddenTabs(next);
         if (DocumentBounds != next || (!follow && !SelectLandmark(next)) || RibbonBounds != ribbon)
             return Unavailable(waitForEditor, "OneNote did not preserve the reserved row.");
         RowBounds = row;
         editorSlot = slot;
+        reservedClientSize = client.Size;
         WaitReason = null;
         if (!wantNativeTabs && !follow && !modal && hiddenTabs == null) SetNativeSectionTabsVisible(false);
         return slot;

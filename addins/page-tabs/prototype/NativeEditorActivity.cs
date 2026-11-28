@@ -71,11 +71,16 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
             settleUntil = DateTime.UtcNow.AddMilliseconds(120);
             wakeLayout();
         }
-        else if (kind == LocationChange && obj == 0 && child == 0 &&
-            (window == frame || layout.SectionTabWindowDisplaced(window)))
+        else if (kind == LocationChange && obj == 0 && child == 0)
         {
-            // OneNote can lay out its native panes again while the frame is idle.
-            // Wake the UI timer once for that pass, including when another app has focus.
+            // The frame already drives the preview during a resize. Ignore the many
+            // notifications from OneNote's editor and page-list children until it settles.
+            if (window != frame)
+            {
+                if (movingOrSizing || DateTime.UtcNow < settleUntil) return;
+                bool displaced = window == document ? layout.DocumentDisplaced : layout.SectionTabWindowDisplaced(window);
+                if (!displaced) return;
+            }
             wakeLayout();
         }
     }

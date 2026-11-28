@@ -341,7 +341,7 @@ internal sealed partial class PageStrip : ToolStrip
     private readonly Timer effectTimer = new Timer { Interval = GroupPatternArt.FrameMilliseconds };
     private readonly List<NotebookTabLabel> animatedGroups = new List<NotebookTabLabel>();
     private readonly List<NotebookTabLabel> displayedGroups = new List<NotebookTabLabel>();
-    private bool allowAnimation;
+    private bool allowAnimation, previewingResize;
     private readonly ToolTip notice = new ToolTip();
     private readonly TabActionInput stripActions, overflowActions;
     private TabRenderer appearance;
@@ -620,6 +620,7 @@ internal sealed partial class PageStrip : ToolStrip
         ReleaseFocusShortcut();
         Host.Enabled = false;
         Host.Place(row, slot);
+        FinishResizePreview();
         Host.Show();
         if (!attachedLayout.FileRowIsVisible(slot)) attachedLayout.ShowStripWithoutActivating();
         Host.RestoreTabRow();
@@ -776,6 +777,7 @@ internal sealed partial class PageStrip : ToolStrip
         attachedLayout = layout;
         var row = layout == null ? slot : layout.RowBounds;
         Host.Place(row, slot);
+        FinishResizePreview();
         if (layout != null)
         {
             layout.StripWindow = Host.Handle;
@@ -792,15 +794,35 @@ internal sealed partial class PageStrip : ToolStrip
         if (layout != null) layout.SetNativeSectionTabsVisible(state.ShowNativeSectionTabs);
         UpdateSectionHeader();
     }
-    internal void FollowResize(Rectangle slot, NativeLayout layout)
+    internal void FollowResize(Rectangle slot, NativeLayout layout, bool preview = false)
     {
-        Host.Place(layout.RowBounds, slot);
-        if (appearance.Dpi != layout.Dpi) ApplyAppearance(layout.Appearance());
+        if (preview && !previewingResize)
+        {
+            // The tab row still follows its host's bounds. Let Windows clip the
+            // existing items until the drag settles, then fit titles, overflow,
+            // caption windows and Floatie buttons once at the actual width.
+            previewingResize = true;
+            SuspendLayout();
+            effectTimer.Stop();
+        }
+        Host.Place(preview ? layout.PreviewRowBounds : layout.RowBounds, slot);
+        if (!preview)
+        {
+            FinishResizePreview();
+            if (appearance.Dpi != layout.Dpi) ApplyAppearance(layout.Appearance());
+        }
         if (!Host.Visible) Host.Show();
         layout.KeepStripVisible(slot);
         Host.RestoreTabRow();
-        UpdateSectionHeader();
+        UpdateSectionHeader(preview);
         ReanchorFloatie();
+    }
+    private void FinishResizePreview()
+    {
+        if (!previewingResize) return;
+        previewingResize = false;
+        ResumeLayout(true);
+        UpdateEffectTimer();
     }
     private void HideSectionHeader()
     {
@@ -808,14 +830,15 @@ internal sealed partial class PageStrip : ToolStrip
         SectionHeader.Hide();
         nextSectionHeaderRead = DateTime.MinValue;
     }
-    private void UpdateSectionHeader()
+    private void UpdateSectionHeader(bool preview = false)
     {
-        var area = attachedLayout == null ? Rectangle.Empty : attachedLayout.HiddenSectionHeaderBounds;
-        if (area.IsEmpty || !Host.Visible || !Host.Enabled || state == null || state.ShowNativeSectionTabs)
+        if (!Host.Visible || !Host.Enabled || state == null || state.ShowNativeSectionTabs || attachedLayout == null)
         {
             HideSectionHeader();
             return;
         }
+        var area = preview ? attachedLayout.PreviewSectionHeaderBounds : attachedLayout.HiddenSectionHeaderBounds;
+        if (area.IsEmpty) { HideSectionHeader(); return; }
         if (SectionHeader == null) SectionHeader = new NativeSectionHeader(frame, Host);
         attachedLayout.SectionHeaderWindow = SectionHeader.Handle;
         Color color = highContrast ? SystemColors.Highlight : sectionHeaderStoredColor.IsEmpty ? Host.BackColor :
@@ -1691,7 +1714,7 @@ internal sealed partial class PageStrip : ToolStrip
     private void UpdateEffectTimer()
     {
         if (!Disposing && !IsDisposed && effectTimer != null)
-            effectTimer.Enabled = allowAnimation && !highContrast && Visible &&
+            effectTimer.Enabled = !previewingResize && allowAnimation && !highContrast && Visible &&
                 (animatedGroups.Count != 0 || MoreTabs.DropDown.Visible && MoreTabs.DropDownItems.OfType<PageTabButton>().Any(t => t.BookmarkPatternAnimated));
     }
     private int GroupEndPadding(NotebookTabLabel label)

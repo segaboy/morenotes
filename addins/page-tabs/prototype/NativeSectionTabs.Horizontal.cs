@@ -29,7 +29,7 @@ internal sealed partial class NativeLayout
                 Math.Abs(bounds.Top - band.Bottom) > trim || bounds.Width < HostChrome.Px(12, Dpi) ||
                 bounds.Height < HostChrome.Px(32, Dpi)) continue;
             var middle = new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
-            if (!body.Contains(middle) || ChildWindowFromPointEx(Document, middle, 7) != child) continue;
+            if (!body.Contains(middle) || NativeTabChildAt(middle) != child) continue;
             columns.Add(new KeyValuePair<IntPtr, Rectangle>(child, bounds));
         }
 

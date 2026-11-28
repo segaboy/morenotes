@@ -232,7 +232,11 @@ internal static class Program
             e.Cancel = true;
             System.Threading.Interlocked.Exchange(ref cancel, 1);
         };
-        const int idleInterval = 250, resizeInterval = 16;
+        const int idleInterval = 250, resizeInterval = 16, resizeQuietPeriod = 80;
+        Size lastSize = layout.ClientBounds.Size;
+        DateTime? commitResize = null;
+        DateTime? retryEditorUntil = null;
+        DateTime nextPageRead = DateTime.MinValue;
         using (var timer = new Timer { Interval = idleInterval })
         using (var activity = new NativeEditorActivity(layout, strip.MarkPageMenuGesture, delegate { timer.Interval = resizeInterval; }))
         {
@@ -261,20 +265,55 @@ internal static class Program
                         strip.ShowReadOnlyRow(fileRow, fileSlot);
                         return;
                     }
-                    bool resizing = activity.TrackingResize(layout.ClientBounds.Size);
+                    Size clientSize = layout.ClientBounds.Size;
+                    bool resizing = activity.TrackingResize(clientSize);
                     timer.Interval = resizing ? resizeInterval : idleInterval;
                     if (resizing && layout.HasReservation && layout.FrameEnabled)
                     {
-                        Rectangle moving = layout.Reserve(true, resizing: true);
-                        if (!moving.IsEmpty) strip.FollowResize(moving, layout);
+                        if (clientSize != lastSize)
+                        {
+                            lastSize = clientSize;
+                            commitResize = DateTime.UtcNow.AddMilliseconds(resizeQuietPeriod);
+                            Rectangle preview = layout.PreviewResize(clientSize);
+                            if (!preview.IsEmpty) strip.FollowResize(preview, layout, preview: true);
+                        }
+                        else if (commitResize.HasValue && DateTime.UtcNow >= commitResize.Value)
+                        {
+                            // The user paused with the border held. Give OneNote a single
+                            // reservation for this size; it owns all intermediate page layouts.
+                            commitResize = null;
+                            Rectangle slotAtRest = layout.Reserve(true, resizing: true);
+                            if (!slotAtRest.IsEmpty) strip.FollowResize(slotAtRest, layout);
+                        }
                         return;
                     }
+                    lastSize = clientSize;
+                    commitResize = null;
                     // OneNote COM reads share the animation's UI thread and can take longer than the entire hold.
                     if ((strip.DraggingGroup || activity.Pending) && layout.FrameEnabled && strip.Host.Enabled && layout.StillReserved(strip.Host.StripBounds)) return;
                     Rectangle slot = layout.Reserve(true);
-                    if (slot.IsEmpty && layout.HoldFileRow(out fileRow, out fileSlot))
+                    bool partialLayout = false;
+                    if (slot.IsEmpty && layout.HidingSectionTabs && layout.FrameEnabled && layout.HasReservation &&
+                        strip.Host.Enabled && strip.Host.Visible)
+                    {
+                        // Office updates the ribbon and document in separate messages.
+                        // Keep a verified dock and its clips through a partial layout pass.
+                        DateTime now = DateTime.UtcNow;
+                        if (!retryEditorUntil.HasValue) retryEditorUntil = now.AddMilliseconds(200);
+                        partialLayout = now < retryEditorUntil.Value;
+                    }
+                    else retryEditorUntil = null;
+                    // A visible Backstage pane takes precedence immediately. Once a
+                    // transition settles, the saved read-only row also covers the
+                    // interval between the native navigation disappearing and File opening.
+                    if (slot.IsEmpty && layout.HoldFileRow(out fileRow, out fileSlot, paneOnly: partialLayout))
                     {
                         strip.ShowReadOnlyRow(fileRow, fileSlot);
+                        return;
+                    }
+                    if (partialLayout)
+                    {
+                        timer.Interval = 40;
                         return;
                     }
                     if (slot.IsEmpty && layout.AtBottom)
@@ -300,7 +339,13 @@ internal static class Program
                     layout.ReleaseFilePane();
                     strip.Attach(slot, layout);
                     strip.UpdateFocusShortcut();
-                    if (!strip.DraggingGroup && !strip.ProcessMenuRequest()) strip.RefreshActive();
+                    // The layout event hook can also wake this timer for native pane resets.
+                    // Keep those fast repairs from issuing additional synchronous OneNote reads.
+                    if (!strip.DraggingGroup && DateTime.UtcNow >= nextPageRead)
+                    {
+                        nextPageRead = DateTime.UtcNow.AddMilliseconds(idleInterval - resizeInterval);
+                        if (!strip.ProcessMenuRequest()) strip.RefreshActive();
+                    }
                     if (observe != null) observe(slot);
                 }
                 catch (Exception e)
