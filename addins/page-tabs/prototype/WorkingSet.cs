@@ -89,6 +89,7 @@ internal sealed class CombinedGroup
 internal sealed class WorkingSet
 {
     internal const string PinnedGroupKey = "pinned";
+    private const string BookmarkEffectPrefix = "bookmark:";
     internal bool GradientGroupColors = true;
     internal readonly List<SavedTab> Tabs = new List<SavedTab>();
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
@@ -369,6 +370,17 @@ internal sealed class WorkingSet
         return key != null && GroupEffects.TryGetValue(key, out effect) ? effect : GroupEffect.None;
     }
 
+    internal GroupEffect BookmarkEffectFor(BookmarkNotebook book)
+    {
+        return EffectFor(BookmarkEffectPrefix + book.GroupKey);
+    }
+
+    internal bool SetBookmarkEffect(BookmarkNotebook book, GroupEffect effect)
+    {
+        // A second OneNote window can remove the heading while its effect menu is open.
+        return IsBookmarked(book) && SetGroupEffect(BookmarkEffectPrefix + book.GroupKey, effect);
+    }
+
     internal bool SetGroupEffect(string key, GroupEffect effect)
     {
         if (String.IsNullOrEmpty(key)) return false;
@@ -520,8 +532,21 @@ internal sealed class WorkingSet
 
     internal bool UpdateBookmarkBranches(IEnumerable<BookmarkNotebook> books, IEnumerable<BookmarkLocation> sections)
     {
-        if (BookmarkedNotebooks.Count == 0 && BookmarkedSections.Count == 0) return false;
         bool changed = false;
+        // A saved page from an older session may have supplied only a notebook name.
+        // Promote its menu preference only when the full OneNote catalog agrees on the identity.
+        const string namedEffect = BookmarkEffectPrefix + "name:";
+        foreach (string key in GroupEffects.Keys.Where(k => k.StartsWith(namedEffect, StringComparison.Ordinal)).ToArray())
+        {
+            string name = key.Substring(namedEffect.Length);
+            var matches = books.Where(b => String.Equals(b.Name, name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (matches.Length != 1) continue;
+            string resolved = BookmarkEffectPrefix + matches[0].GroupKey;
+            if (!GroupEffects.ContainsKey(resolved)) GroupEffects[resolved] = GroupEffects[key];
+            GroupEffects.Remove(key);
+            changed = true;
+        }
+        if (BookmarkedNotebooks.Count == 0 && BookmarkedSections.Count == 0) return changed;
         var booksById = books.ToDictionary(b => b.Id, StringComparer.Ordinal);
         var sectionsById = sections.ToDictionary(s => s.SectionId, StringComparer.Ordinal);
         for (int i = 0; i < BookmarkedNotebooks.Count; i++)

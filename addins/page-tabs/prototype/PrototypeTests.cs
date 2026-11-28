@@ -194,6 +194,7 @@ internal static class PrototypeTests
         CheckLiveResize(true);
         CheckPagePicker();
         BookmarkPickerTests.Run();
+        BookmarkMenuEffectTests.Run();
         FloatieTests.Run();
         StickyNotesTests.Run();
         using (var frame = new Form { Text = "MoreTabs layout test", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,

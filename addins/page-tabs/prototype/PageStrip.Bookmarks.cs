@@ -7,11 +7,12 @@ using System.Windows.Forms;
 
 internal sealed partial class PageStrip
 {
-    private ToolStripDropDownItem pendingBookmarkRefresh;
-
     private void ConfigureBookmarksMenu(ToolStripDropDownItem button)
     {
         var menu = (PageActionMenu)button.DropDown;
+        menu.ConfigureBookmarkEffects(book => state.BookmarkEffectFor(book),
+            book => EffectMenu(state.BookmarkEffectFor(book), (s, effect) => s.SetBookmarkEffect(book, effect), true),
+            () => allowAnimation && !highContrast);
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
         menu.ShowItemToolTips = true;
         var plus = new BookmarkNewTab();
@@ -20,20 +21,27 @@ internal sealed partial class PageStrip
             new ToolStripMenuItem("New Quick Note", null, delegate { ClickNewQuickNote(); }),
             new ToolStripMenuItem("Keep current page in a tab", null, delegate { ClickKeepCurrent(); }));
         button.DropDownOpening += delegate { Perform(delegate { BuildBookmarksMenu(button); }); };
-        button.DropDownClosed += delegate { if (pendingBookmarkRefresh == button) pendingBookmarkRefresh = null; };
     }
 
     private void AttachBookmarkPicker(ToolStripDropDownItem button, ToolStripMenuItem item, BookmarkNotebook book,
         BookmarkLocation section, params ToolStripItem[] footer)
     {
         bookmarkPicker.Attach(item, book, section, footer);
+        var menu = (PageActionMenu)button.DropDown;
+        item.DropDownOpened += delegate { menu.OpenBookmarkPicker = item; };
         item.DropDownClosed += delegate {
-            // A starred item can create or remove the row that owns this submenu.
-            // Wait until WinForms finishes dispatching its mouse/keyboard event.
-            if (pendingBookmarkRefresh != button || !IsHandleCreated || Disposing) return;
+            if (menu.OpenBookmarkPicker == item) menu.OpenBookmarkPicker = null;
+            if (item.Owner != null || item.IsDisposed || !IsHandleCreated || Disposing) return;
+            // Native menu navigation still uses the closing picker's handle after
+            // this event. Release the detached row once WinForms finishes the close.
+            int index = ((BookmarkPickerMenu)item.DropDown).AnchorIndex;
             BeginInvoke((Action)delegate {
-                if (!IsDisposed && button.DropDown.Visible && pendingBookmarkRefresh == button)
-                    RefreshOpenBookmarksMenu(button);
+                if (!item.IsDisposed) item.Dispose();
+                if (menu.IsDisposed || !menu.Visible || menu.OpenBookmarkPicker != null ||
+                    menu.BookmarkEffectPopup.Visible) return;
+                var items = menu.Items;
+                if (!items.Cast<ToolStripItem>().Any(i => i.Selected))
+                    items[Math.Min(index, items.Count - 1)].Select();
             });
         };
     }
@@ -69,42 +77,66 @@ internal sealed partial class PageStrip
             catch (IOException) { refresh(state); }
             catch (UnauthorizedAccessException) { refresh(state); }
         }
-        PopulateBookmarks(button);
+        PopulateBookmarks(button, false);
     }
 
     private void RefreshOpenBookmarksMenu(ToolStripDropDownItem button)
     {
-        var popup = button.DropDown;
-        var open = popup.Items.OfType<ToolStripDropDownItem>().FirstOrDefault(i => i.HasDropDownItems && i.DropDown.Visible);
-        if (open != null)
-        {
-            // Another editor can change a bookmark while this hierarchy is on screen.
-            ((BookmarkPickerMenu)open.DropDown).RefreshVisibleStars();
-            pendingBookmarkRefresh = button;
-            return;
-        }
-        pendingBookmarkRefresh = null;
+        var popup = (PageActionMenu)button.DropDown;
+        var open = popup.OpenBookmarkPicker;
         var previous = popup.Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected);
         int index = previous == null ? -1 : popup.Items.IndexOf(previous);
-        var page = previous == null ? null : previous.Tag as SavedPage;
-        var section = previous == null ? null : previous.Tag as BookmarkLocation;
-        var heading = previous as BookmarkHeader;
+        if (open != null && open.Owner == popup) ((BookmarkPickerMenu)open.DropDown).AnchorIndex = popup.Items.IndexOf(open);
         popup.SuspendLayout();
-        try { PopulateBookmarks(button); }
+        try { PopulateBookmarks(button, true); }
         finally { popup.ResumeLayout(true); }
         if (button == bookmarks) bookmarks.AlignOpenMenu();
-        if (index < 0) return;
-        var selected = popup.Items.Cast<ToolStripItem>().FirstOrDefault(item =>
-            (page != null && page.Matches(item.Tag as SavedPage)) ||
-            (section != null && state.SameBookmarkSection(section, item.Tag as BookmarkLocation)) ||
-            (heading != null && item is BookmarkHeader && state.SameBookmarkNotebook(heading.Notebook, ((BookmarkHeader)item).Notebook)));
-        (selected ?? popup.Items[Math.Min(index, popup.Items.Count - 1)]).Select();
+        if (open != null && !open.IsDisposed && open.DropDown.Visible)
+        {
+            var picker = (BookmarkPickerMenu)open.DropDown;
+            picker.RefreshVisibleStars();
+            var anchor = open.Owner == popup ? open : NearestBookmarkAnchor(popup, open, picker.AnchorIndex);
+            picker.AnchorIndex = popup.Items.IndexOf(anchor);
+            picker.AlignVisibleBranch(anchor);
+        }
+        else if (index >= 0 && previous.Owner != popup)
+            NearestBookmarkAnchor(popup, previous, index).Select();
     }
 
-    private void PopulateBookmarks(ToolStripDropDownItem button)
+    private ToolStripItem NearestBookmarkAnchor(PageActionMenu menu, ToolStripItem previous, int index)
+    {
+        var page = previous.Tag as SavedPage;
+        var section = page == null ? previous.Tag as BookmarkLocation : page.Location;
+        var rows = menu.Items.OfType<PageMenuRow>();
+        if (page != null)
+        {
+            var samePage = rows.FirstOrDefault(r => page.Matches(r.Tag as SavedPage));
+            if (samePage != null) return samePage;
+        }
+        if (section != null)
+        {
+            var sameSection = rows.FirstOrDefault(r => state.SameBookmarkSection(section,
+                r.Tag is SavedPage ? ((SavedPage)r.Tag).Location : r.Tag as BookmarkLocation));
+            if (sameSection != null) return sameSection;
+        }
+        var header = previous as BookmarkHeader;
+        var book = header != null ? header.Notebook : section != null ? section.Notebook : null;
+        if (book != null)
+        {
+            var sameBook = menu.Items.OfType<BookmarkHeader>().FirstOrDefault(h => state.SameBookmarkNotebook(book, h.Notebook));
+            if (sameBook != null) return sameBook;
+        }
+        return menu.Items[Math.Min(index, menu.Items.Count - 1)];
+    }
+
+    private void PopulateBookmarks(ToolStripDropDownItem button, bool reuse)
     {
         var menu = button.DropDownItems;
-        ClearMenu(menu, 1); // The global + and its picker stay attached to both forms of the menu.
+        var oldItems = reuse ? menu.Cast<ToolStripItem>().ToArray() : new ToolStripItem[0];
+        var headers = oldItems.OfType<BookmarkHeader>().ToDictionary(h => h.Notebook.GroupKey);
+        var pagesById = oldItems.OfType<PageMenuRow>().Where(r => r.Tag is SavedPage).ToDictionary(r => ((SavedPage)r.Tag).Id);
+        var emptySections = oldItems.OfType<PageMenuRow>().Where(r => r.Tag is BookmarkLocation).ToArray();
+        var desired = new List<ToolStripItem> { menu[0] };
         button.DropDown.MinimumSize = Size.Empty;
         var pagesByBook = state.Bookmarks.ToLookup(page => page.NotebookForMenu().GroupKey);
         var books = state.BookmarkedNotebooks.Concat(state.BookmarkedSections.Select(s => s.Notebook))
@@ -113,22 +145,61 @@ internal sealed partial class PageStrip
         var active = state.Tabs.Find(tab => tab.Key == activeKey);
         foreach (var book in books)
         {
-            var header = NotebookHeading(book);
-            header.EnableBookmarkActions(() => Perform(delegate { ApplyState(store.Change(s => s.SetBookmarked(book, false))); }));
-            menu.Add(header);
-            AttachBookmarkPicker(button, header, book, null);
+            BookmarkHeader header;
+            var fill = state.ThemesEnabled ? appearance.NotebookCover(book.Color, book.GroupKey) : Color.Empty;
+            if (!headers.TryGetValue(book.GroupKey, out header) || !book.SameAs(header.Notebook) || header.CoverColor != fill)
+            {
+                header = NotebookHeading(book);
+                header.EnableBookmarkActions(() => Perform(delegate { ApplyState(store.Change(s => s.SetBookmarked(book, false))); }));
+                AttachBookmarkPicker(button, header, book, null);
+            }
+            desired.Add(header);
             var bookPages = pagesByBook[book.GroupKey];
-            foreach (var page in bookPages) AddBookmarkRow(button, page, page.Location, book, active);
+            foreach (var page in bookPages)
+            {
+                PageMenuRow row;
+                bool current = active != null && page.Matches(active.Page);
+                if (!pagesById.TryGetValue(page.Id, out row) || !SameBookmarkRow(row, page, current))
+                    row = CreateBookmarkRow(button, page, page.Location, book, current);
+                row.Pinned = state.Tabs.Any(tab => tab.Pinned && page.Matches(tab.Page));
+                desired.Add(row);
+            }
             foreach (var section in state.BookmarkedSections.Where(s => state.SameBookmarkNotebook(s.Notebook, book)))
                 if (!bookPages.Any(page => state.SameBookmarkSection(page.Location, section)))
-                    AddBookmarkRow(button, null, section, book, null);
+                    desired.Add(emptySections.FirstOrDefault(r => section.SameAs((BookmarkLocation)r.Tag) &&
+                        r.Font == tabFont && r.AtBottom == AtBottom) ?? CreateBookmarkRow(button, null, section, book, false));
         }
+        var keep = new HashSet<ToolStripItem>(desired);
+        foreach (var item in menu.Cast<ToolStripMenuItem>().Where(i => !keep.Contains(i)).ToArray())
+        {
+            menu.Remove(item);
+            if (!item.DropDown.Visible) item.Dispose();
+            else
+            {
+                // The usual owner collection can no longer dispose this item if
+                // OneNote closes before the picker finishes its dismissal.
+                EventHandler release = delegate { item.Dispose(); };
+                var popup = button.DropDown;
+                popup.Disposed += release;
+                item.Disposed += delegate { popup.Disposed -= release; };
+            }
+        }
+        for (int i = 1; i < desired.Count; i++)
+            if (i >= menu.Count || menu[i] != desired[i]) menu.Insert(i, desired[i]);
         SizePageMenu(button.DropDown);
+        button.DropDown.Invalidate();
     }
 
-    private void AddBookmarkRow(ToolStripDropDownItem button, SavedPage page, BookmarkLocation section, BookmarkNotebook book, SavedTab active)
+    private bool SameBookmarkRow(PageMenuRow row, SavedPage page, bool current)
     {
-        bool current = active != null && page != null && page.Matches(active.Page);
+        var before = (SavedPage)row.Tag;
+        return before.Caption == page.Caption && before.Link == page.Link &&
+            (page.Location == null ? before.Location == null : page.Location.SameAs(before.Location)) &&
+            row.Checked == current && row.Font == (current ? selectedTabFont : tabFont) && row.AtBottom == AtBottom;
+    }
+
+    private PageMenuRow CreateBookmarkRow(ToolStripDropDownItem button, SavedPage page, BookmarkLocation section, BookmarkNotebook book, bool current)
+    {
         Action remove = null, pin = null;
         if (page != null)
         {
@@ -137,8 +208,7 @@ internal sealed partial class PageStrip
         }
         var row = new PageMenuRow(page, section, section == null ? Color.Empty : section.SectionColor,
             current, current ? selectedTabFont : tabFont, captionFont, appearance.Dpi, AtBottom, remove, pin) {
-            Tag = (object)page ?? section, Bookmarked = page != null,
-            Pinned = page != null && state.Tabs.Any(tab => tab.Pinned && page.Matches(tab.Page))
+            Tag = (object)page ?? section, Bookmarked = page != null
         };
         Action removeSection = null;
         // Old files can have two identically named sections and no IDs. Until
@@ -147,9 +217,9 @@ internal sealed partial class PageStrip
             removeSection = () => Perform(delegate { ApplyState(store.Change(s => s.SetBookmarked(section, false))); });
         row.EnableSectionActions(removeSection);
         if (page != null) row.Click += delegate { Perform(delegate { button.HideDropDown(); OpenSaved(page); }); };
-        button.DropDownItems.Add(row);
         // An unknown section is still a scoped picker. Do not broaden it to the whole notebook.
         AttachBookmarkPicker(button, row, book, section ?? new BookmarkLocation(book, null, Color.Empty));
+        return row;
     }
 }
 

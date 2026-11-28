@@ -57,9 +57,11 @@ The first rounded tab is labeled **Tools**. It holds Bookmarks (the star), Add F
 
 Click the star in **Tools** to open **Bookmarks**. If you’ve hidden the star, choose **Bookmarks** from **More commands** at the right end of the strip. The **New tab (+)** button at the top of Bookmarks browses all open notebooks. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section’s pages and subpages. Click a page name to open or activate its tab.
 
-Click the star beside a notebook, section group, section, or page to toggle its bookmark while you browse. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
+Click the star beside a notebook, section group, section, or page to toggle its bookmark. The Bookmarks menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
 
-Bookmarking a page also marks its section and notebook. Bookmarking a section marks its notebook. If you remove the last bookmark beneath a section or notebook, the parent disappears unless you starred it directly. A notebook starred on its own appears as a heading. A section starred on its own shows its colored label beside a blank page area.
+Bookmarking a page also marks its section and notebook. Bookmarking a section marks its notebook. If you remove the last bookmark beneath a section or notebook, the parent disappears unless you starred it directly. A notebook starred on its own appears as a rounded pill. Its first bookmark sits flush against the heading, and additional rows extend the pill down to the rounded corners of its last bookmark. A section starred on its own shows its colored label beside a blank page area.
+
+To animate a notebook in Bookmarks, right-click its heading and choose **Apply effect**. The animation runs across the notebook heading and its section labels as one continuous scene. MoreTabs remembers this choice separately from the effect on the notebook's tab group. Choose **None** to turn off the bookmark effect. Turning off Windows animations gives you a still frame, and high contrast hides the artwork.
 
 | Control | What it does |
 | --- | --- |
@@ -70,7 +72,7 @@ Bookmarking a page also marks its section and notebook. Bookmarking a section ma
 
 Removing a bookmark leaves the OneNote content and any open tabs in place. Notebook headings appear alphabetically. The section labels share a column and their picker icons line up with the notebook pickers. MoreTabs remembers notebook and section names and colors for offline display. For an older bookmark whose section OneNote still needs to identify, the section X is dimmed. You can still remove the individual page bookmark.
 
-![Bookmarks with New tab at the top, a Morning route page in Route plans, an Equipment section with a blank page area, and an Open Studio notebook with no entries. The picker arrows share the right edge.](bookmarks.png)
+![Snowfall across the Field guide heading and its Route plans and Equipment section labels. Open Studio appears below as a separate rounded notebook.](bookmarks.png)
 
 ### Floaties
 
@@ -179,7 +181,9 @@ When a notebook group, a combined group, or **Pinned** contains two or more tabs
 
 ![Atlas expanded with the collapse arrow before the pin and star on Trail plan, then collapsed with the expand arrow beside the list. Packing list keeps its filled bookmark star in both views.](media/tab-group-arrows.png)
 
-Click the list icon to choose a page. Its button uses a darker shade of the group color, taken from the rightmost notebook in a combined group. The menu shows page titles on the left and section names in a uniform, section-colored column on the right. Each notebook heading has rounded top corners and the same insets as its page rows. A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the group collapsed. MoreTabs remembers that selection when you switch groups or restart.
+Click the list icon to choose a page. Its button uses a darker shade of the group color, taken from the rightmost notebook in a combined group. As in Bookmarks, each notebook heading and its rows form a single pill. Titles line up on the left, and section names share a colored column on the right. The list inherits the tab group's effect. In a combined group, one animation spans the notebook headings and section labels across the full list.
+
+A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the group collapsed. MoreTabs remembers that selection when you switch groups or restart.
 
 Each row in the tab list starts with **×**, **Pin**, and a **bookmark star**. Click the × to close that tab, the pin to move it into or out of **Pinned**, or the star to add or remove its bookmark. When one page remains, MoreTabs shows its tab directly. With the keyboard, highlight a row and press **Delete** to close it or **Enter** to open it.
 
@@ -193,7 +197,7 @@ To combine notebook groups, drag one notebook's **label**. A translucent shape t
 
 To take one notebook out of a combined group, click the small tab with an outward arrow beside its name on the strip or in the tab list. Its open tabs move together, and the current page stays active. If you separate one of three open notebooks, the other two stay combined. When only one notebook has tabs in the group, the arrow disappears from both its label and its list heading.
 
-![Separate-notebook arrows beside Open Studio, Workshop, and Field Notes on the strip and in the open tab list](media/combined-notebooks.png)
+![The combined tab group and its open list show Falling Leaves. Open Studio, Workshop, and Field Notes each have a separate-notebook arrow on the strip and in the list.](media/combined-notebooks.png)
 
 Drag another notebook onto a combined group to add it. The pin moves the entire group together. If either group was already pinned, the combination keeps its place among pinned groups. Individually pinned page tabs stay in **Pinned**. Separating a pinned combination keeps its notebooks pinned.
 

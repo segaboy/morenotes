@@ -24,7 +24,7 @@ Click a tab to display its page. Here, **Floor plan** belongs to *Open Studio*, 
 
 ### Open an existing page in a new tab
 
-Click **New tab (+)** in **Tools** and follow the notebook and colored section marker to the page you want. In **Workshop → Furniture**, the **Cut list** subpage is indented beneath **Bench build**. Click it to open a separate tab.
+Open **Bookmarks** from the star in **Tools**, click **New tab (+)**, and follow the notebook and colored section marker to the page you want. In **Workshop → Furniture**, the **Cut list** subpage is indented beneath **Bench build**. Click it to open a separate tab.
 
 ![The plus menu opens, the pointer follows Workshop and Furniture, and Cut list appears in its own active tab.](addins/page-tabs/media/pick-a-page.gif)
 
@@ -32,7 +32,7 @@ Click **New tab (+)** in **Tools** and follow the notebook and colored section m
 
 The gold star opens your bookmarks. Notebooks appear in alphabetical order, and each colored section label shows where a page lives. Bookmarks stay available after you close their tabs.
 
-![The bookmarks menu in the light theme groups four pages under Open Studio and Workshop, with section labels beside each page title.](addins/page-tabs/media/bookmarks.png)
+![The Field guide bookmark group contains the Morning route page and the Equipment section. Open Studio is bookmarked on its own.](addins/page-tabs/bookmarks.png)
 
 The gear shows your current theme, tab layout, visible buttons, and page destinations. Open a category to change it. [MoreTabs settings](addins/page-tabs/README.md#moretabs-settings)
 

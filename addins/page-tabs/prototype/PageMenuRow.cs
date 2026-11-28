@@ -11,6 +11,65 @@ internal enum PageMenuAction { None, Close, Pin, Bookmark, Detach, RemoveSection
 internal abstract class BookmarkScopeItem : ToolStripMenuItem
 {
     internal bool HasScopedPicker;
+    internal BookmarkHeader GroupHeader { get; private set; }
+    internal BookmarkScopeItem GroupLast { get { return GroupHeader == null ? null : GroupHeader.LastItem; } }
+
+    internal static void ArrangeNotebookGroups(ToolStripItemCollection items)
+    {
+        BookmarkHeader header = null;
+        foreach (ToolStripItem item in items)
+        {
+            var member = item as BookmarkScopeItem;
+            if (member == null || member is BookmarkHeader) header = member as BookmarkHeader;
+            if (member == null) continue;
+            member.GroupHeader = header;
+            if (header != null) header.LastItem = member;
+        }
+    }
+    private bool RoundTop { get { return this is BookmarkHeader; } }
+    private bool RoundBottom { get { return this == GroupLast; } }
+    internal int TopInset(uint dpi) { return GroupHeader == null || RoundTop ? HostChrome.Px(2, dpi) : 0; }
+    internal int BottomInset(uint dpi) { return GroupHeader == null || RoundBottom ? HostChrome.Px(2, dpi) : 0; }
+    protected int RowHeight(uint dpi)
+    {
+        int gap = HostChrome.Px(2, dpi);
+        return Math.Max(Font.Height + HostChrome.Px(12, dpi), HostChrome.Px(30, dpi)) -
+            2 * gap + TopInset(dpi) + BottomInset(dpi);
+    }
+    // Insetting a heading's border at a join would leave a line across the middle of the group.
+    protected GraphicsPath FaceOutline(Rectangle face, uint dpi, int inset = 0)
+    {
+        int left = face.Left + inset, right = face.Right - inset;
+        int top = face.Top + (RoundTop ? inset : 0);
+        int bottom = face.Bottom - (GroupHeader == null || RoundBottom ? inset : 0);
+        int diameter = Math.Min(2 * (TabRenderer.CornerRadius(dpi) - inset), Math.Min(right - left, bottom - top));
+        var path = new GraphicsPath();
+        if (right <= left || bottom <= top) return path;
+        if (diameter <= 0 || !RoundTop && !RoundBottom)
+            path.AddRectangle(Rectangle.FromLTRB(left, top, right, bottom));
+        else
+        {
+            if (RoundTop)
+            {
+                path.AddArc(left, top, diameter, diameter, 180, 90);
+                path.AddArc(right - diameter, top, diameter, diameter, 270, 90);
+            }
+            else path.AddLine(left, top, right, top);
+            if (RoundBottom)
+            {
+                path.AddArc(right - diameter, bottom - diameter, diameter, diameter, 0, 90);
+                path.AddArc(left, bottom - diameter, diameter, diameter, 90, 90);
+            }
+            else path.AddLine(right, bottom, left, bottom);
+            path.CloseFigure();
+        }
+        return path;
+    }
+    protected void PaintBookmarkEffect(Graphics graphics, Rectangle area, uint dpi)
+    {
+        var menu = Owner as PageActionMenu;
+        if (menu != null) menu.PaintBookmarkEffect(graphics, this, area, dpi);
+    }
     internal Rectangle PickerBounds
     {
         get
@@ -47,8 +106,9 @@ internal abstract class BookmarkScopeItem : ToolStripMenuItem
 }
 
 // Handle inline buttons before a normal menu-item release can open a page and dismiss the list.
-internal sealed class PageActionMenu : ToolStripDropDownMenu
+internal sealed partial class PageActionMenu : ToolStripDropDownMenu
 {
+    internal ToolStripMenuItem OpenBookmarkPicker { get; set; }
     private ToolStripItem pressedItem;
     private PageMenuAction pressedAction;
     private bool canceledPress;
@@ -64,6 +124,7 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right) { effectHeaderPressed = GetItemAt(e.Location) as BookmarkHeader; return; }
         if (e.Button != MouseButtons.Left) return;
         canceledPress = false;
         pressedItem = GetItemAt(e.Location);
@@ -72,6 +133,13 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Right)
+        {
+            var header = effectHeaderPressed;
+            effectHeaderPressed = null;
+            if (header != null && header == GetItemAt(e.Location)) ShowBookmarkEffectMenu(header, e.Location);
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         var item = GetItemAt(e.Location);
         var pressed = pressedItem;
@@ -107,6 +175,9 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
         var selected = Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected && item.Enabled);
         var header = selected as BookmarkHeader;
         var row = selected as PageMenuRow;
+        if (header != null && (keys == Keys.Apps || keys == (Keys.Shift | Keys.F10)) &&
+            ShowBookmarkEffectMenu(header, new Point(header.Bounds.Left, header.Bounds.Bottom)))
+            return true;
         if (keys == Keys.Right && selected is BookmarkScopeItem && ((BookmarkScopeItem)selected).HasScopedPicker)
         {
             ((BookmarkScopeItem)selected).OpenPicker(true);
@@ -151,6 +222,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
     private readonly Font sectionFont;
     private readonly uint dpi;
     private readonly bool bottom;
+    internal bool AtBottom { get { return bottom; } }
     private readonly Action close, pin, bookmark;
     private Action removeSection;
     internal readonly bool HasPage;
@@ -276,14 +348,17 @@ internal sealed class PageMenuRow : BookmarkScopeItem
     internal static Rectangle FaceBounds(ToolStripItem item, uint dpi)
     {
         int width = Math.Min(item.Width, item.Owner.DisplayRectangle.Right - item.Bounds.Left);
-        return Rectangle.Inflate(new Rectangle(0, 0, width, item.Height), -HostChrome.Px(4, dpi), -HostChrome.Px(2, dpi));
+        var member = item as BookmarkScopeItem;
+        int side = HostChrome.Px(4, dpi), pad = HostChrome.Px(2, dpi);
+        return Rectangle.FromLTRB(side, member == null ? pad : member.TopInset(dpi), width - side,
+            item.Height - (member == null ? pad : member.BottomInset(dpi)));
     }
     public override Size GetPreferredSize(Size constrainingSize)
     {
         if (dpi == 0) return base.GetPreferredSize(constrainingSize);
         int text = TextRenderer.MeasureText(title, Font, Size.Empty, Measure).Width;
         int width = Math.Max(Px(190), Math.Min(Px(380), text + Px(40)) + SectionWidth) + ActionsWidth;
-        return new Size(width, Math.Max(Font.Height + Px(12), Px(30)));
+        return new Size(width, RowHeight(dpi));
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -297,36 +372,45 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             palette.PageFill(SectionColor, SectionName, Checked, HasPage && Selected, HasPage && Pressed);
         Color ink = palette.HighContrast ? (Checked || Selected ? SystemColors.HighlightText : SystemColors.WindowText) : palette.NotebookInk(fill);
         Color sectionFill = palette.SectionFill(SectionColor, SectionName);
-        int cellLeft = Math.Max(0, face.Width - SectionWidth);
+        int cellLeft = Math.Max(face.Left, face.Right - SectionWidth);
+        var sectionFace = Rectangle.FromLTRB(cellLeft, face.Top, face.Right, face.Bottom);
         var saved = g.Save();
-        g.TranslateTransform(face.Left, face.Top);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var shape = TabRenderer.TabOutline(face.Width - 1, face.Height - 1, TabRenderer.CornerRadius(dpi), bottom))
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        using (var shape = FaceOutline(face, dpi))
         using (var body = new SolidBrush(fill))
         using (var cell = new SolidBrush(sectionFill))
         {
+            var layer = g.Save();
+            g.SetClip(sectionFace, CombineMode.Intersect);
+            g.FillPath(cell, shape);
+            g.Restore(layer);
+            layer = g.Save();
+            g.SetClip(Rectangle.FromLTRB(face.Left, face.Top, cellLeft, face.Bottom), CombineMode.Intersect);
             g.FillPath(body, shape);
+            g.Restore(layer);
             g.SetClip(shape, CombineMode.Intersect);
-            g.FillRectangle(cell, cellLeft, 0, face.Width - cellLeft, face.Height);
+            PaintBookmarkEffect(g, sectionFace, dpi);
             int stripe = Px(3);
             if (HasPage)
                 using (var line = new SolidBrush(palette.HighContrast ? ink : sectionFill))
-                    g.FillRectangle(line, 0, bottom ? face.Height - 1 - stripe : 0, cellLeft, stripe);
+                    g.FillRectangle(line, face.Left, bottom ? face.Bottom - stripe : face.Top, cellLeft - face.Left, stripe);
             if (Checked)
             {
-                int cy = face.Height / 2;
+                int x = face.Left + ActionsWidth, cy = face.Top + face.Height / 2;
                 using (var check = new Pen(ink, Px(2)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLines(check, new[] { new Point(ActionsWidth + Px(7), cy), new Point(ActionsWidth + Px(10), cy + Px(3)), new Point(ActionsWidth + Px(16), cy - Px(3)) });
+                    g.DrawLines(check, new[] { new Point(x + Px(7), cy), new Point(x + Px(10), cy + Px(3)), new Point(x + Px(16), cy - Px(3)) });
             }
             if (Selected || palette.HighContrast)
-                using (var border = new Pen(ink, Px(1))) g.DrawPath(border, shape);
+                using (var border = new Pen(ink, Px(1)) { Alignment = PenAlignment.Inset }) g.DrawPath(border, shape);
         }
         g.Restore(saved);
         if (close != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
         if (pin != null) palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
         if (bookmark != null) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, fill, Bookmarked, hovered == PageMenuAction.Bookmark);
-        var titleBox = new Rectangle(face.Left + ActionsWidth + Px(22), face.Top, Math.Max(0, cellLeft - ActionsWidth - Px(29)), face.Height);
-        int sectionLeft = face.Left + cellLeft + Px(7), sectionRight = face.Right - Px(7);
+        int titleLeft = face.Left + ActionsWidth + Px(22);
+        var titleBox = new Rectangle(titleLeft, face.Top, Math.Max(0, cellLeft - Px(7) - titleLeft), face.Height);
+        int sectionLeft = cellLeft + Px(7), sectionRight = face.Right - Px(7);
         var sectionInk = palette.NotebookInk(sectionFill);
         if (HasScopedPicker)
         {

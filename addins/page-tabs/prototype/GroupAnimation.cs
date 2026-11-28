@@ -25,20 +25,29 @@ internal sealed class GroupAnimation : IDisposable
         return kind.ToString();
     }
 
-    internal void Paint(Graphics g, Rectangle area, Point origin, int height, uint dpi)
+    internal void Paint(Graphics g, Rectangle area, Point origin, int height, uint dpi, bool menuViewport = false)
     {
         if (area.Width <= 0 || area.Height <= 0 || height <= 0) return;
         int logicalWidth = Kind == GroupEffect.Flames ? 112 : GroupEffectArt.Width;
         int width = HostChrome.Px(logicalWidth, dpi);
-        if (tileWidth != width || tileHeight != height)
+        // A notebook menu can span hundreds of rows. Anchor a field of native-sized
+        // tiles to the whole group, so the shapes keep their proportions as it grows.
+        int rasterHeight = menuViewport ? HostChrome.Px(GroupEffectArt.Height, dpi) : height;
+        if (tileWidth != width || tileHeight != rasterHeight)
         {
             ClearFrames();
             tileWidth = width;
-            tileHeight = height;
+            tileHeight = rasterHeight;
         }
-        var brush = frames[Frame] ?? (frames[Frame] = MakeFrame(width, height, logicalWidth));
+        var brush = frames[Frame] ?? (frames[Frame] = MakeFrame(width, rasterHeight, logicalWidth));
         brush.ResetTransform();
         brush.TranslateTransform(origin.X, origin.Y);
+        if (menuViewport)
+        {
+            int rows = Math.Max(1, (int)Math.Round(height / (double)rasterHeight));
+            float scale = height / ((float)rows * rasterHeight);
+            brush.ScaleTransform(scale, scale);
+        }
         g.FillRectangle(brush, area);
     }
 

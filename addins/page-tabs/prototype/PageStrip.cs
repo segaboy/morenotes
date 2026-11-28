@@ -816,15 +816,17 @@ internal sealed partial class PageStrip : ToolStrip
         currentChrome = chrome;
         Host.SetBackdrop(chrome.HighContrast ? null : chrome.Backdrop, chrome.NavigationBounds);
         groupDrag.AllowAnimation = chrome.AllowAnimation && !chrome.HighContrast;
-        if (allowAnimation != chrome.AllowAnimation)
+        bool motionChanged = allowAnimation != chrome.AllowAnimation;
+        if (motionChanged)
         {
             allowAnimation = chrome.AllowAnimation;
             UpdateEffectTimer();
         }
         var theme = state == null ? MoreTabsTheme.NotebookColors : state.EffectiveTheme;
         bool metrics = appearance == null || appearance.Dpi != chrome.Dpi;
-        if (metrics || appearance.Surface.ToArgb() != chrome.Surface.ToArgb() || highContrast != chrome.HighContrast ||
-            appearance.DarkSections != chrome.DarkSections || appearance.Theme != theme)
+        bool paletteChanged = metrics || appearance.Surface.ToArgb() != chrome.Surface.ToArgb() || highContrast != chrome.HighContrast ||
+            appearance.DarkSections != chrome.DarkSections || appearance.Theme != theme;
+        if (paletteChanged)
         {
             bool newPalette = metrics || appearance.HighContrast != chrome.HighContrast || appearance.Theme != theme ||
                 appearance.DarkSections != chrome.DarkSections;
@@ -904,6 +906,13 @@ internal sealed partial class PageStrip : ToolStrip
             if (oldCaption != null) oldCaption.Dispose();
             // All captions now use the new monitor's font. Recompute their minimum spans together.
             if (state != null) PerformLayout();
+        }
+        if (motionChanged || paletteChanged)
+        {
+            if (bookmarks.DropDown.Visible) bookmarks.DropDown.Invalidate();
+            if (overflowBookmarks.DropDown.Visible) overflowBookmarks.DropDown.Invalidate();
+            foreach (var label in labels.Values)
+                if (label.ListButton != null && label.ListButton.DropDown.Visible) label.ListButton.DropDown.Invalidate();
         }
     }
     private void AlignTools()
@@ -1386,6 +1395,8 @@ internal sealed partial class PageStrip : ToolStrip
                     if (label.ListButton == null)
                     {
                         label.ListButton = new GroupListButton { Tag = label };
+                        ((PageActionMenu)label.ListButton.DropDown).ConfigureTabGroupEffect(
+                            () => state.EffectFor(label.GroupKey), () => allowAnimation && !highContrast);
                         label.ListButton.DropDownOpening += delegate { Perform(delegate { BuildGroupMenu(label); }); };
                         label.ListButton.DropDownClosed += delegate { FinishSingleTabMenu(label); };
                     }
@@ -1940,13 +1951,17 @@ internal sealed partial class PageStrip : ToolStrip
     }
     private ToolStripMenuItem EffectMenu(string key)
     {
+        return EffectMenu(state.EffectFor(key), (s, effect) => s.SetGroupEffect(key, effect));
+    }
+    private ToolStripMenuItem EffectMenu(GroupEffect selected, Func<WorkingSet, GroupEffect, bool> apply, bool bookmark = false)
+    {
         var menu = new ToolStripMenuItem("Apply effect");
+        if (bookmark) menu.DropDown = new BookmarkEffectChoices();
         menu.DropDown.Renderer = appearance;
-        GroupEffect selected = state.EffectFor(key);
         foreach (GroupEffect effect in Enum.GetValues(typeof(GroupEffect)))
         {
             var choice = new ToolStripMenuItem(GroupAnimation.DisplayName(effect)) { Checked = selected == effect };
-            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => s.SetGroupEffect(key, effect))); }); };
+            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => apply(s, effect))); }); };
             menu.DropDownItems.Add(choice);
         }
         return menu;
@@ -2008,6 +2023,12 @@ internal sealed partial class PageStrip : ToolStrip
     }
     private void SizePageMenu(ToolStripDropDown menu)
     {
+        var groupedMenu = menu as PageActionMenu;
+        if (groupedMenu != null)
+        {
+            BookmarkScopeItem.ArrangeNotebookGroups(menu.Items);
+            groupedMenu.UpdateGroupEffectViewport();
+        }
         int screenWidth = Screen.FromControl(this).WorkingArea.Width;
         var rows = menu.Items.OfType<PageMenuRow>().ToArray();
         if (rows.Length > 0)

@@ -59,6 +59,25 @@ internal sealed class BookmarkPickerMenu : ToolStripDropDownMenu
 {
     private PickerRow pressedStar;
     private bool requestedState, canceled;
+    internal int AnchorIndex;
+
+    // WinForms positions cascading menus on opening only. The bookmark popup
+    // can now grow, shrink or move under the open hierarchy after each star.
+    internal void AlignVisibleBranch(ToolStripItem anchor)
+    {
+        var parent = anchor.Owner;
+        var row = parent.RectangleToScreen(anchor.Bounds);
+        var screen = Screen.FromRectangle(row).WorkingArea;
+        int right = parent.Right - 1, left = parent.Left - Width + 1;
+        bool preferLeft = parent.DefaultDropDownDirection == ToolStripDropDownDirection.Left;
+        int x = preferLeft ? left : right;
+        if (x < screen.Left || x + Width > screen.Right) x = preferLeft ? right : left;
+        Location = new Point(Math.Max(screen.Left, Math.Min(x, screen.Right - Width)),
+            Math.Max(screen.Top, Math.Min(row.Top, screen.Bottom - Height)));
+        foreach (var child in Items.OfType<PickerRow>())
+            if (child.HasDropDownItems && child.DropDown.Visible)
+                ((BookmarkPickerMenu)child.DropDown).AlignVisibleBranch(child);
+    }
 
     private PickerRow StarAt(Point point)
     {

@@ -112,7 +112,9 @@ internal sealed class BookmarkLocation
 internal sealed class BookmarkHeader : BookmarkScopeItem
 {
     internal readonly BookmarkNotebook Notebook;
+    internal BookmarkScopeItem LastItem;
     private readonly Color color;
+    internal Color CoverColor { get { return color; } }
     private readonly Action detach;
     private Action remove;
     private PageMenuAction hovered;
@@ -141,7 +143,7 @@ internal sealed class BookmarkHeader : BookmarkScopeItem
         remove = removeNotebook;
         Enabled = true;
         AccessibleRole = AccessibleRole.MenuItem;
-        AccessibleDescription = "Right browses this notebook. Delete removes this notebook and its bookmarks.";
+        AccessibleDescription = "Right browses this notebook. Right-click or press Shift+F10 to apply an effect. Delete removes this notebook and its bookmarks.";
         AutoToolTip = false;
         ToolTipText = AccessibleDescription;
     }
@@ -213,7 +215,7 @@ internal sealed class BookmarkHeader : BookmarkScopeItem
         var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
         if (palette == null) return base.GetPreferredSize(constrainingSize);
         return new Size(NameWidth + HostChrome.Px(HasScopedPicker ? 84 : detach == null ? 40 : 66, palette.Dpi),
-            Math.Max(Font.Height + HostChrome.Px(12, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
+            RowHeight(palette.Dpi));
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -223,18 +225,20 @@ internal sealed class BookmarkHeader : BookmarkScopeItem
         var face = PageMenuRow.FaceBounds(this, palette.Dpi);
         if (face.Width < 3 || face.Height < 3) return;
         Color fill = palette.NotebookFill(color), ink = palette.NotebookInk(fill);
-        int edge = HostChrome.Px(1, palette.Dpi), radius = TabRenderer.CornerRadius(palette.Dpi);
+        int edge = HostChrome.Px(1, palette.Dpi);
         var saved = g.Save();
-        g.TranslateTransform(face.Left, face.Top);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        using (var outline = TabRenderer.TabOutline(face.Width - 1, face.Height - 1, radius, true))
+        using (var outline = FaceOutline(face, palette.Dpi))
         using (var border = new SolidBrush(palette.HighContrast ? ink : palette.GroupButtonFill(fill)))
             g.FillPath(border, outline);
-        g.TranslateTransform(edge, edge);
-        using (var interior = TabRenderer.TabOutline(face.Width - 1 - 2 * edge, face.Height - 1 - 2 * edge, radius - edge, true))
+        using (var interior = FaceOutline(face, palette.Dpi, edge))
         using (var body = new SolidBrush(fill))
+        {
             g.FillPath(body, interior);
+            g.SetClip(interior, CombineMode.Intersect);
+            PaintBookmarkEffect(g, face, palette.Dpi);
+        }
         g.Restore(saved);
         int notebookLeft = face.Left + (HasScopedPicker ? HostChrome.Px(22, palette.Dpi) : 0);
         int size = HostChrome.Px(14, palette.Dpi), x = notebookLeft + HostChrome.Px(4, palette.Dpi), y = face.Top + (face.Height - size) / 2;

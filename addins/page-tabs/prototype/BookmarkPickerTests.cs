@@ -45,7 +45,15 @@ internal static class BookmarkPickerTests
 
     private static PageMenuRow Page(BookmarkButton menu, string id)
     {
-        return menu.DropDownItems.OfType<PageMenuRow>().Single(r => r.HasPage && ((SavedPage)r.Tag).Id == id);
+        return menu.DropDownItems.OfType<PageMenuRow>().Single(r => r.Available && r.HasPage && ((SavedPage)r.Tag).Id == id);
+    }
+
+    private static void CheckVisiblePages(BookmarkButton menu, params string[] ids)
+    {
+        var actual = menu.DropDownItems.OfType<PageMenuRow>().Where(r => r.Available && r.HasPage)
+            .Select(r => ((SavedPage)r.Tag).Id).OrderBy(id => id);
+        Check(menu.DropDown.Visible && actual.SequenceEqual(ids.OrderBy(id => id)),
+            "The open bookmarks menu did not immediately show the expected pages: " + String.Join(", ", ids));
     }
 
     private static PageMenuRow BlankSection(BookmarkButton menu, string id)
@@ -90,20 +98,24 @@ internal static class BookmarkPickerTests
             PrototypeTests.ClickInlineTarget(atlas, atlas.BookmarkBounds, false);
             Check(!atlas.Bookmarked && !atlas.DropDown.Visible, "Dragging off a star must cancel both bookmarking and opening the row.");
             ClickStar(atlas, true);
-            Reopen(menu);
-            Check(Notebook(menu, "a").CloseBounds.Width > 0 && !menu.DropDownItems.OfType<PageMenuRow>().Any(),
+            Check(menu.DropDown.Visible && plus.DropDown.Visible && Notebook(menu, "a").CloseBounds.Width > 0 &&
+                !menu.DropDownItems.OfType<PageMenuRow>().Any(),
                 "Bookmarking only a notebook must create its heading with no page rows.");
+            using (var image = new Bitmap(menu.DropDown.Width, menu.DropDown.Height))
+            {
+                menu.DropDown.DrawToBitmap(image, menu.DropDown.ClientRectangle);
+                AppearanceTests.CheckNotebookPills(menu.DropDown, image);
+            }
 
-            plus = PrototypeTests.ClickPicker(strip);
             var book = Browse(plus, "b");
             var group = Browse(book, "g");
             ClickStar(Row(group, "empty"), true);
             Check(book.Bookmarked && group.Bookmarked, "A bookmarked section must fill its ancestors' stars.");
-            Reopen(menu);
             var header = Notebook(menu, "b");
             var blank = BlankSection(menu, "empty");
             Check(header.Bounds.Left + header.PickerBounds.Left == blank.Bounds.Left + blank.PickerBounds.Left,
                 "The notebook and section picker buttons must line up.");
+            plus.HideDropDown();
             pages.PickerReads.Clear();
             PrototypeTests.ClickInlineTarget(header, header.PickerBounds);
             Check(header.DropDown.Visible && pages.PickerReads.Last() == "b" &&
@@ -111,11 +123,13 @@ internal static class BookmarkPickerTests
                 "The notebook picker must start at its own sections and groups.");
             var section = Browse(Browse(header, "g"), "bs");
             ClickStar(Row(section, "b/1"), true);
+            CheckVisiblePages(menu, "b/1");
             ClickStar(Row(section, "b/sibling"), true);
+            CheckVisiblePages(menu, "b/1", "b/sibling");
             Check(section.Bookmarked && !Row(section, "b/grand").Bookmarked, "Two same-title pages shared a bookmark.");
             Check(strip.ActiveTabKey == original && pages.Current == "a/1" && strip.TabCount == 1,
                 "A star in the hierarchy navigated or opened a page.");
-            Reopen(menu);
+            header.HideDropDown();
             var page = Page(menu, "b/1");
             pages.PickerReads.Clear();
             PrototypeTests.ClickInlineTarget(page, page.PickerBounds);
@@ -123,12 +137,36 @@ internal static class BookmarkPickerTests
                 !Row(page, "b/grand").Bookmarked && !page.DropDownItems.OfType<PickerRow>().Any(r => (string)r.Tag == "a/1"),
                 "The picker at the right of a bookmark must open its exact section and reflect each page's own star.");
             ClickStar(Row(page, "b/grand"), true);
+            CheckVisiblePages(menu, "b/1", "b/sibling", "b/grand");
             ClickStar(Row(page, "b/grand"), false);
-            PrototypeTests.LeftClickItem(Row(page, "b/1"), false);
+            CheckVisiblePages(menu, "b/1", "b/sibling");
+            // Remove the very row anchoring the picker, then its last sibling. The same popup must still accept input.
+            var picker = page.DropDown;
+            ClickStar(Row(page, "b/1"), false);
+            CheckVisiblePages(menu, "b/sibling");
+            ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), false);
+            CheckVisiblePages(menu);
+            ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), true);
+            ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/1"), true);
+            CheckVisiblePages(menu, "b/1", "b/sibling");
+            PrototypeTests.LeftClickItem(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/1"), false);
             Check(pages.Current == "b/1" && strip.TabCount == 2 && strip.IsSelected("b/1"),
                 "Opening a page title from its section picker did not select its page tab.");
 
             Reopen(menu);
+            page = Page(menu, "b/sibling");
+            PrototypeTests.ClickInlineTarget(page, page.PickerBounds);
+            picker = page.DropDown;
+            ClickStar(Row(page, "b/sibling"), false);
+            CheckVisiblePages(menu, "b/1");
+            var escape = Message.Create(picker.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+            Check(picker.PreProcessMessage(ref escape) && !picker.Visible && menu.DropDown.Visible,
+                "Escape must return from a removed bookmark's picker to the updated bookmarks menu.");
+            page = Page(menu, "b/1");
+            PrototypeTests.ClickInlineTarget(page, page.PickerBounds);
+            ClickStar(Row(page, "b/sibling"), true);
+            CheckVisiblePages(menu, "b/1", "b/sibling");
+            page.HideDropDown();
             page = Page(menu, "b/sibling");
             PrototypeTests.ClickInlineTarget(page, page.SectionCloseBounds);
             Reopen(menu);
@@ -152,7 +190,19 @@ internal static class BookmarkPickerTests
             Check(menu.DropDownItems.Count == 1 && menu.DropDownItems[0].Name == "NewTab",
                 "An empty bookmarks menu must retain only the global picker.");
             menu.HideDropDown();
+
+            PrototypeTests.Option(strip, "Toolbar buttons", "Bookmarks").PerformClick();
+            strip.OverflowButton.ShowDropDown();
+            var overflow = strip.Items.OfType<ToolStripMenuItem>().Single(i => i.Name == "OverflowBookmarks");
+            overflow.ShowDropDown();
+            var global = (BookmarkNewTab)overflow.DropDownItems[0];
+            global.ShowDropDown();
+            ClickStar(Row(global, "a"), true);
+            Check(overflow.DropDown.Visible && global.DropDown.Visible &&
+                overflow.DropDownItems.OfType<BookmarkHeader>().Single().Notebook.Id == "a",
+                "A star from More commands must also update the open Bookmarks menu.");
+            strip.OverflowButton.HideDropDown();
         }
-        Console.WriteLine("PASS global, notebook and section bookmark pickers, live ancestor stars, empty branches, page navigation and scoped removals.");
+        Console.WriteLine("PASS bookmark edits appear immediately from global, notebook and section pickers, including after removing the picker's own bookmark.");
     }
 }

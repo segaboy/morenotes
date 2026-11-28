@@ -151,7 +151,7 @@ internal static class AppearanceTests
         Console.WriteLine("PASS equal native-color tab stripes, muted selected fills and uniform right-hand section cells at 96, 120, 144 and 192 DPI.");
         Console.WriteLine("PASS rounded notebook backings, contrasting caption text and spacing at all four scales.");
         Console.WriteLine("PASS compact inactive page previews, section stripes, menu clicks and caption alignment at all four scales.");
-        Console.WriteLine("PASS bookmark groups sort by notebook, retain page order and align section-color labels and page titles across groups.");
+        Console.WriteLine("PASS bookmarks and collapsed tabs form contiguous notebook pills and align their section labels and page controls.");
     }
 
     private static void CheckGroupListAppearance(PageStrip strip, PageTabButton active, PageTabButton second)
@@ -200,8 +200,10 @@ internal static class AppearanceTests
             {
                 list.DropDown.DrawToBitmap(image, list.DropDown.ClientRectangle);
                 CheckPageMenuLayout(list.DropDown, image);
-                int inset = HostChrome.Px(2, palette.Dpi);
-                int y = strip.AtBottom ? row.Bounds.Bottom - inset - 3 : row.Bounds.Top + inset + 1;
+                var face = PageMenuRow.FaceBounds(row, palette.Dpi);
+                face.Offset(row.Bounds.Location);
+                int halfStripe = HostChrome.Px(3, palette.Dpi) / 2;
+                int y = strip.AtBottom ? face.Bottom - 1 - halfStripe : face.Top + halfStripe;
                 Color stripe = palette.HighContrast ? SystemColors.HighlightText : palette.MarkerFor(active);
                 Check(image.GetPixel(row.Bounds.Left + row.Width / 2, y).ToArgb() == stripe.ToArgb(),
                     "The menu page stripe must match the active tab and follow the dock edge at " + palette.Dpi + " DPI.");
@@ -883,6 +885,7 @@ internal static class AppearanceTests
     private static void CheckPageMenuLayout(ToolStripDropDown menu, Bitmap image)
     {
         var palette = (TabRenderer)menu.Renderer;
+        CheckNotebookPills(menu, image);
         var rows = menu.Items.OfType<PageMenuRow>().ToArray();
         int column = rows.Max(r => r.MeasuredSectionWidth), edge = HostChrome.Px(1, palette.Dpi);
         var first = PageMenuRow.FaceBounds(rows[0], palette.Dpi);
@@ -935,6 +938,50 @@ internal static class AppearanceTests
                 image.GetPixel(face.Left, y).ToArgb() == border.ToArgb() &&
                 image.GetPixel(fillX, y).ToArgb() == fill.ToArgb(),
                 "The notebook header must have aligned controls, matching insets, rounded top corners and a shaded border at " + palette.Dpi + " DPI.");
+        }
+    }
+
+    internal static void CheckNotebookPills(ToolStripDropDown menu, Bitmap image)
+    {
+        var palette = (TabRenderer)menu.Renderer;
+        var items = menu.Items.Cast<ToolStripItem>().Where(i => i.Available && (i is BookmarkHeader || i is PageMenuRow)).ToArray();
+        var previous = Rectangle.Empty;
+        int edge = HostChrome.Px(1, palette.Dpi), radius = TabRenderer.CornerRadius(palette.Dpi);
+        int surface = palette.Surface.ToArgb();
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            bool first = item is BookmarkHeader, last = i + 1 == items.Length || items[i + 1] is BookmarkHeader;
+            var face = PageMenuRow.FaceBounds(item, palette.Dpi);
+            face.Offset(item.Bounds.Location);
+            string location = item.Text + " at " + palette.Dpi + " DPI";
+            if (!previous.IsEmpty)
+                Check(face.Left == previous.Left && face.Right == previous.Right &&
+                    (first ? previous.Bottom < face.Top : previous.Bottom == face.Top),
+                    "A notebook pill has incorrect spacing or row alignment on " + location + ".");
+            if (first)
+                Check(image.GetPixel(face.Left, face.Top).ToArgb() == surface &&
+                    image.GetPixel(face.Right - 1, face.Top).ToArgb() == surface,
+                    "The notebook header must have rounded top corners on " + location + ".");
+            if (last)
+                Check(image.GetPixel(face.Left, face.Bottom - 1).ToArgb() == surface &&
+                    image.GetPixel(face.Right - 1, face.Bottom - 1).ToArgb() == surface,
+                    "The final row must have rounded bottom corners on " + location + ".");
+            // Probe inside the common side border, in the colored notebook or section lane, clear of text and icons.
+            foreach (int y in new[] { first ? -1 : face.Top + edge, last ? -1 : face.Bottom - 1 - edge })
+            {
+                if (y < 0) continue;
+                int interior = image.GetPixel(face.Right - 2 * radius, y).ToArgb();
+                Check(image.GetPixel(face.Right - 2 * edge - 1, y).ToArgb() == interior,
+                    "A square corner at a join in the notebook pill was clipped on " + location + ".");
+            }
+            if (!first && !palette.HighContrast)
+            {
+                int x = face.Right - 2 * radius;
+                Check(image.GetPixel(x, face.Top - 1).ToArgb() != surface && image.GetPixel(x, face.Top).ToArgb() != surface,
+                    "A line of menu background separates adjacent notebook rows on " + location + ".");
+            }
+            previous = face;
         }
     }
 

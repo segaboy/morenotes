@@ -11,8 +11,19 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        bool testing = args.Length > 0 && (String.Equals(args[0], "selftest", StringComparison.OrdinalIgnoreCase) ||
+            String.Equals(args[0], "sessiontest", StringComparison.OrdinalIgnoreCase));
         try
         {
+            if (testing)
+            {
+                // A WinForms callback failure must fail the unattended test, even inside a nested menu loop.
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object sender, System.Threading.ThreadExceptionEventArgs error) {
+                    Console.Error.WriteLine(error.Exception);
+                    Environment.Exit(1);
+                };
+            }
             bool reconnect = false;
             IntPtr previousFrame = IntPtr.Zero;
             string previousTab = null;
@@ -31,6 +42,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            if (testing) { Console.Error.WriteLine(ex); return 1; }
             var native = ex as Win32Exception;
             if (native != null) Console.Error.WriteLine("Win32 error {0}: {1}", native.NativeErrorCode, native.Message);
             else Console.Error.WriteLine("{0}: {1} (0x{2:X8})", ex.GetType().Name, ex.Message, ex.HResult);
