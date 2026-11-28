@@ -333,6 +333,7 @@ internal sealed partial class PageStrip : ToolStrip
     private readonly ToolStripMenuItem restoreSuite = new ToolStripMenuItem("Restore suite defaults");
     private readonly ToolStripMenuItem showLabels = new ToolStripMenuItem("Show notebook labels");
     private readonly ToolStripMenuItem groupTabs = new ToolStripMenuItem("Group tabs by notebook");
+    private readonly ToolStripMenuItem showNativeSectionTabs = new ToolStripMenuItem("Show OneNote section tabs");
     private readonly ToolStripSeparator bookmarkDivider = new ToolStripSeparator();
     private readonly ContextMenuStrip groupMenu = new ContextMenuStrip();
     private readonly Dictionary<GroupEffect, GroupAnimation> animations = Enum.GetValues(typeof(GroupEffect)).Cast<GroupEffect>()
@@ -481,9 +482,9 @@ internal sealed partial class PageStrip : ToolStrip
             choice.Click += delegate { Perform(delegate { ChangeOption(choice); }); };
             themeSettings.DropDownItems.Add(choice);
         }
-        layoutSettings.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels });
+        layoutSettings.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels, new ToolStripSeparator(), showNativeSectionTabs });
         options.DropDownOpening += delegate { openHomeAfterPicking = false; Perform(delegate { ApplyState(this.store.Read()); }); };
-        foreach (var item in new[] { groupTabs, showLabels, enableThemes, useThemeSuite })
+        foreach (var item in new[] { groupTabs, showLabels, showNativeSectionTabs, enableThemes, useThemeSuite })
         {
             var setting = item;
             setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
@@ -777,6 +778,7 @@ internal sealed partial class PageStrip : ToolStrip
         Host.Show();
         if (layout != null) layout.KeepStripVisible(slot);
         Host.RestoreTabRow();
+        if (layout != null) layout.SetNativeSectionTabsVisible(state.ShowNativeSectionTabs);
     }
     internal void FollowResize(Rectangle slot, NativeLayout layout)
     {
@@ -1030,6 +1032,7 @@ internal sealed partial class PageStrip : ToolStrip
         overflowBookmarks.Available = !bookmarks.Available;
         showLabels.Enabled = state.GroupByNotebook;
         showLabels.Checked = WantsCaptionRow;
+        showNativeSectionTabs.Checked = state.ShowNativeSectionTabs;
         enableThemes.Checked = state.ThemesEnabled;
         useThemeSuite.Enabled = state.ThemesEnabled;
         useThemeSuite.Checked = state.ThemesEnabled && state.UseThemeSuite;
@@ -1109,12 +1112,15 @@ internal sealed partial class PageStrip : ToolStrip
                     s.UseThemeSuite = enable;
                     return true;
                 }
-                if (item != groupTabs && !s.GroupByNotebook) return false;
-                if (item == showLabels) s.ShowNotebookLabels = enable;
+                if (item == showNativeSectionTabs) s.ShowNativeSectionTabs = enable;
+                else if (item == showLabels && s.GroupByNotebook) s.ShowNotebookLabels = enable;
                 else if (item == groupTabs) s.GroupByNotebook = enable;
                 else return false;
                 return true;
             }));
+            if (item == showNativeSectionTabs && !enable && attachedLayout != null && attachedLayout.SectionTabsUnavailable)
+                notice.Show("MoreTabs couldn't identify visible section tabs in this window. It will check again when the layout changes.",
+                    this, 4, Height, 5000);
         }
         catch (System.IO.IOException) { notice.Show("Could not save MoreTabs options.", this, 4, Height, 4000); }
         catch (UnauthorizedAccessException) { notice.Show("Could not save MoreTabs options.", this, 4, Height, 4000); }
@@ -1312,10 +1318,13 @@ internal sealed partial class PageStrip : ToolStrip
     }
     private void ApplyState(WorkingSet updated)
     {
+        bool nativeTabsChanged = showNativeSectionTabs.Checked != updated.ShowNativeSectionTabs;
         state = updated;
         if (appearance.Theme != state.EffectiveTheme) ApplyAppearance(currentChrome);
         AlignTools();
         RefreshOptions();
+        if (nativeTabsChanged && attachedLayout != null && Host.Enabled)
+            attachedLayout.SetNativeSectionTabsVisible(state.ShowNativeSectionTabs);
         if (displayedRevision == updated.Revision) return;
         foreach (var animation in animations.Values)
             if (!updated.UsesEffect(animation.Kind)) animation.ClearFrames();

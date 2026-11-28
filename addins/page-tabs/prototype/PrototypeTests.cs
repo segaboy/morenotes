@@ -198,6 +198,7 @@ internal static class PrototypeTests
         GroupPatternTests.Run();
         NavigationBackdropTests.Run();
         CheckVerticalTabs();
+        NativeSectionTabTests.Run();
         CheckLiveResize(false);
         CheckLiveResize(true);
         CheckPagePicker();

@@ -180,6 +180,7 @@ internal static class SavedSessionTests
         var store = new SessionStore(path);
         var legacy = store.Read();
         Check(legacy.ThemesEnabled && legacy.Theme == MoreTabsTheme.NotebookColors, "Existing sessions must keep Notebook Colors.");
+        Check(legacy.ShowNativeSectionTabs, "Existing sessions must leave OneNote's own section tabs visible by default.");
         Check(legacy.LabelAlignment == ContentAlignment.MiddleLeft, "Existing sessions must start with left-aligned labels.");
         Check(legacy.PinnedNotebookKeys.Count == 0, "Older sessions must start without notebook pins.");
         var first = legacy.Tabs[0];
@@ -457,11 +458,20 @@ internal static class SavedSessionTests
                     PrototypeTests.ClickCaption(pinnedCaption);
                     Check(store.Read().LabelAlignment == ContentAlignment.MiddleCenter, "The Pinned caption did not cycle alignment.");
                     PrototypeTests.Option(strip, "Tab layout", "Group tabs by notebook").PerformClick();
+                    var nativeTabs = PrototypeTests.Option(strip, "Tab layout", "Show OneNote section tabs");
+                    Check(nativeTabs.Checked && nativeTabs.Enabled, "Native section tabs must be controllable with grouping off.");
+                    nativeTabs.PerformClick();
                     PrototypeTests.Option(strip, "Appearance", "Fall").PerformClick();
                     PrototypeTests.Option(strip, "Toolbar buttons", "Forward").PerformClick();
                     break;
                 case "restore":
                     var stored = store.Read();
+                    var restoredNativeTabs = PrototypeTests.Option(strip, "Tab layout", "Show OneNote section tabs");
+                    Check(!stored.ShowNativeSectionTabs && !restoredNativeTabs.Checked && restoredNativeTabs.Enabled,
+                        "A fresh process lost the native section tabs preference while grouping was off.");
+                    restoredNativeTabs.PerformClick();
+                    Check(store.Read().ShowNativeSectionTabs && restoredNativeTabs.Checked,
+                        "Showing the native section tabs again did not save the preference.");
                     Check(stored.LabelAlignment == ContentAlignment.MiddleCenter &&
                         strip.Host.Captions.Controls.OfType<NotebookTabLabel>().All(l => l.TextAlign == ContentAlignment.MiddleCenter),
                         "Restarting MoreTabs must restore the shared label alignment. Saved " + stored.LabelAlignment + ", labels " +

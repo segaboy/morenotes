@@ -132,6 +132,7 @@ internal sealed class WorkingSet
     internal SavedPage HomePage;
     internal string NewNoteSectionId, NewNoteSectionName;
     internal bool ThemesEnabled = true, UseThemeSuite, ShowNotebookLabels = true, GroupByNotebook = true;
+    internal bool ShowNativeSectionTabs = true;
     internal MoreTabsTheme Theme = MoreTabsTheme.NotebookColors;
     internal MoreTabsTheme EffectiveTheme { get { return ThemesEnabled ? Theme : MoreTabsTheme.NotebookColors; } }
     internal ContentAlignment LabelAlignment = ContentAlignment.MiddleLeft;
@@ -1007,6 +1008,7 @@ internal sealed class SessionStore
                 state.Theme = (MoreTabsTheme)Enum.Parse(typeof(MoreTabsTheme), theme);
             state.ShowNotebookLabels = (bool?)options.Attribute("showLabels") ?? true;
             state.GroupByNotebook = (bool?)options.Attribute("groupByNotebook") ?? true;
+            state.ShowNativeSectionTabs = (bool?)options.Attribute("showNativeSectionTabs") ?? true;
             switch ((string)options.Attribute("labelAlignment"))
             {
                 case "MiddleCenter": state.LabelAlignment = ContentAlignment.MiddleCenter; break;
@@ -1114,6 +1116,7 @@ internal sealed class SessionStore
                 new XElement("options", new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
                     state.UseThemeSuite ? new XAttribute("useThemeSuite", true) : null,
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
+                    new XAttribute("showNativeSectionTabs", state.ShowNativeSectionTabs),
                     new XAttribute("labelAlignment", state.LabelAlignment),
                     new XAttribute("gradientGroupColors", state.DefaultGroupGradient),
                     state.GroupColors.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>

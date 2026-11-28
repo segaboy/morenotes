@@ -12,7 +12,7 @@ internal sealed class OneNoteFrameOwner : System.Windows.Forms.IWin32Window
 }
 
 // Experimental native window classes observed in OneNote build 16.0.20715.20004.
-internal sealed class NativeLayout : IDisposable
+internal sealed partial class NativeLayout : IDisposable
 {
     internal readonly IntPtr Frame;
     internal readonly IntPtr Document;
@@ -137,9 +137,10 @@ internal sealed class NativeLayout : IDisposable
             CheckRow(slot, slot.Top + slot.Height / 2, strip, "tab strip");
             if (AtBottom) CheckRow(DocumentBounds, slot.Top - 1, Document, "document above bottom strip");
         }
-        foreach (var point in SamplePoints(target, VerticalTabs, Dpi))
+        bool editor = VerticalTabs || hiddenTabs != null;
+        foreach (var point in SamplePoints(target, editor, Dpi))
         {
-            string name = VerticalTabs ? "page editor" : "navigation";
+            string name = editor ? "page editor" : "navigation";
             CheckChildAt(Frame, point, Document, "document at " + name);
             var local = point;
             MapWindowPoints(Frame, Document, ref local, 1);
@@ -198,6 +199,7 @@ internal sealed class NativeLayout : IDisposable
             full.Bottom >= editor.Bottom - inset && full.Height >= height * 3;
         if (coversEditor)
         {
+            ReleaseTabGeometry();
             var reduced = full;
             reduced.Height -= height;
             if (!AtBottom) reduced.Y += height;
@@ -210,6 +212,7 @@ internal sealed class NativeLayout : IDisposable
         }
         ReleaseFilePane();
         if (paneOnly) return false;
+        if (!FrameEnabled) ReleaseTabGeometry();
         // The dialog may leave the original editor visible, or hide its navigation.
         // Keep its reserved row even when OneNote has just laid the full document out again.
         bool ownsDocument = GetParent(Document) == Frame;
@@ -257,6 +260,11 @@ internal sealed class NativeLayout : IDisposable
 
     private bool SelectLandmark(Rectangle body)
     {
+        if (hiddenTabs != null)
+        {
+            if (KeepHiddenLandmark(body)) return true;
+            ReleaseTabGeometry();
+        }
         uint dpi = Dpi;
         var rows = knownRow == IntPtr.Zero ? Children(Document, "OneNote::NavigationUI") : new[] { knownRow };
         int rowBottom = body.Top;
@@ -338,7 +346,11 @@ internal sealed class NativeLayout : IDisposable
         var next = Rectangle.FromLTRB(full.Left, bottom ? full.Top : slot.Bottom, full.Right, bottom ? slot.Top : full.Bottom);
         if (bottom && next.Bottom > body.Bottom && FreeBottom(Rectangle.FromLTRB(body.Left, body.Bottom, body.Right, next.Bottom)) != next.Bottom)
             return Unavailable(waitForEditor, "Another OneNote control occupies the space below the document.");
-        if (next != body) Move(Document, next);
+        if (next != body)
+        {
+            ReleaseTabGeometry();
+            Move(Document, next);
+        }
         original = full;
         applied = next;
         AtBottom = bottom;
@@ -347,6 +359,7 @@ internal sealed class NativeLayout : IDisposable
         RowBounds = row;
         editorSlot = slot;
         WaitReason = null;
+        if (!wantNativeTabs && !follow && !modal && hiddenTabs == null) SetNativeSectionTabsVisible(false);
         return slot;
     }
     // Extend the background into the free gutters. A native pane can own part of either gutter.
@@ -416,6 +429,7 @@ internal sealed class NativeLayout : IDisposable
     }
     internal void ReleaseForDialog()
     {
+        ReleaseTabGeometry();
         if (applied.IsEmpty || !Alive || DocumentBounds != applied) return;
         var restore = original;
         if (AtBottom) restore.Height = RestoreBottom(applied) - restore.Top;
@@ -429,6 +443,8 @@ internal sealed class NativeLayout : IDisposable
 
     public void Dispose()
     {
+        ReleaseTabGeometry();
+        notebookCollapse.Restore(Document, finalAttempt: true);
         ReleaseFilePane();
         if (!applied.IsEmpty && IsWindow(Frame) && GetParent(Document) == Frame)
         {

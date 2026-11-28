@@ -103,7 +103,7 @@ Click the gear in **Tools**. Each category shows a summary of your current setti
 | Category | What you can change |
 | --- | --- |
 | **Appearance** | Choose a theme, apply its pattern and effect together, or turn themes off. |
-| **Tab layout** | Group tabs by notebook and show or hide the group labels. |
+| **Tab layout** | Group MoreTabs tabs by notebook, show or hide group labels, and show or hide OneNote's own section tabs. |
 | **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. The Settings gear stays visible in Tools. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
 
@@ -122,6 +122,12 @@ Choose **Page destinations → Home page** to pick a page from any open notebook
 **New note** creates a page and opens it in a new focused tab. It uses the user's OneNote Quick Notes section by default. Choose **Page destinations → New note location** and select a section to change it, or **Use default Quick Notes** to reset it. The **+ → New Quick Note** command always uses Quick Notes.
 
 #### Tab layout and appearance
+
+To give the editor more room, open **Tools gear → Tab layout** and clear **Show OneNote section tabs**. In **Horizontal Tabs**, MoreTabs hides the native section row, including its row buttons, and moves the page list and editor up. A separately pinned notebook pane stays in place. In **Vertical Tabs**, MoreTabs hides the notebook and section column. The separate native page list stays available in either layout.
+
+The setting starts checked and is saved across sessions. Check it again to bring native navigation back. Closing MoreTabs also releases the space to OneNote. You can still switch layouts from OneNote's **View → Tabs Layout** while the tabs are hidden. The toggle applies in either MoreTabs dock position and with notebook grouping turned off.
+
+Some builds draw vertical navigation in a shared pane. There MoreTabs looks for OneNote's own notebook-list collapse control. If it cannot identify the section area or determine the control's current state, it leaves the pane in place. [Microsoft's guide to Vertical Tabs](https://support.microsoft.com/en-us/onenote/vertical-tabs-in-onenote-for-windows)
 
 Grouping and notebook labels start enabled. When themes and labels are on, each combined group's color band shows its saved blend setting. With labels hidden, the collapsed tab list still offers the group's appearance commands.
 
@@ -345,6 +351,8 @@ On November 27, 2026, a read-only measurement in OneNote `16.0.20719.20000` (x64
 A controlled Windows window changed its navigation tint and delivered `WM_THEMECHANGED` to MoreTabs. The visible strip matched the new native color in 56 ms, before the two-second periodic refresh. Automated rendering checks cover top and bottom docking, flat colors, subtle gradients, and high contrast. A live switch between **Shifting Horizons** and **Glow** in OneNote remains unverified.
 
 On November 24, 2026, live measurement in Vertical Tabs on OneNote `16.0.20715.20004` (x64, 96 DPI) found a 36-pixel navigation row behind the notebook panes and page workspace. The old startup check hit the workspace at the center of that row and retried indefinitely. The updated probe found the workspace at X=432, Y=226 and passed all three hit tests. The development session received Win32 error 5 during live placement. Controlled Windows tests cover startup, both docking positions, expanded and collapsed vertical panes, switching between layouts, and restoring the original document bounds.
+
+On November 28, 2026, a read-only check against OneNote `16.0.20723.20002` (x64, 96 DPI) identified the live horizontal section row as 48 pixels high. The same code used by the toggle calculated a 48-pixel upward expansion of the editor and the 206-pixel-wide page list. That check left the running OneNote window untouched. Controlled Windows tests exercise hiding, native mouse hit targets, changes between layouts, both dock positions, resizing, and restoring the panes. Live hide/show in Vertical Tabs on this build remains unverified.
 
 Bottom placement requires the document to reach the bottom of the frame and a free row spanning the visible ribbon. MoreTabs shortens the document below its native footer and reserves room for both the controls and their padding. A separate frame control in the proposed row prevents the move. MoreTabs samples the ribbon's left and right edges where the ribbon or its children receive input. It uses the most recent insets if the ribbon is obscured and the native dock bounds until a measurement is available. On November 25, 2026, the visible ribbon in the 96-DPI editor measured 1,329 pixels across inside a 1,345-pixel dock, with an eight-pixel inset on each side. The top strip continues to use the width of its document.
 

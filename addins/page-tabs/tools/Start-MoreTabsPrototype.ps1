@@ -10,7 +10,7 @@ $source = Join-Path $project 'prototype'
 $output = Join-Path $project 'artifacts\prototype'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $wpf = Join-Path (Split-Path -Parent $compiler) 'WPF'
-$viewerReferences = 'WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll','WindowsFormsIntegration.dll','System.Xaml.dll','ReachFramework.dll','System.Printing.dll' |
+$viewerReferences = 'WindowsBase.dll','PresentationCore.dll','PresentationFramework.dll','WindowsFormsIntegration.dll','System.Xaml.dll','ReachFramework.dll','System.Printing.dll','UIAutomationClient.dll','UIAutomationTypes.dll' |
     ForEach-Object { "/reference:$_" }
 $pia = Join-Path $env:WINDIR 'assembly\GAC_MSIL\Microsoft.Office.Interop.OneNote\15.0.0.0__71e9bce111e9429c\Microsoft.Office.Interop.OneNote.dll'
 $office = Join-Path $env:WINDIR 'assembly\GAC_MSIL\office\15.0.0.0__71e9bce111e9429c\office.dll'
