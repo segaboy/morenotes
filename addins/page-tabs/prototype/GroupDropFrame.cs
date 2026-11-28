@@ -63,8 +63,7 @@ internal sealed class GroupDropFrame
             using (var g = Graphics.FromImage(stripe))
             {
                 g.CompositingMode = CompositingMode.SourceCopy;
-                g.ScaleTransform(width / (float)source.Width, 1f);
-                source.PaintSegments(g, 0, 1, bands.Select(color).ToArray());
+                source.PaintSegments(g, 0, 1, bands.Select(color).ToArray(), width);
             }
             return new TextureBrush(stripe, WrapMode.Tile);
         }

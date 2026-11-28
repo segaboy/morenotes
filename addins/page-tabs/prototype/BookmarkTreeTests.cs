@@ -36,8 +36,9 @@ internal static class BookmarkTreeTests
         Check(state.Bookmarks.Single().Location.SameAs(first) && state.IsBookmarked(first) && state.IsBookmarked(folder) &&
             !state.IsBookmarked(second) && state.BookmarkedSections.Count == 0, "A migrated page lost a parent or included a same-name sibling.");
         state = store.Change(s => s.SetBookmarked(original, false));
+        var retained = new SessionStore(path).Read().BookmarkedSections.Single();
         Check(!state.IsBookmarked(original) && state.IsBookmarked(first) && state.IsBookmarked(books[0]) &&
-            new SessionStore(path).Read().BookmarkedSections.Single().SameAs(first),
+            retained.SameAs(first) && retained.RetainedAfterPageRemoval,
             "Removing the last page must leave its section and notebook in the saved file.");
         state = store.Change(s => s.SetBookmarked(first, false));
         Check(!state.IsBookmarked(first) && new SessionStore(path).Read().BookmarkedNotebooks.Single().SameAs(books[0]),
@@ -50,6 +51,7 @@ internal static class BookmarkTreeTests
             () => new SessionStore(path).Change(s => s.SetBookmarked(outside, true)));
         state = store.Read();
         Check(state.BookmarkedNotebooks.Single().SameAs(books[0]) && state.BookmarkedSections.Single().SameAs(first) &&
+            !state.BookmarkedSections.Single().RetainedAfterPageRemoval &&
             state.Bookmarks.Single().Matches(outside) && state.IsBookmarked(books[1]) && state.IsBookmarked(folder),
             "Concurrent bookmark edits or explicit empty branches did not survive reopening.");
         store.Change(s => s.SetBookmarked(original, true));
@@ -113,12 +115,13 @@ internal static class BookmarkTreeTests
         var ambiguous = new BookmarkCatalog(books, new[] { first, second });
         state = store.Change(s => s.UpdateBookmarkBranches(ambiguous));
         Check(state.IsBookmarked(unresolved.NotebookForMenu()) && !state.IsBookmarked(first) &&
-            state.BookmarkedSections.Single().SameAs(legacySection), "An ambiguous saved parent was lost or bound to the wrong target.");
+            state.BookmarkedSections.Single().SameAs(legacySection) && state.BookmarkedSections.Single().RetainedAfterPageRemoval,
+            "An ambiguous saved parent was lost or bound to the wrong target.");
         store.Change(s => s.SetBookmarked(first, true));
         store.Change(s => s.SetBookmarked(books[0], true));
         var unique = new BookmarkCatalog(new[] { books[0] }, new[] { first });
         state = store.Change(s => s.UpdateBookmarkBranches(unique));
-        Check(state.BookmarkedSections.Single().SameAs(first) && state.BookmarkedNotebooks.Count == 2 &&
+        Check(state.BookmarkedSections.Single().SameAs(first) && state.BookmarkedSections.Single().RetainedAfterPageRemoval && state.BookmarkedNotebooks.Count == 2 &&
             !state.IsBookmarked(unresolved.NotebookForMenu()), "Resolving a legacy parent duplicated an existing bookmark.");
         Console.WriteLine("PASS durable bookmark parents, page and branch removal, legacy name resolution, nested moves and concurrent edits.");
     }

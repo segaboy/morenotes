@@ -56,7 +56,7 @@ internal static class BookmarkPickerTests
             "The open bookmarks menu did not immediately show the expected pages: " + String.Join(", ", ids));
     }
 
-    private static PageMenuRow BlankSection(BookmarkButton menu, string id)
+    private static PageMenuRow BlankSection(BookmarkButton menu, string id, bool expectShrug = false)
     {
         var row = menu.DropDownItems.OfType<PageMenuRow>().Single(r => !r.HasPage && ((BookmarkLocation)r.Tag).SectionId == id);
         Check(row.CloseBounds.IsEmpty && row.PinBounds.IsEmpty && row.BookmarkBounds.IsEmpty &&
@@ -70,9 +70,12 @@ internal static class BookmarkPickerTests
             var left = Rectangle.FromLTRB(face.Left + 5, face.Top + face.Height / 4,
                 face.Right - row.SectionWidth - 3, face.Bottom - face.Height / 4);
             Color fill = picture.GetPixel(left.Left, left.Top);
+            int inkPixels = 0;
             for (int y = left.Top; y < left.Bottom; y++)
                 for (int x = left.Left; x < left.Right; x++)
-                    Check(picture.GetPixel(x, y) == fill, "An empty section painted text or a page action on its blank face.");
+                    if (picture.GetPixel(x, y) != fill) inkPixels++;
+            Check(expectShrug ? inkPixels >= 12 : inkPixels == 0,
+                "Only a section left behind by its last page should show the shrug.");
         }
         return row;
     }
@@ -146,7 +149,7 @@ internal static class BookmarkPickerTests
             CheckVisiblePages(menu, "b/sibling");
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), false);
             CheckVisiblePages(menu);
-            BlankSection(menu, "bs");
+            BlankSection(menu, "bs", true);
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/sibling"), true);
             ClickStar(picker.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "b/1"), true);
             CheckVisiblePages(menu, "b/1", "b/sibling");

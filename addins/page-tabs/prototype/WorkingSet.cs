@@ -12,11 +12,12 @@ internal sealed class SavedPage
     internal readonly BookmarkLocation Location;
     internal readonly Color PaperColor;
     internal readonly string PaperRevision, FloatieEmoji;
+    internal readonly GroupPattern BookmarkPattern;
     internal BookmarkNotebook Notebook { get { return Location == null ? null : Location.Notebook; } }
     internal readonly Guid PageGuid;
 
     internal SavedPage(string id, string caption, string link, BookmarkLocation location = null,
-        Color paperColor = default(Color), string paperRevision = null, string floatieEmoji = null)
+        Color paperColor = default(Color), string paperRevision = null, string floatieEmoji = null, GroupPattern bookmarkPattern = GroupPattern.None)
     {
         Id = id;
         Caption = caption;
@@ -24,6 +25,7 @@ internal sealed class SavedPage
         PaperColor = paperColor;
         PaperRevision = paperColor.IsEmpty || String.IsNullOrEmpty(paperRevision) ? null : paperRevision;
         FloatieEmoji = floatieEmoji;
+        BookmarkPattern = bookmarkPattern;
         Link = !String.IsNullOrEmpty(link) && link.StartsWith("onenote:", StringComparison.OrdinalIgnoreCase) ? link : "";
         // OneNote desktop hyperlinks carry a page-id in the fragment after the section path.
         foreach (var part in Link.Split('#', '&', '?'))
@@ -54,12 +56,13 @@ internal sealed class SavedPage
         int split = Caption.LastIndexOf(" / ", StringComparison.Ordinal);
         return new BookmarkNotebook("", split > 0 ? Caption.Substring(split + 3) : "Unknown notebook", Color.Empty);
     }
-    internal XElement ToXml(bool includeFloatieSettings = false)
+    internal XElement ToXml(bool includeFloatieSettings = false, bool includeBookmarkSettings = false)
     {
         return new XElement("page", new XAttribute("id", Id), new XAttribute("caption", Caption), new XAttribute("link", Link),
             includeFloatieSettings && !PaperColor.IsEmpty ? new XAttribute("paperColor", "#" + (PaperColor.ToArgb() & 0xffffff).ToString("X6")) : null,
             includeFloatieSettings && PaperRevision != null ? new XAttribute("paperRevision", PaperRevision) : null,
             includeFloatieSettings && FloatieEmoji != null ? new XAttribute("emoji", FloatieEmoji) : null,
+            includeBookmarkSettings && BookmarkPattern != GroupPattern.None ? new XAttribute("pattern", BookmarkPattern) : null,
             Notebook != null ? Notebook.ToXml() : null, Location == null ? null : Location.SectionXml());
     }
 }
@@ -72,14 +75,14 @@ internal sealed class SavedTab
     internal SavedTab(string key, SavedPage page, bool pinned = false) { Key = key; Page = page; Pinned = pinned; }
 }
 
-internal enum MoreTabsTheme { NotebookColors, Fall, RoboCop, ALF, Christmas }
+internal enum MoreTabsTheme { NotebookColors, Fall, RoboCop, ALF, Christmas, Racecar }
 
 internal sealed class CombinedGroup
 {
     internal readonly string Key;
     internal readonly List<string> Books;
     internal string SelectedTab;
-    internal bool Expanded;
+    internal bool Expanded, Gradient;
     internal CombinedGroup(string key, IEnumerable<string> books, string selected)
     {
         Key = key;
@@ -92,8 +95,8 @@ internal sealed class WorkingSet
 {
     internal const string PinnedGroupKey = "pinned";
     internal const string ToolsGroupKey = "tools";
-    private const string BookmarkEffectPrefix = "bookmark:";
-    internal bool GradientGroupColors = true;
+    private const string BookmarkStylePrefix = "bookmark:";
+    internal bool DefaultGroupGradient = true;
     internal readonly List<SavedTab> Tabs = new List<SavedTab>();
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
     // A child represents its parents until the last child is removed. Empty branches are stored separately.
@@ -103,6 +106,7 @@ internal sealed class WorkingSet
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
     internal readonly Dictionary<string, GroupEffect> GroupEffects = new Dictionary<string, GroupEffect>(StringComparer.Ordinal);
+    internal readonly Dictionary<string, GroupPattern> GroupPatterns = new Dictionary<string, GroupPattern>(StringComparer.Ordinal);
     internal readonly Dictionary<string, Color> GroupColors = new Dictionary<string, Color>(StringComparer.Ordinal);
     // A null tab key is valid for a notebook collapsed by an earlier version.
     internal readonly Dictionary<string, string> CollapsedGroups = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -306,14 +310,16 @@ internal sealed class WorkingSet
         int index = Math.Min(NotebookPinOrder(destination), NotebookPinOrder(source));
         string selected = Tabs.Any(t => !t.Pinned && t.Key == active && members.Contains(BookFor(t, known).GroupKey))
             ? active : replaced.Select(g => g.SelectedTab).FirstOrDefault(key => key != null);
-        var combined = new CombinedGroup("group:" + Guid.NewGuid().ToString("N"), members, selected);
-        GroupEffect inherited;
-        if (GroupEffects.TryGetValue(destination, out inherited) || GroupEffects.TryGetValue(source, out inherited))
-            GroupEffects.Add(combined.Key, inherited);
+        var combined = new CombinedGroup("group:" + Guid.NewGuid().ToString("N"), members, selected) {
+            Gradient = replaced.Count == 0 ? DefaultGroupGradient : replaced[0].Gradient
+        };
+        InheritGroupStyle(GroupEffects, destination, source, combined.Key);
+        InheritGroupStyle(GroupPatterns, destination, source, combined.Key);
         foreach (var old in replaced)
         {
             CombinedGroups.Remove(old);
             GroupEffects.Remove(old.Key);
+            GroupPatterns.Remove(old.Key);
         }
         CombinedGroups.Add(combined);
         PinnedNotebookKeys.Remove(destination);
@@ -333,7 +339,29 @@ internal sealed class WorkingSet
             PinnedNotebookKeys.InsertRange(index, group.Books);
         }
         GroupEffects.Remove(key);
+        GroupPatterns.Remove(key);
         return CombinedGroups.Remove(group);
+    }
+
+    private static void InheritGroupStyle<T>(Dictionary<string, T> values, string destination, string source, string combined)
+    {
+        T style;
+        if (values.TryGetValue(destination, out style) || values.TryGetValue(source, out style))
+            values.Add(combined, style);
+    }
+
+    internal bool GradientFor(string key)
+    {
+        var group = CombinedGroups.Find(g => g.Key == key);
+        return group != null && group.Gradient;
+    }
+
+    internal bool SetGroupGradient(string key, bool enabled)
+    {
+        var group = CombinedGroups.Find(g => g.Key == key);
+        if (group == null || group.Gradient == enabled) return false;
+        group.Gradient = enabled;
+        return true;
     }
 
     internal bool SeparateNotebook(string groupKey, string bookKey)
@@ -374,6 +402,12 @@ internal sealed class WorkingSet
         return key != null && GroupEffects.TryGetValue(key, out effect) ? effect : GroupEffect.None;
     }
 
+    internal GroupPattern PatternFor(string key)
+    {
+        GroupPattern pattern;
+        return key != null && GroupPatterns.TryGetValue(key, out pattern) ? pattern : GroupPattern.None;
+    }
+
     internal Color GroupColorFor(string key, Color fallback)
     {
         Color color;
@@ -392,23 +426,45 @@ internal sealed class WorkingSet
 
     internal GroupEffect BookmarkEffectFor(BookmarkNotebook book)
     {
-        return EffectFor(BookmarkEffectPrefix + book.GroupKey);
+        return EffectFor(BookmarkStylePrefix + book.GroupKey);
+    }
+
+    internal GroupPattern BookmarkPatternFor(BookmarkNotebook book)
+    {
+        return PatternFor(BookmarkStylePrefix + book.GroupKey);
+    }
+
+    internal bool SetBookmarkPattern(BookmarkNotebook book, GroupPattern pattern)
+    {
+        return IsBookmarked(book) && SetGroupPattern(BookmarkStylePrefix + book.GroupKey, pattern);
     }
 
     internal bool SetBookmarkEffect(BookmarkNotebook book, GroupEffect effect)
     {
         // A second OneNote window can remove the heading while its effect menu is open.
-        return IsBookmarked(book) && SetGroupEffect(BookmarkEffectPrefix + book.GroupKey, effect);
+        return IsBookmarked(book) && SetGroupEffect(BookmarkStylePrefix + book.GroupKey, effect);
     }
 
     internal bool SetGroupEffect(string key, GroupEffect effect)
     {
+        return SetGroupStyle(GroupEffects, key, effect);
+    }
+
+    internal bool SetGroupPattern(string key, GroupPattern pattern)
+    {
+        return SetGroupStyle(GroupPatterns, key, pattern);
+    }
+
+    private bool SetGroupStyle<T>(Dictionary<string, T> styles, string key, T style) where T : struct
+    {
         if (String.IsNullOrEmpty(key)) return false;
         if (key.StartsWith("group:", StringComparison.Ordinal) && !CombinedGroups.Any(g => g.Key == key)) return false;
         if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, KnownNotebooks());
-        if (effect == GroupEffect.None) return GroupEffects.Remove(key);
-        if (EffectFor(key) == effect) return false;
-        GroupEffects[key] = effect;
+        var comparer = EqualityComparer<T>.Default;
+        if (comparer.Equals(style, default(T))) return styles.Remove(key);
+        T previous;
+        if (styles.TryGetValue(key, out previous) && comparer.Equals(previous, style)) return false;
+        styles[key] = style;
         return true;
     }
 
@@ -440,21 +496,17 @@ internal sealed class WorkingSet
     internal void ResolveNotebookPins()
     {
         // Older tabs can supply just a notebook name until OneNote identifies the page.
-        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(GroupEffects.Keys).Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
+        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(GroupEffects.Keys).Concat(GroupPatterns.Keys)
+            .Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
         var known = KnownNotebooks();
-        foreach (string key in GroupEffects.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
-        {
-            string resolved = ResolveNamedPin(key, known);
-            if (resolved == key) continue;
-            if (!GroupEffects.ContainsKey(resolved)) GroupEffects[resolved] = GroupEffects[key];
-            GroupEffects.Remove(key);
-        }
-        foreach (string key in CollapsedGroups.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
+        foreach (string key in GroupEffects.Keys.Concat(GroupPatterns.Keys).Concat(CollapsedGroups.Keys)
+            .Where(k => k.StartsWith("name:", StringComparison.Ordinal)).Distinct().ToArray())
         {
             string resolved = ResolveNamedPin(key, known);
             if (key == resolved) continue;
-            if (!CollapsedGroups.ContainsKey(resolved)) CollapsedGroups[resolved] = CollapsedGroups[key];
-            CollapsedGroups.Remove(key);
+            MovePreference(GroupEffects, key, resolved);
+            MovePreference(GroupPatterns, key, resolved);
+            MovePreference(CollapsedGroups, key, resolved);
         }
         foreach (var group in CombinedGroups)
         {
@@ -482,6 +534,14 @@ internal sealed class WorkingSet
         return matches.Count() == 1 ? matches.First().GroupKey : key;
     }
 
+    private static void MovePreference<T>(Dictionary<string, T> values, string key, string resolved)
+    {
+        T value;
+        if (!values.TryGetValue(key, out value)) return;
+        if (!values.ContainsKey(resolved)) values[resolved] = value;
+        values.Remove(key);
+    }
+
     internal bool SameBookmarkNotebook(BookmarkNotebook a, BookmarkNotebook b)
     {
         if (a == null || b == null) return false;
@@ -507,6 +567,15 @@ internal sealed class WorkingSet
     }
 
     internal bool IsBookmarked(SavedPage page) { return Bookmarks.Exists(page.Matches); }
+    internal bool SetBookmarkPattern(SavedPage page, GroupPattern pattern)
+    {
+        int index = Bookmarks.FindIndex(page.Matches);
+        if (index < 0) return false;
+        var saved = Bookmarks[index];
+        if (saved.BookmarkPattern == pattern) return false;
+        Bookmarks[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, bookmarkPattern: pattern);
+        return true;
+    }
     internal bool IsBookmarked(BookmarkNotebook book)
     {
         return BookmarkedNotebooks.Exists(b => SameBookmarkNotebook(b, book)) ||
@@ -521,14 +590,24 @@ internal sealed class WorkingSet
 
     internal bool SetBookmarked(SavedPage page, bool keep)
     {
-        if (keep) return Keep(Bookmarks, page);
+        if (keep)
+        {
+            // A tab opened from an old bookmark can still hold that bookmark's snapshot.
+            // Re-adding a removed bookmark starts a new entry with the default appearance.
+            if (page.BookmarkPattern != GroupPattern.None) page = new SavedPage(page.Id, page.Caption, page.Link, page.Location);
+            return Keep(Bookmarks, page);
+        }
         var saved = Bookmarks.Find(page.Matches);
         if (saved == null) return false;
         Bookmarks.Remove(saved);
         // Use the saved location if the command came from an older window or a tab without metadata.
         var section = saved.Location ?? page.Location;
-        if (section != null && section.SectionName != null && !IsBookmarked(section))
-            SetBookmarked(section, true);
+        if (section != null && section.SectionName != null && !Bookmarks.Any(p => SameBookmarkSection(p.Location, section)))
+        {
+            int index = BookmarkedSections.FindIndex(s => SameBookmarkSection(s, section));
+            if (index < 0) BookmarkedSections.Add(section.RetainEmptySection());
+            else BookmarkedSections[index] = BookmarkedSections[index].RetainEmptySection();
+        }
         var book = section == null ? saved.NotebookForMenu() : section.Notebook;
         if (!IsBookmarked(book)) SetBookmarked(book, true);
         return true;
@@ -573,15 +652,16 @@ internal sealed class WorkingSet
         bool changed = false;
         // A saved page from an older session may have supplied only a notebook name.
         // Promote its menu preference only when the full OneNote catalog agrees on the identity.
-        const string namedEffect = BookmarkEffectPrefix + "name:";
-        foreach (string key in GroupEffects.Keys.Where(k => k.StartsWith(namedEffect, StringComparison.Ordinal)).ToArray())
+        const string namedHeading = BookmarkStylePrefix + "name:";
+        foreach (string key in GroupEffects.Keys.Concat(GroupPatterns.Keys)
+            .Where(k => k.StartsWith(namedHeading, StringComparison.Ordinal)).Distinct().ToArray())
         {
-            string name = key.Substring(namedEffect.Length);
+            string name = key.Substring(namedHeading.Length);
             var book = catalog.FindNotebook(new BookmarkNotebook("", name, Color.Empty));
             if (book == null) continue;
-            string resolved = BookmarkEffectPrefix + book.GroupKey;
-            if (!GroupEffects.ContainsKey(resolved)) GroupEffects[resolved] = GroupEffects[key];
-            GroupEffects.Remove(key);
+            string resolved = BookmarkStylePrefix + book.GroupKey;
+            MovePreference(GroupEffects, key, resolved);
+            MovePreference(GroupPatterns, key, resolved);
             changed = true;
         }
         for (int i = BookmarkedNotebooks.Count - 1; i >= 0; i--)
@@ -598,8 +678,13 @@ internal sealed class WorkingSet
             var old = BookmarkedSections[i];
             var current = catalog.FindSection(old);
             if (current == null || current.SameAs(old)) continue;
-            if (BookmarkedSections.Any(s => s != old && SameBookmarkSection(s, current))) BookmarkedSections.RemoveAt(i);
-            else BookmarkedSections[i] = current;
+            int duplicate = BookmarkedSections.FindIndex(s => s != old && SameBookmarkSection(s, current));
+            if (duplicate >= 0)
+            {
+                if (old.RetainedAfterPageRemoval) BookmarkedSections[duplicate] = BookmarkedSections[duplicate].RetainEmptySection();
+                BookmarkedSections.RemoveAt(i);
+            }
+            else BookmarkedSections[i] = old.RetainedAfterPageRemoval ? current.RetainEmptySection() : current;
             changed = true;
         }
         return changed;
@@ -613,7 +698,7 @@ internal sealed class WorkingSet
             var page = Bookmarks[i];
             BookmarkLocation owner;
             if (!owners.TryGetValue(page.Id, out owner) || owner.SameAs(page.Location)) continue;
-            Bookmarks[i] = new SavedPage(page.Id, page.Caption, page.Link, owner);
+            Bookmarks[i] = new SavedPage(page.Id, page.Caption, page.Link, owner, bookmarkPattern: page.BookmarkPattern);
             changed = true;
         }
         return changed;
@@ -641,7 +726,7 @@ internal sealed class WorkingSet
         var old = list[index];
         page = new SavedPage(page.Id, page.Caption, page.Link.Length == 0 ? old.Link : page.Link, page.Location ?? old.Location,
             page.PaperColor.IsEmpty ? old.PaperColor : page.PaperColor,
-            page.PaperColor.IsEmpty ? old.PaperRevision : page.PaperRevision, page.FloatieEmoji ?? old.FloatieEmoji);
+            page.PaperColor.IsEmpty ? old.PaperRevision : page.PaperRevision, page.FloatieEmoji ?? old.FloatieEmoji, old.BookmarkPattern);
         if (old.Id == page.Id && old.Caption == page.Caption && old.Link == page.Link &&
             old.PaperColor.ToArgb() == page.PaperColor.ToArgb() && old.PaperRevision == page.PaperRevision && old.FloatieEmoji == page.FloatieEmoji &&
             (old.Location == page.Location || (old.Location != null && old.Location.SameAs(page.Location)))) return false;
@@ -725,7 +810,7 @@ internal sealed class SessionStore
                 if (!String.IsNullOrEmpty(key) && !state.PinnedNotebookKeys.Contains(key)) state.PinnedNotebookKeys.Add(key);
             }
             var claimed = new HashSet<string>();
-            state.GradientGroupColors = (bool?)options.Attribute("gradientGroupColors") ?? true;
+            state.DefaultGroupGradient = (bool?)options.Attribute("gradientGroupColors") ?? true;
             foreach (var entry in options.Elements("groupColor"))
             {
                 var color = BookmarkNotebook.ReadColor((string)entry.Attribute("rgb"));
@@ -746,7 +831,8 @@ internal sealed class SessionStore
                     books.Count < 2 || books.Any(book => String.IsNullOrEmpty(book) || !claimed.Add(book)))
                     throw new InvalidDataException("Invalid combined notebook group.");
                 state.CombinedGroups.Add(new CombinedGroup(key, books, (string)element.Attribute("selected")) {
-                    Expanded = (bool?)element.Attribute("expanded") ?? false
+                    Expanded = (bool?)element.Attribute("expanded") ?? false,
+                    Gradient = (bool?)element.Attribute("blend") ?? state.DefaultGroupGradient
                 });
             }
             foreach (var element in options.Elements("groupEffect"))
@@ -755,6 +841,13 @@ internal sealed class SessionStore
                 string name = (string)element.Attribute("name");
                 if (!String.IsNullOrEmpty(key) && name != null && name != "None" && Enum.IsDefined(typeof(GroupEffect), name))
                     state.GroupEffects[key] = (GroupEffect)Enum.Parse(typeof(GroupEffect), name);
+            }
+            foreach (var element in options.Elements("groupPattern"))
+            {
+                string key = (string)element.Attribute("key");
+                string name = (string)element.Attribute("name");
+                if (!String.IsNullOrEmpty(key) && name != null && name != "None" && Enum.IsDefined(typeof(GroupPattern), name))
+                    state.GroupPatterns[key] = (GroupPattern)Enum.Parse(typeof(GroupPattern), name);
             }
             foreach (var tool in options.Elements("hiddenTool"))
             {
@@ -798,7 +891,7 @@ internal sealed class SessionStore
             state.Tabs.Add(new SavedTab(key, page, pin == "true"));
         }
         var bookmarks = root.Element("bookmarks");
-        foreach (var element in Pages(bookmarks)) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
+        foreach (var element in Pages(bookmarks)) WorkingSet.Keep(state.Bookmarks, ReadPage(element, includeBookmarkSettings: true));
         if (version == "5")
         {
             foreach (var element in bookmarks.Elements("notebook"))
@@ -834,14 +927,16 @@ internal sealed class SessionStore
         if (container == null) throw new InvalidDataException("Missing MoreTabs page list.");
         return container.Elements("page");
     }
-    private static SavedPage ReadPage(XElement element, bool includeFloatieSettings = false)
+    private static SavedPage ReadPage(XElement element, bool includeFloatieSettings = false, bool includeBookmarkSettings = false)
     {
         string id = (string)element.Attribute("id"), caption = (string)element.Attribute("caption");
         if (String.IsNullOrEmpty(id) || caption == null) throw new InvalidDataException("Invalid saved page reference.");
         string emoji = includeFloatieSettings ? (string)element.Attribute("emoji") : null;
+        string pattern = includeBookmarkSettings ? (string)element.Attribute("pattern") : null;
         return new SavedPage(id, caption, (string)element.Attribute("link"), BookmarkLocation.FromXml(element),
             includeFloatieSettings ? BookmarkNotebook.ReadColor((string)element.Attribute("paperColor")) : Color.Empty,
-            includeFloatieSettings ? (string)element.Attribute("paperRevision") : null, FloatieIconPicker.IsIcon(emoji) ? emoji : null);
+            includeFloatieSettings ? (string)element.Attribute("paperRevision") : null, FloatieIconPicker.IsIcon(emoji) ? emoji : null,
+            pattern != null && Enum.IsDefined(typeof(GroupPattern), pattern) ? (GroupPattern)Enum.Parse(typeof(GroupPattern), pattern) : GroupPattern.None);
     }
 
     internal WorkingSet Change(Func<WorkingSet, bool> edit)
@@ -870,18 +965,21 @@ internal sealed class SessionStore
                 new XElement("options", new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
-                    new XAttribute("gradientGroupColors", state.GradientGroupColors),
+                    new XAttribute("gradientGroupColors", state.DefaultGroupGradient),
                     state.GroupColors.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
                         new XElement("groupColor", new XAttribute("key", pair.Key),
                             new XAttribute("rgb", "#" + (pair.Value.ToArgb() & 0xffffff).ToString("X6")))),
                     state.GroupEffects.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
                         new XElement("groupEffect", new XAttribute("key", pair.Key), new XAttribute("name", pair.Value))),
+                    state.GroupPatterns.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
+                        new XElement("groupPattern", new XAttribute("key", pair.Key), new XAttribute("name", pair.Value))),
                     state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
                     state.CollapsedGroups.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .Select(pair => new XElement(pair.Key == WorkingSet.PinnedGroupKey ? "collapsedPinned" : "collapsedNotebook",
                             pair.Key == WorkingSet.PinnedGroupKey ? null : new XAttribute("key", pair.Key),
                             pair.Value == null ? null : new XAttribute("selected", pair.Value))),
                     state.CombinedGroups.Select(g => new XElement("combinedGroup", new XAttribute("key", g.Key),
+                        new XAttribute("blend", g.Gradient),
                         g.Expanded ? new XAttribute("expanded", true) : null,
                         g.SelectedTab == null ? null : new XAttribute("selected", g.SelectedTab),
                         g.Books.Select(book => new XElement("book", new XAttribute("key", book))))),
@@ -898,8 +996,9 @@ internal sealed class SessionStore
                 new XElement("bookmarks", state.BookmarkedNotebooks.Select(book =>
                     book.Id.Length == 0 ? new XElement("unresolved", book.ToXml()) : book.ToXml()),
                     state.BookmarkedSections.Select(section => new XElement(section.SectionId.Length == 0 ? "unresolved" : "location",
+                        section.RetainedAfterPageRemoval ? new XAttribute("retainedAfterPageRemoval", true) : null,
                         section.Notebook.ToXml(), section.SectionXml())),
-                    state.Bookmarks.Select(page => page.ToXml())),
+                    state.Bookmarks.Select(page => page.ToXml(includeBookmarkSettings: true))),
                 new XElement("floaties", state.Floaties.Select(page => page.ToXml(true))));
             string temporary = path + "." + state.Revision + ".tmp";
             try

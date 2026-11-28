@@ -59,6 +59,13 @@ internal sealed class GroupDragGhost : NativeWindow, IDisposable
                 source.PaintSegments(g, 0, size.Height, source.BandColors.Select(c => Color.FromArgb(tint.Color.A, c)).ToArray());
                 g.Restore(state);
             }
+            if (source.Pattern != GroupPattern.None && !palette.HighContrast)
+            {
+                var state = g.Save();
+                g.SetClip(outline);
+                source.PaintPattern(g, new Rectangle(Point.Empty, size), Point.Empty, 48);
+                g.Restore(state);
+            }
             g.DrawPath(edge, outline);
             g.DrawPath(hairline, outline);
         }

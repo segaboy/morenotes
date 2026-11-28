@@ -440,6 +440,23 @@ internal static class FloatieTests
                                 "Reopening a Floatie must activate its existing tab and preserve its position and pin.");
                         }
                     }
+                    // Remove from the right: each click disposes the button whose
+                    // menu is dispatching it, including the last one on the shelf.
+                    var remaining = tools.Controls.OfType<FloatiePageButton>().Where(i => i.Tag is SavedPage)
+                        .OrderByDescending(i => i.Left).ToArray();
+                    foreach (var icon in remaining)
+                    {
+                        SendMessage(icon.Handle, 0x02a1, IntPtr.Zero, IntPtr.Zero);
+                        Click(icon, true);
+                        var commands = icon.ContextMenuStrip;
+                        Check(commands.Visible && commands.SourceControl == icon, "Remove must target the clicked Floatie.");
+                        commands.Items.Cast<ToolStripItem>().Single(i => i.Text == "Remove Floatie").PerformClick();
+                        Application.DoEvents();
+                        Check(icon.IsDisposed && !commands.IsDisposed, "Removing the source button disposed its menu during dispatch.");
+                        commands.Close();
+                    }
+                    Check(store.Read().Floaties.Count == 0 && strip.ActiveTabKey == referenceKey,
+                        "Removing the last Floatie must leave the open tab active.");
                 }
             }
         }
@@ -621,7 +638,8 @@ internal static class FloatieTests
         strip.SetFloatieIcon(first, emoji);
         SendMessage(icon.Handle, 0x02a1, IntPtr.Zero, IntPtr.Zero); // WM_MOUSEHOVER
         var tip = VisibleFloatieTip(first.BookmarkTitle);
-        Check(tip != IntPtr.Zero, "Hovering a Floatie must show its native title tooltip.");
+        Check(tip != IntPtr.Zero && SendMessage(tip, 0x0084, IntPtr.Zero, IntPtr.Zero) == (IntPtr)(-1),
+            "Hovering a Floatie must show its title and pass mouse input through.");
         strip.RefreshActive();
         strip.RefreshActive();
         Check(VisibleFloatieTip(first.BookmarkTitle) == tip && ((SavedPage)icon.Tag).FloatieEmoji == emoji && icon.NoteTitle == first.BookmarkTitle &&
@@ -649,6 +667,15 @@ internal static class FloatieTests
         commands.Close();
         Check(((SavedPage)icon.Tag).FloatieEmoji == null && store.Read().Floaties.All(p => p.FloatieEmoji == null),
             "Reset did not restore the default Floatie page icon.");
+        foreach (var target in new[] { neighbor, icon })
+        {
+            SendMessage(target.Handle, 0x02a1, IntPtr.Zero, IntPtr.Zero);
+            Check(VisibleFloatieTip(target.NoteTitle) == tip, "Floaties must reuse the title window after dismissing the menu.");
+            Click(target, true);
+            Check(!target.Focused && !IsWindowVisible(tip) && target.ContextMenuStrip.Visible &&
+                target.ContextMenuStrip.SourceControl == target, "Right-click must open commands for the hovered Floatie.");
+            target.ContextMenuStrip.Close();
+        }
     }
 
     private delegate bool EnumWindow(IntPtr window, IntPtr parameter);
@@ -660,11 +687,9 @@ internal static class FloatieTests
 
     private static IntPtr VisibleFloatieTip(string title)
     {
-        // A common-controls tooltip supplies its active text through WM_GETTEXT.
-        // FindWindowEx searches its creation-time caption, which remains empty.
         IntPtr found = IntPtr.Zero;
         EnumThreadWindows(GetCurrentThreadId(), delegate(IntPtr window, IntPtr unused) {
-            if (!IsWindowVisible(window) || !(NativeWindow.FromHandle(window) is FloatieTitleTip)) return true;
+            if (!IsWindowVisible(window) || !(Control.FromHandle(window) is FloatieTitleTip)) return true;
             var text = new System.Text.StringBuilder(title.Length + 2);
             GetWindowText(window, text, text.Capacity);
             if (text.ToString() != title) return true;
@@ -772,8 +797,12 @@ internal static class FloatieTests
         var center = new Point(control.Width / 2, control.Height / 2);
         if (right)
         {
-            // WM_CONTEXTMENU carries screen coordinates. Windows' synthesized right-button-up
-            // otherwise consults the user's real pointer, which is outside our offscreen fixture.
+            var clientPoint = (IntPtr)((center.Y << 16) | center.X);
+            SendMessage(control.Handle, 0x0204, (IntPtr)2, clientPoint); // right down (dismiss hover title)
+            SendMessage(control.Handle, 0x0205, IntPtr.Zero, clientPoint); // right up
+            if (control.ContextMenuStrip != null && control.ContextMenuStrip.Visible) return;
+            // Right-button-up can consult the real pointer outside our offscreen
+            // fixture. Deliver the context request at the intended screen point.
             var screen = control.PointToScreen(center);
             SendMessage(control.Handle, 0x007b, control.Handle, (IntPtr)((screen.Y << 16) | (screen.X & 0xffff)));
         }

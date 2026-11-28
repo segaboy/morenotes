@@ -622,8 +622,9 @@ internal static class AppearanceTests
                 var palette = (TabRenderer)strip.Renderer;
                 foreach (var tab in tabs)
                 {
-                int fill = palette.Background(tab).ToArgb();
-                    int cy = tab.Bounds.Top + tab.Height / 2, right = tab.Bounds.Right;
+                    int fill = palette.Background(tab).ToArgb();
+                    var body = TabBody(tab, strip.AtBottom, palette.HighContrast);
+                    int cy = body.Top + (body.Height - 1) / 2, right = tab.Bounds.Right;
                     int cx = right - (tab.CloseBounds.Width + 1) / 2;
                     // Check the ellipsis side throughout the cross, and the straight part of the outer edge.
                     for (int y = cy - HostChrome.Px(5, tab.Dpi); y <= cy + HostChrome.Px(5, tab.Dpi); y++)
@@ -657,18 +658,19 @@ internal static class AppearanceTests
         var roboCop = PrototypeTests.Option(strip, "Appearance", "RoboCop");
         var alf = PrototypeTests.Option(strip, "Appearance", "ALF");
         var christmas = PrototypeTests.Option(strip, "Appearance", "Christmas");
+        var racecar = PrototypeTests.Option(strip, "Appearance", "Racecar");
         var colors = PrototypeTests.Option(strip, "Appearance", "Enable themes");
         Check(gear.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text).SequenceEqual(new[] { "Appearance", "Tab layout", "Toolbar buttons", "Page destinations" }) &&
             gear.DropDownItems.OfType<SettingsCategory>().All(i => !String.IsNullOrEmpty(i.AccessibleDescription)) &&
             group.Checked && labels.Checked && notebook.Text == "Notebook Colors" && fall.Text == "Fall" && roboCop.Text == "RoboCop" &&
-            christmas.Text == "Christmas" && notebook.Checked && !fall.Checked && colors.Checked,
+            christmas.Text == "Christmas" && racecar.Text == "Racecar" && notebook.Checked && !fall.Checked && colors.Checked,
             "The Themes submenu must open with Notebook Colors selected.");
         gear.HideDropDown();
         var selected = strip.ActiveTabKey;
         var grouped = strip.Items.OfType<PageTabButton>().ToArray();
         var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
         colors.PerformClick();
-        Check(!notebook.Enabled && !fall.Enabled && !roboCop.Enabled && !alf.Enabled && !christmas.Enabled && !colors.Checked,
+        Check(!notebook.Enabled && !fall.Enabled && !roboCop.Enabled && !alf.Enabled && !christmas.Enabled && !racecar.Enabled && !colors.Checked,
             "Themes off must disable all palette choices.");
         CheckGroupDividers(strip, 2);
         foreach (var surface in new[] { Color.White, Color.FromArgb(18,18,18) })
@@ -733,6 +735,7 @@ internal static class AppearanceTests
         CheckCustomTheme(strip, layout, notebook, roboCop, colors);
         CheckCustomTheme(strip, layout, notebook, alf, colors);
         CheckCustomTheme(strip, layout, notebook, christmas, colors);
+        CheckCustomTheme(strip, layout, notebook, racecar, colors);
         strip.Attach(layout.Reserve(), layout);
         Console.WriteLine("PASS shared Bookmarks and Settings tab, settings dependencies, remembered preferences and reclaimed document height with pins.");
     }
@@ -1234,6 +1237,13 @@ internal static class AppearanceTests
             finally { pin.Checked = original; }
         }
     }
+    private static Rectangle TabBody(PageTabButton tab, bool bottom, bool highContrast)
+    {
+        int stripe = HostChrome.Px(3, tab.Dpi), border = highContrast ? 1 : HostChrome.Px(1, tab.Dpi);
+        return Rectangle.FromLTRB(tab.Bounds.Left, tab.Bounds.Top + (bottom ? border : stripe),
+            tab.Bounds.Right, tab.Bounds.Bottom - (bottom ? stripe : border));
+    }
+
     private static Bitmap CheckStrip(PageStrip strip, HostChrome chrome)
     {
         strip.PerformLayout();
@@ -1487,11 +1497,22 @@ internal static class AppearanceTests
                     !tab.BookmarkBounds.IsEmpty && tab.BookmarkBounds.Right <= close.Left &&
                     (tab.CollapseBounds.IsEmpty || tab.CollapseBounds.Right <= tab.PinBounds.Left),
                     "The tab must place Pin then Bookmark between its disclosure arrow and its title.");
-                int cx = tab.Bounds.Left + close.Left + (close.Width - 1) / 2, cy = tab.Bounds.Top + (close.Height - 1) / 2;
+                var body = TabBody(tab, bottom, chrome.HighContrast);
+                int cx = tab.Bounds.Left + close.Left + (close.Width - 1) / 2, cy = body.Top + (body.Height - 1) / 2;
                 int arm = HostChrome.Px(2, chrome.Dpi);
                 Check(tab.Padding.Right >= close.Width && bitmap.GetPixel(cx-arm, cy-arm).ToArgb() != fill.ToArgb() &&
                     bitmap.GetPixel(cx+arm, cy-arm).ToArgb() != fill.ToArgb() && bitmap.GetPixel(cx, cy).ToArgb() != fill.ToArgb(),
                     "A page tab is missing a visible close glyph or space between the title and the glyph.");
+                int firstInk = body.Bottom, lastInk = body.Top - 1;
+                for (int y = body.Top; y < body.Bottom; y++)
+                    for (int x = cx - 2 * arm; x <= cx; x++)
+                        if (bitmap.GetPixel(x, y).ToArgb() != fill.ToArgb())
+                        {
+                            firstInk = Math.Min(firstInk, y);
+                            lastInk = Math.Max(lastInk, y);
+                        }
+                Check(firstInk <= lastInk && Math.Abs((firstInk - body.Top) - (body.Bottom - 1 - lastInk)) <= 1,
+                    "The close icon must have equal padding between the section stripe and the rounded border at " + chrome.Dpi + " DPI.");
                 Check(fill.ToArgb() != marker.ToArgb() && bitmap.GetPixel(tab.Bounds.Left + 2 * edge,
                     FlatEdgeY(tab, bottom, HostChrome.Px(3, chrome.Dpi))).ToArgb() == fill.ToArgb(), "Incorrect section stripe thickness.");
                 Check(bitmap.GetPixel(tab.Bounds.Left + 2 * edge, FlatEdgeY(tab, bottom, HostChrome.Px(3, chrome.Dpi) + edge)).ToArgb() == fill.ToArgb() &&

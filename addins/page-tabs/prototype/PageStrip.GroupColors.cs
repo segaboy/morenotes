@@ -11,8 +11,17 @@ internal sealed partial class PageStrip
 
     private void AddGroupCommands(ToolStripItemCollection items, NotebookTabLabel label)
     {
+        string key = label.GroupKey;
         if (label == toolsLabel || label.Pinned) items.Add(GroupColorMenu(label));
-        items.Add(EffectMenu(label.GroupKey));
+        if (label.IsCombined)
+        {
+            bool enabled = state.GradientFor(key);
+            items.Add(new ToolStripMenuItem("Blend combined group colors", null, delegate {
+                Perform(delegate { ApplyState(store.Change(s => s.SetGroupGradient(key, !enabled))); });
+            }) { Checked = enabled });
+        }
+        items.Add(PatternMenu(state.PatternFor(key), (s, pattern) => s.SetGroupPattern(key, pattern)));
+        items.Add(EffectMenu(state.EffectFor(key), (s, effect) => s.SetGroupEffect(key, effect)));
     }
 
     private ToolStripMenuItem GroupColorMenu(NotebookTabLabel label)

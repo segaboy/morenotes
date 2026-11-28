@@ -65,10 +65,10 @@ internal abstract class BookmarkScopeItem : ToolStripMenuItem
         }
         return path;
     }
-    protected void PaintBookmarkEffect(Graphics graphics, Rectangle area, uint dpi)
+    protected void PaintGroupDecorations(Graphics graphics, Rectangle area, uint dpi, Color fill)
     {
         var menu = Owner as PageActionMenu;
-        if (menu != null) menu.PaintBookmarkEffect(graphics, this, area, dpi);
+        if (menu != null) menu.PaintGroupDecorations(graphics, this, area, dpi, fill);
     }
     internal Rectangle PickerBounds
     {
@@ -110,6 +110,7 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
 {
     internal ToolStripMenuItem OpenBookmarkPicker { get; set; }
     private ToolStripItem pressedItem;
+    private BookmarkScopeItem contextItemPressed;
     private PageMenuAction pressedAction;
     private bool canceledPress;
 
@@ -122,9 +123,25 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
         var header = item as BookmarkHeader;
         return header == null ? PageMenuAction.None : header.ActionAt(point);
     }
+    private BookmarkScopeItem BookmarkContextAt(Point point)
+    {
+        var item = GetItemAt(point);
+        var row = item as PageMenuRow;
+        if (row == null) return item as BookmarkHeader;
+        point.Offset(-row.Bounds.Left, -row.Bounds.Top);
+        return row.CreatePatternMenu != null && row.PageFace.Contains(point) ? row : null;
+    }
+    private bool ShowBookmarkContext(BookmarkScopeItem item, Point point)
+    {
+        var header = item as BookmarkHeader;
+        if (header != null) return ShowBookmarkHeadingCommands(header, point);
+        var row = item as PageMenuRow;
+        return row != null && row.CreatePatternMenu != null &&
+            ShowBookmarkCommands(row, point, items => items.Add(row.CreatePatternMenu()));
+    }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Right) { effectHeaderPressed = GetItemAt(e.Location) as BookmarkHeader; return; }
+        if (e.Button == MouseButtons.Right) { contextItemPressed = BookmarkContextAt(e.Location); return; }
         if (e.Button != MouseButtons.Left) return;
         canceledPress = false;
         pressedItem = GetItemAt(e.Location);
@@ -135,9 +152,9 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
     {
         if (e.Button == MouseButtons.Right)
         {
-            var header = effectHeaderPressed;
-            effectHeaderPressed = null;
-            if (header != null && header == GetItemAt(e.Location)) ShowBookmarkEffectMenu(header, e.Location);
+            var itemPressed = contextItemPressed;
+            contextItemPressed = null;
+            if (itemPressed != null && itemPressed == BookmarkContextAt(e.Location)) ShowBookmarkContext(itemPressed, e.Location);
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -175,8 +192,8 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
         var selected = Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected && item.Enabled);
         var header = selected as BookmarkHeader;
         var row = selected as PageMenuRow;
-        if (header != null && (keys == Keys.Apps || keys == (Keys.Shift | Keys.F10)) &&
-            ShowBookmarkEffectMenu(header, new Point(header.Bounds.Left, header.Bounds.Bottom)))
+        if (selected != null && (keys == Keys.Apps || keys == (Keys.Shift | Keys.F10)) &&
+            ShowBookmarkContext(selected as BookmarkScopeItem, new Point(selected.Bounds.Left, selected.Bounds.Bottom)))
             return true;
         if (keys == Keys.Right && selected is BookmarkScopeItem && ((BookmarkScopeItem)selected).HasScopedPicker)
         {
@@ -226,7 +243,18 @@ internal sealed class PageMenuRow : BookmarkScopeItem
     private readonly Action close, pin, bookmark;
     private Action removeSection;
     internal readonly bool HasPage;
+    private readonly bool showShrug;
     internal bool Pinned, Bookmarked;
+    internal GroupPattern BookmarkPattern;
+    internal Func<ToolStripMenuItem> CreatePatternMenu;
+    internal Rectangle PageFace
+    {
+        get
+        {
+            var face = FaceBounds(this, dpi);
+            return Rectangle.FromLTRB(face.Left, face.Top, Math.Max(face.Left, face.Right - SectionWidth), face.Bottom);
+        }
+    }
     private PageMenuAction hovered;
     private readonly string description;
     private const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -236,6 +264,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
         Action close, Action pin, Action bookmark = null)
     {
         HasPage = page != null;
+        showShrug = !HasPage && location != null && location.RetainedAfterPageRemoval;
         title = HasPage ? page.BookmarkTitle : "";
         Text = title.Replace("&", "&&");
         SectionName = location == null || location.SectionName == null ? "Unknown section" : location.SectionName;
@@ -249,7 +278,8 @@ internal sealed class PageMenuRow : BookmarkScopeItem
         Checked = current;
         Font = font;
         AccessibleName = HasPage ? title : SectionName;
-        description = HasPage ? SectionName + " - " + page.Caption : SectionName;
+        description = HasPage ? SectionName + " - " + page.Caption :
+            showShrug ? SectionName + " has no bookmarked pages" : SectionName;
         AccessibleDescription = description + (bookmark == null ?
             ". Delete removes the bookmark. Ctrl+P opens it as a pinned tab." :
             ". Delete closes the tab. Ctrl+P toggles its pin. Ctrl+D toggles its bookmark.");
@@ -370,9 +400,10 @@ internal sealed class PageMenuRow : BookmarkScopeItem
         if (face.Width < 2 || face.Height < 2) return;
         Color fill = palette.HighContrast ? (HasPage && (Checked || Selected) ? SystemColors.Highlight : SystemColors.Window) :
             palette.PageFill(SectionColor, SectionName, Checked, HasPage && Selected, HasPage && Pressed);
-        Color ink = palette.HighContrast ? (Checked || Selected ? SystemColors.HighlightText : SystemColors.WindowText) : palette.NotebookInk(fill);
+        Color ink = palette.HighContrast ? (HasPage && (Checked || Selected) ? SystemColors.HighlightText : SystemColors.WindowText) : palette.NotebookInk(fill);
         Color sectionFill = palette.SectionFill(SectionColor, SectionName);
-        int cellLeft = Math.Max(face.Left, face.Right - SectionWidth);
+        var pageFace = PageFace;
+        int cellLeft = pageFace.Right;
         var sectionFace = Rectangle.FromLTRB(cellLeft, face.Top, face.Right, face.Bottom);
         var saved = g.Save();
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -386,11 +417,16 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             g.FillPath(cell, shape);
             g.Restore(layer);
             layer = g.Save();
-            g.SetClip(Rectangle.FromLTRB(face.Left, face.Top, cellLeft, face.Bottom), CombineMode.Intersect);
+            g.SetClip(pageFace, CombineMode.Intersect);
             g.FillPath(body, shape);
+            if (BookmarkPattern != GroupPattern.None && !palette.HighContrast)
+            {
+                g.SetClip(shape, CombineMode.Intersect);
+                GroupPatternArt.Paint(g, pageFace, pageFace.Location, dpi, BookmarkPattern, fill);
+            }
             g.Restore(layer);
             g.SetClip(shape, CombineMode.Intersect);
-            PaintBookmarkEffect(g, sectionFace, dpi);
+            PaintGroupDecorations(g, sectionFace, dpi, sectionFill);
             int stripe = Px(3);
             if (HasPage)
                 using (var line = new SolidBrush(palette.HighContrast ? ink : sectionFill))
@@ -423,6 +459,13 @@ internal sealed class PageMenuRow : BookmarkScopeItem
         }
         var sectionBox = new Rectangle(sectionLeft, face.Top, Math.Max(0, sectionRight - sectionLeft), face.Height);
         if (HasPage) TextRenderer.DrawText(g, title, Font, titleBox, ink, Draw);
+        else if (showShrug)
+        {
+            var emptyFace = Rectangle.FromLTRB(face.Left + Px(4), face.Top, cellLeft - Px(4), face.Bottom);
+            if (emptyFace.Width > 0)
+                TextRenderer.DrawText(g, @"¯\_(ツ)_/¯", Font, emptyFace, ink,
+                    Measure | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+        }
         TextRenderer.DrawText(g, SectionName, sectionFont, sectionBox, sectionInk, Draw);
     }
 }

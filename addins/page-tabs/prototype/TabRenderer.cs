@@ -191,6 +191,7 @@ internal sealed class PageTabButton : ToolStripButton
     internal int ActionWidth { get { return HostChrome.Px(16, Dpi); } }
     internal bool ShowCollapseArrow;
     internal bool Bookmarked { get; private set; }
+    internal GroupPattern BookmarkPattern { get; private set; }
     internal bool Pinned { get { var tab = Tag as SavedTab; return tab != null && tab.Pinned; } }
     private int FittedActionWidth
     {
@@ -211,14 +212,17 @@ internal sealed class PageTabButton : ToolStripButton
     internal Rectangle PinBounds { get { return new Rectangle(CollapseBounds.Right, 0, FittedActionWidth, Height); } }
     internal Rectangle BookmarkBounds { get { return new Rectangle(PinBounds.Right, 0, FittedActionWidth, Height); } }
     internal TabAction HoverAction { get; private set; }
-    internal void SetPage(SavedTab tab, bool bookmarked)
+    internal void SetPage(SavedTab tab, bool bookmarked, GroupPattern pattern)
     {
-        bool changed = Pinned != tab.Pinned || Bookmarked != bookmarked;
+        bool patternChanged = BookmarkPattern != pattern;
+        bool changed = Pinned != tab.Pinned || Bookmarked != bookmarked || patternChanged;
         Tag = tab;
         Bookmarked = bookmarked;
+        BookmarkPattern = pattern;
         DescribeActions();
         UpdateTip();
         if (changed) Invalidate();
+        if (patternChanged && Group != null && Group.ListButton != null) Group.ListButton.InvalidateStack();
     }
     internal void DescribeActions()
     {
@@ -409,6 +413,7 @@ internal sealed class NotebookTabLabel : Label
     internal readonly NotebookCaptionButton CloseGroup, Pin;
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
+    internal GroupPattern Pattern;
     internal GroupAnimation Animation;
     // The group rectangle in strip coordinates includes the separate caption window.
     internal Rectangle EffectBounds { get; set; }
@@ -441,7 +446,7 @@ internal sealed class NotebookTabLabel : Label
     }
     internal void PaintBand(Graphics graphics, int height, int patternTop)
     {
-        if (GroupFill.IsEmpty && Animation == null) return;
+        if (GroupFill.IsEmpty && Animation == null && Pattern == GroupPattern.None) return;
         var saved = graphics.Save();
         using (var shape = TabRenderer.TabOutline(Width, height, cornerRadius, Parent.Dock == DockStyle.Top))
         {
@@ -451,10 +456,37 @@ internal sealed class NotebookTabLabel : Label
                 using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
             graphics.SetClip(shape, CombineMode.Intersect);
             PaintSegments(graphics, 0, height);
+            PaintPattern(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
             if (Animation != null)
                 PaintEffect(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
         }
         graphics.Restore(saved);
+    }
+    internal void PaintPattern(Graphics graphics, Rectangle area, Point origin, int alpha = 255)
+    {
+        if (Pattern == GroupPattern.None || Palette == null || Palette.HighContrast) return;
+        if (BandColors == null || Width < 1)
+        {
+            Color face = Color.FromArgb(alpha, GroupFill.IsEmpty ? Palette.Surface : GroupFill);
+            GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, face);
+            return;
+        }
+        // Sample the same color seams as the backing, using the pattern shade of
+        // each cover. One strip of ink colors the full field without restarting a motif.
+        using (var row = new Bitmap(Width, 1))
+        {
+            using (var g = Graphics.FromImage(row))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.Clear(Color.FromArgb(alpha, GroupPatternArt.Shade(GroupFill)));
+                PaintSegments(g, 0, 1, BandColors.Select(c => Color.FromArgb(alpha, GroupPatternArt.Shade(c))).ToArray());
+            }
+            using (var ink = new TextureBrush(row, WrapMode.Tile))
+            {
+                ink.TranslateTransform(origin.X, 0);
+                GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, ink);
+            }
+        }
     }
     internal void PaintEffect(Graphics graphics, Rectangle area, Point origin)
     {
@@ -612,24 +644,37 @@ internal sealed class NotebookTabLabel : Label
         else if (m.Msg == cancel || m.Msg == captureChanged) pressedBook = null;
         base.WndProc(ref m);
     }
-    internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null)
+    internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null, int outputWidth = 0)
     {
         colors = colors ?? BandColors;
-        if (colors == null) return;
-        int previous = -1;
+        if (colors == null || Width <= 0) return;
+        int previous = -1, previousWidth = 0, end = 0;
         for (int i = 0; i < Books.Length; i++)
         {
-            int start = Boundary(i), width = Boundary(i + 1) - start;
+            int start = end;
+            end = Boundary(i + 1);
+            if (outputWidth > 0) end = (int)Math.Round(end * (double)outputWidth / Width);
+            int width = end - start;
             if (width <= 0) continue;
             using (var fill = new SolidBrush(colors[i])) graphics.FillRectangle(fill, start, y, width, height);
-            int radius = Gradient && previous >= 0 ? Math.Min(start - Boundary(previous), width) / 3 : 0;
+            // Four logical pixels on either side of the seam at every group width.
+            // Very short bands can yield half their width to each neighboring seam.
+            int radius = Gradient && previous >= 0 ?
+                Math.Min(HostChrome.Px(4, Dpi), Math.Min(previousWidth, width) / 2) : 0;
             if (radius > 0)
             {
                 var area = new Rectangle(start - radius, y, 2 * radius, height);
                 using (var blend = new LinearGradientBrush(area, colors[previous], colors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
+                {
+                    // Sample pixel centers consistently in the strip, the rounded caption and the ink texture.
+                    var offset = graphics.PixelOffsetMode;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
                     graphics.FillRectangle(blend, area);
+                    graphics.PixelOffsetMode = offset;
+                }
             }
             previous = i;
+            previousWidth = width;
         }
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -773,6 +818,15 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             PinnedBand = dark ? Color.FromArgb(129, 49, 63) : Color.FromArgb(222, 106, 123);
             ActiveMarker = dark ? Color.Khaki : Color.Goldenrod;
         }
+        if (theme == MoreTabsTheme.Racecar && !highContrast)
+        {
+            Tab = Blend(Surface, Color.SlateGray, dark ? 30 : 16);
+            Hover = Blend(Surface, Color.Tomato, dark ? 35 : 20);
+            Active = Blend(Surface, Color.Firebrick, dark ? 55 : 44);
+            ToolsBand = dark ? Color.FromArgb(57, 68, 82) : Color.FromArgb(179, 190, 201);
+            PinnedBand = dark ? Color.FromArgb(163, 52, 52) : Color.FromArgb(231, 111, 93);
+            ActiveMarker = dark ? Color.Gold : Color.Firebrick;
+        }
     }
     private static Color Blend(Color a, Color b, int percent)
     {
@@ -892,7 +946,11 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             // A ToolStripButton can supply a text rectangle wider than a capped tab.
             // Truncate against the visible title area, keeping the close target entirely clear.
             int left = tab.BookmarkBounds.Right + HostChrome.Px(ShowThemeIcon(tab) ? 24 : 2, Dpi);
-            e.TextRectangle = new Rectangle(left, 0, Math.Max(0, tab.CloseBounds.Left - left), tab.Height);
+            var title = PageContent(tab, new Rectangle(left, 0, Math.Max(0, tab.CloseBounds.Left - left), tab.Height));
+            // Use the caption's optical adjustment for the menu font's extra leading above the ink.
+            int lineHeight = (int)Math.Ceiling(e.TextFont.GetHeight(e.Graphics));
+            title.Height -= Math.Min(2 * HostChrome.Px(1, Dpi), Math.Max(0, title.Height - lineHeight));
+            e.TextRectangle = title;
             e.TextFormat = (e.TextFormat & TextFormatFlags.RightToLeft) | TextFormatFlags.SingleLine |
                 TextFormatFlags.VerticalCenter | (e.ToolStrip is ToolStripDropDown ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) |
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
@@ -925,9 +983,9 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (tab == null) { PaintCommand(e); return; }
         PaintTab(e, tab);
         Color ink = TextColor(tab), face = Background(tab);
-        PaintPinGlyph(e.Graphics, tab.PinBounds, ink, face, tab.Pinned, tab.HoverAction == TabAction.Pin);
-        PaintBookmarkGlyph(e.Graphics, tab.BookmarkBounds, ink, face, tab.Bookmarked, tab.HoverAction == TabAction.Bookmark);
-        PaintCloseGlyph(e.Graphics, tab.CloseBounds, ink, face, tab.HoverAction == TabAction.Close);
+        PaintPinGlyph(e.Graphics, PageContent(tab, tab.PinBounds), ink, face, tab.Pinned, tab.HoverAction == TabAction.Pin);
+        PaintBookmarkGlyph(e.Graphics, PageContent(tab, tab.BookmarkBounds), ink, face, tab.Bookmarked, tab.HoverAction == TabAction.Bookmark);
+        PaintCloseGlyph(e.Graphics, PageContent(tab, tab.CloseBounds), ink, face, tab.HoverAction == TabAction.Close);
     }
     internal static void DrawPin(Graphics g, Color ink, bool pinned)
     {
@@ -1055,30 +1113,32 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     PaintListTab(e.Graphics, list, w, bottom);
             }
             Color face = Background(e.Item);
-            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty);
+            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty,
+                page == null ? GroupPattern.None : page.BookmarkPattern);
             if (page != null)
             {
                 PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
-                var arrow = page.CollapseBounds;
+                var arrow = PageContent(page, page.CollapseBounds);
                 if (!arrow.IsEmpty)
                     PaintGroupGlyph(e.Graphics, arrow, GroupGlyph.Collapse, TextColor(page), face, page.HoverAction == TabAction.Collapse);
                 if (ShowThemeIcon(page))
                 {
+                    var body = PageContent(page, new Rectangle(0, 0, w, h));
                     if (sprites != null)
                     {
                         var icon = sprites.Icon;
                         int iconHeight = HostChrome.Px(icon.Height, Dpi);
                         ThemeSprites.Draw(e.Graphics, icon, new Rectangle(page.BookmarkBounds.Right + HostChrome.Px(3, Dpi),
-                            (page.Height - iconHeight) / 2, HostChrome.Px(icon.Width, Dpi), iconHeight));
+                            body.Top + (body.Height - iconHeight) / 2, HostChrome.Px(icon.Width, Dpi), iconHeight));
                     }
-                    else FallPalette.DrawLeaf(e.Graphics, page.BookmarkBounds.Right + HostChrome.Px(12, Dpi), page.Height / 2f,
+                    else FallPalette.DrawLeaf(e.Graphics, page.BookmarkBounds.Right + HostChrome.Px(12, Dpi), body.Top + body.Height / 2f,
                         Dpi / 96f, 0, contrast ? SystemColors.HighlightText : ActiveMarker);
                 }
             }
         }
         finally { e.Graphics.Restore(state); }
     }
-    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase)
+    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase, GroupPattern pattern)
     {
         int radius = CornerRadius(Dpi);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1094,7 +1154,14 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 var saved = g.Save();
                 g.TranslateTransform(edge, edge);
                 using (var body = TabOutline(width - 2 * edge, height - 2 * edge, radius - edge, bottom, roundLeft))
+                {
                     g.FillPath(fill, body);
+                    if (pattern != GroupPattern.None)
+                    {
+                        g.SetClip(body, CombineMode.Intersect);
+                        GroupPatternArt.Paint(g, new Rectangle(0, 0, width - 2 * edge, height - 2 * edge), Point.Empty, Dpi, pattern, face);
+                    }
+                }
                 g.Restore(saved);
             }
             else g.FillPath(fill, shape);
@@ -1115,16 +1182,28 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             Color face = page == null ? Background(list) : PageFill(page.GroupSectionColor, page.SectionName, false, false, false);
             var saved = g.Save();
             g.TranslateTransform(seam + i * list.IconWidth - overlap, 0);
-            PaintTabFace(g, width, list.Height, bottom, false, face, face);
+            PaintTabFace(g, width, list.Height, bottom, false, face, face, page == null ? GroupPattern.None : page.BookmarkPattern);
             if (page != null)
                 PaintStripe(g, width, list.Height, bottom, contrast ? Ink : SectionFill(page.GroupSectionColor, page.SectionName));
             g.Restore(saved);
         }
     }
+    private int StripeHeight { get { return HostChrome.Px(3, Dpi); } }
+
+    // Only the painted content is inset. Action hit targets extend across the full tab height.
+    private Rectangle PageContent(ToolStripItem item, Rectangle box)
+    {
+        int stripe = Math.Min(box.Height, StripeHeight);
+        int edge = Math.Min(box.Height - stripe, contrast ? 1 : HostChrome.Px(1, Dpi));
+        var strip = item.Owner as PageStrip;
+        int top = box.Top + (strip != null && strip.AtBottom ? edge : stripe);
+        return new Rectangle(box.Left, top, box.Width, box.Height - stripe - edge);
+    }
+
     private void PaintStripe(Graphics g, int width, int height, bool bottom, Color color)
     {
         g.SmoothingMode = SmoothingMode.None;
-        int stripe = HostChrome.Px(3, Dpi);
+        int stripe = StripeHeight;
         using (var marker = new SolidBrush(color))
             g.FillRectangle(marker, 0, bottom ? height - stripe : 0, width, stripe);
     }
@@ -1143,7 +1222,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (list != null)
         {
             PaintListTab(e.Graphics, list, 0, strip != null && strip.AtBottom);
-            var arrow = list.ExpandBounds;
+            var arrow = PageContent(list, list.ExpandBounds);
             if (!arrow.IsEmpty)
             {
                 var preview = list.Previews[list.Previews.Length - 1];

@@ -12,6 +12,9 @@ internal sealed class ThemeSprites
     private static readonly ThemeSprites christmas = new ThemeSprites("christmas-tree.png", "christmas-village.png",
         new[] { 0x167650, 0xBD2443, 0xD69D27, 0x427F9D, 0x378D73, 0xA72C49 },
         new[] { 0x55C892, 0xF27786, 0xF6CA6C, 0x88D1EC, 0x77D9C0, 0xEF8799 });
+    private static readonly ThemeSprites racecar = new ThemeSprites("racecar-flag.png", "racecar-finish.png",
+        new[] { 0xC83C40, 0x147F94, 0xD7A51F, 0x3A4D5C, 0xDE722A, 0x5079A1 },
+        new[] { 0xFF7063, 0x63C9DA, 0xF9CA56, 0xA0ADBB, 0xFFA25A, 0x86B7DB });
     private readonly int[] light, dark;
     internal readonly Bitmap Icon, Scenery;
 
@@ -29,6 +32,7 @@ internal sealed class ThemeSprites
             case MoreTabsTheme.RoboCop: return roboCop;
             case MoreTabsTheme.ALF: return alf;
             case MoreTabsTheme.Christmas: return christmas;
+            case MoreTabsTheme.Racecar: return racecar;
             default: return null;
         }
     }

@@ -27,10 +27,10 @@ internal static class BookmarkMenuEffectTests
     {
         var menu = (PageActionMenu)header.Owner;
         PrototypeTests.RightClickMenuItem(header);
-        var popup = menu.BookmarkEffectPopup;
+        var popup = menu.BookmarkContextMenu;
         Check(popup != null && popup.Visible && !header.DropDown.Visible,
             "Right-clicking the notebook heading must open its effect menu.");
-        var apply = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        var apply = popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Effects");
         apply.ShowDropDown();
         var choices = apply.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
         var names = Enum.GetValues(typeof(GroupEffect)).Cast<GroupEffect>().Select(GroupAnimation.DisplayName);
@@ -85,7 +85,7 @@ internal static class BookmarkMenuEffectTests
     }
 
     private static void CheckCanvas(ToolStripDropDown menu, BookmarkHeader[] headers, PageMenuRow[] rows,
-        Bitmap plain, Bitmap decorated)
+        Bitmap plain, Bitmap decorated, GroupPattern pattern = GroupPattern.None)
     {
         var palette = (TabRenderer)menu.Renderer;
         var viewport = Rectangle.Union(MenuFace(headers.First(), palette.Dpi), MenuFace(rows.Last(), palette.Dpi));
@@ -96,6 +96,18 @@ internal static class BookmarkMenuEffectTests
             {
                 graphics.PixelOffsetMode = PixelOffsetMode.Half;
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                foreach (var header in headers)
+                {
+                    var book = header.Notebook;
+                    var color = book == null ? palette.PinnedBand : palette.NotebookCover(book.Color, book.GroupKey);
+                    GroupPatternArt.Paint(graphics, MenuFace(header, palette.Dpi), viewport.Location, palette.Dpi, pattern, palette.NotebookFill(color));
+                }
+                foreach (var row in rows)
+                {
+                    var face = MenuFace(row, palette.Dpi);
+                    var section = Rectangle.FromLTRB(face.Right - row.SectionWidth, face.Top, face.Right, face.Bottom);
+                    GroupPatternArt.Paint(graphics, section, viewport.Location, palette.Dpi, pattern, palette.SectionFill(row.SectionColor, row.SectionName));
+                }
                 art.Paint(graphics, viewport, viewport.Location, viewport.Height, palette.Dpi, true);
             }
             foreach (var header in headers)
@@ -123,6 +135,19 @@ internal static class BookmarkMenuEffectTests
         return Snapshot(label.ListButton.DropDown);
     }
 
+    private static void AddChecks(ContextMenuStrip popup)
+    {
+        var commands = popup.Items.OfType<ToolStripMenuItem>().ToList();
+        var patterns = commands.Single(i => i.Text == "Patterns");
+        Check(commands.IndexOf(patterns) + 1 == commands.FindIndex(i => i.Text == "Effects"),
+            "The group context menu must put Patterns immediately above Effects.");
+        patterns.ShowDropDown();
+        var choices = patterns.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+        Check(choices.Length == 11 && choices.Single(i => i.Checked).Text == "None",
+            "A new group must offer ten patterns and have None checked.");
+        PrototypeTests.LeftClickItem(choices.Single(i => i.Text == GroupPatternArt.DisplayName(GroupPattern.Checks)), false);
+    }
+
     private static void ApplyToTabList(NotebookTabLabel label, Bitmap plain)
     {
         label.ListButton.HideDropDown();
@@ -137,6 +162,15 @@ internal static class BookmarkMenuEffectTests
             Check(headers.Length == (label.Pinned ? 1 : 2) && rows.Length == 2,
                 "Expected a two-page pinned or combined notebook menu.");
             CheckCanvas(menu, headers, rows, plain, decorated);
+        }
+        label.ListButton.HideDropDown();
+        PrototypeTests.OpenGroupEffects(label);
+        AddChecks(label.ContextMenuStrip);
+        using (var patterned = OpenTabList(label))
+        {
+            var menu = label.ListButton.DropDown;
+            CheckCanvas(menu, menu.Items.OfType<BookmarkHeader>().ToArray(), menu.Items.OfType<PageMenuRow>().ToArray(),
+                plain, patterned, GroupPattern.Checks);
         }
         label.ListButton.HideDropDown();
     }
@@ -193,6 +227,101 @@ internal static class BookmarkMenuEffectTests
         }
     }
 
+    private static void CheckTabPattern(PageStrip strip, PageTabButton tab)
+    {
+        var palette = (TabRenderer)strip.Renderer;
+        Color shade = GroupPatternArt.Shade(palette.Background(tab));
+        var area = Rectangle.Inflate(tab.Bounds, -5, -5);
+        int matches = 0;
+        using (var snapshot = new Bitmap(strip.Width, strip.Height))
+        {
+            strip.DrawToBitmap(snapshot, strip.ClientRectangle);
+            for (int y = area.Top; y < area.Bottom; y++)
+                for (int x = area.Left; x < area.Right; x++)
+                    if (snapshot.GetPixel(x, y).ToArgb() == shade.ToArgb()) matches++;
+        }
+        Check(matches > 12, "The patterned tab did not use the shade of its current face.");
+    }
+
+    private static void CheckPagePatterns()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "MoreTabs-bookmark-pattern-" + Guid.NewGuid().ToString("N") + ".xml");
+        var store = new SessionStore(path);
+        var pages = new PrototypeTests.TestPages();
+        pages.Navigate("a/1");
+        var owners = pages.PageLocations(new[] { "a/1", "b/1" });
+        const string link = "onenote:patterns.one#Notes&page-id={4329482C-1CFE-4315-932F-8EAE0704B022}";
+        var page = new SavedPage("b/1", pages.Caption("b/1"), link, owners["b/1"]);
+        try
+        {
+            store.Change(s => {
+                s.Tabs.Add(new SavedTab("active", new SavedPage("a/1", pages.Caption("a/1"), "", owners["a/1"]), false));
+                s.Tabs.Add(new SavedTab("patterned", page, false));
+                return s.SetBookmarked(page, true);
+            });
+            using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Location = new Point(-16000, -16000), ClientSize = new Size(1050, 350) })
+            using (var strip = new PageStrip(frame.Handle, pages, delegate {}, error => { throw error; }, store))
+            {
+                frame.Show();
+                strip.Attach(new Rectangle(0, 0, frame.ClientSize.Width, HostChrome.StripHeight(96)));
+                strip.RestoreOrSeed("active");
+                strip.ApplyAppearance(new HostChrome { Dpi = 96, Surface = Color.LightGray, AllowAnimation = false });
+                frame.Activate();
+                Application.DoEvents();
+                var button = strip.Items.OfType<BookmarkButton>().Single();
+                var header = Reopen(button);
+                var menu = (PageActionMenu)button.DropDown;
+                var row = menu.Items.OfType<PageMenuRow>().Single();
+                var face = row.PageFace;
+                var tab = strip.Items.OfType<PageTabButton>().Single(t => ((SavedTab)t.Tag).Page.Matches(page));
+                PrototypeTests.RightClickMenuItem(row, new Point(row.SectionCloseBounds.Right + 4, face.Top + face.Height / 2));
+                Check(!menu.BookmarkContextMenu.Visible, "A right click on the section chip opened page patterns.");
+                header.Select();
+                using (var plain = Snapshot(menu))
+                {
+                    PrototypeTests.RightClickMenuItem(row, new Point(face.Right - 3, face.Top + face.Height / 2));
+                    var popup = menu.BookmarkContextMenu;
+                    Check(popup.Visible && !row.DropDown.Visible, "The page face did not open its own context menu.");
+                    var patterns = popup.Items.OfType<ToolStripMenuItem>().Single();
+                    Check(patterns.Text == "Patterns", "The page opened the notebook decoration menu.");
+                    patterns.ShowDropDown();
+                    var choices = patterns.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                    Check(choices.Single(i => i.Checked).Text == "None", "A plain bookmark selected a pattern.");
+                    PrototypeTests.LeftClickItem(choices.Single(i => i.Text == GroupPatternArt.DisplayName(GroupPattern.Checks)), false);
+                    Check(menu.Visible && !popup.Visible && row.Owner == menu && row.BookmarkPattern == GroupPattern.Checks &&
+                        tab.BookmarkPattern == row.BookmarkPattern && pages.Current == "a/1", "A live page-pattern edit did not refresh the bookmark and its existing tab.");
+                    header.Select();
+                    face.Offset(row.Bounds.Location);
+                    var full = MenuFace(row, 96);
+                    using (var patterned = Snapshot(menu))
+                    {
+                        Check(Different(plain, patterned, Rectangle.Inflate(face, -4, -4)), "The bookmark page face was still plain.");
+                        Check(!Different(plain, patterned, Rectangle.FromLTRB(face.Right, full.Top, full.Right, full.Bottom)),
+                            "The bookmark page pattern drew over its section chip.");
+                        Check(!Different(plain, patterned, new Rectangle(face.Left, face.Top, face.Width, 3)),
+                            "The bookmark page pattern drew over its section stripe.");
+                    }
+                }
+                button.HideDropDown();
+                CheckTabPattern(strip, tab);
+                strip.OpenSaved(page, pin: true);
+                Check(tab.Pinned && tab.Checked && tab.BookmarkPattern == GroupPattern.Checks, "Pinning or activating the bookmark lost its pattern.");
+                CheckTabPattern(strip, tab);
+            }
+            var restored = new SessionStore(path).Read();
+            var live = new SavedPage("b/reopened", "Renamed", link, owners["b/1"]);
+            Check(restored.Bookmarks.Single().BookmarkPattern == GroupPattern.Checks && restored.SetBookmarked(live, true) &&
+                restored.Bookmarks.Single().BookmarkPattern == GroupPattern.Checks && !restored.SetBookmarkPattern(page, GroupPattern.Checks),
+                "The saved page pattern was lost after a restart, rename, or renewed OneNote ID.");
+            var saved = restored.Bookmarks.Single();
+            Check(restored.SetBookmarked(page, false) && !restored.SetBookmarkPattern(page, GroupPattern.Stars) &&
+                restored.SetBookmarked(saved, true) && restored.Bookmarks.Single().BookmarkPattern == GroupPattern.None,
+                "A stale pattern edit or an old tab resurrected a removed bookmark pattern.");
+        }
+        finally { File.Delete(path); File.Delete(path + ".lock"); }
+    }
+
     private static void CheckLegacyNotebook()
     {
         var state = new WorkingSet();
@@ -202,20 +331,26 @@ internal static class BookmarkMenuEffectTests
         var other = new BookmarkNotebook("other", "Atlas", Color.Green);
         var sections = new BookmarkLocation[0];
         state.SetBookmarked(page, true);
-        Check(state.SetBookmarkEffect(legacy, GroupEffect.Snowfall), "A legacy notebook heading could not save an effect.");
+        Check(state.SetBookmarkEffect(legacy, GroupEffect.Snowfall) && state.SetBookmarkPattern(legacy, GroupPattern.Waves),
+            "A legacy notebook heading could not save its pattern and effect.");
         state.UpdateBookmarkBranches(new BookmarkCatalog(new[] { atlas, other }, sections));
         Check(state.BookmarkEffectFor(legacy) == GroupEffect.Snowfall &&
-            state.BookmarkEffectFor(atlas) == GroupEffect.None && state.BookmarkEffectFor(other) == GroupEffect.None,
+            state.BookmarkEffectFor(atlas) == GroupEffect.None && state.BookmarkEffectFor(other) == GroupEffect.None &&
+            state.BookmarkPatternFor(legacy) == GroupPattern.Waves && state.BookmarkPatternFor(atlas) == GroupPattern.None &&
+            state.BookmarkPatternFor(other) == GroupPattern.None,
             "An ambiguous notebook name applied a bookmark effect to an identified notebook.");
         state.UpdateBookmarkBranches(new BookmarkCatalog(new[] { atlas }, sections));
         Check(state.BookmarkEffectFor(atlas) == GroupEffect.Snowfall && state.BookmarkEffectFor(legacy) == GroupEffect.None &&
-            state.BookmarkEffectFor(other) == GroupEffect.None && state.EffectFor(atlas.GroupKey) == GroupEffect.None,
+            state.BookmarkEffectFor(other) == GroupEffect.None && state.EffectFor(atlas.GroupKey) == GroupEffect.None &&
+            state.BookmarkPatternFor(atlas) == GroupPattern.Waves && state.BookmarkPatternFor(legacy) == GroupPattern.None &&
+            state.BookmarkPatternFor(other) == GroupPattern.None && state.PatternFor(atlas.GroupKey) == GroupPattern.None,
             "Resolving a legacy notebook did not move its bookmark effect to the resolved identity.");
     }
 
     internal static void Run()
     {
         CheckLegacyNotebook();
+        CheckPagePatterns();
         string path = Path.Combine(Path.GetTempPath(), "MoreTabs-bookmark-effects-" + Guid.NewGuid().ToString("N") + ".xml");
         var store = new SessionStore(path);
         var pages = new PrototypeTests.TestPages();
@@ -257,6 +392,12 @@ internal static class BookmarkMenuEffectTests
                         var outside = button.DropDownItems.OfType<BookmarkHeader>().Single(h => h.Notebook.Id == "a");
                         Check(!Different(plain, decorated, MenuFace(outside, chrome.Dpi)), "A bookmark effect leaked into the adjacent notebook.");
                     }
+                    PrototypeTests.RightClickMenuItem(header);
+                    AddChecks(((PageActionMenu)button.DropDown).BookmarkContextMenu);
+                    header = button.DropDownItems.OfType<BookmarkHeader>().Single(h => h.Notebook.Id == "b");
+                    using (var patterned = Snapshot(button.DropDown))
+                        CheckCanvas(button.DropDown, new[] { header }, button.DropDownItems.OfType<PageMenuRow>().ToArray(),
+                            plain, patterned, GroupPattern.Checks);
                     var escape = Message.Create(button.DropDown.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
                     Check(button.DropDown.PreProcessMessage(ref escape) && !button.DropDown.Visible,
                         "Escape must dismiss the bookmarks menu after choosing an effect.");
@@ -264,7 +405,9 @@ internal static class BookmarkMenuEffectTests
                 }
                 var saved = new SessionStore(path).Read();
                 Check(saved.BookmarkEffectFor(book) == GroupEffect.RoboCopVisor && saved.BookmarkEffectFor(neighbor) == GroupEffect.Snowfall &&
-                    saved.EffectFor(book.GroupKey) == GroupEffect.FallingLeaves && pages.Current == "a/1",
+                    saved.EffectFor(book.GroupKey) == GroupEffect.FallingLeaves && pages.Current == "a/1" &&
+                    saved.BookmarkPatternFor(book) == GroupPattern.Checks && saved.BookmarkPatternFor(neighbor) == GroupPattern.None &&
+                    saved.PatternFor(book.GroupKey) == GroupPattern.None,
                     "The bookmark effect failed to round-trip independently of its tab group and neighboring bookmark notebook.");
                 var inside = Rectangle.Inflate(MenuFace(header, chrome.Dpi), -30, -4);
                 Check(!WaitForMotion(button.DropDown, inside, 200), "Reduced motion must keep bookmark art still.");

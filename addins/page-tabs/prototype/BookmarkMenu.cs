@@ -47,11 +47,12 @@ internal sealed class BookmarkLocation
     internal readonly string SectionName, SectionId;
     internal readonly Color SectionColor;
     internal readonly bool IsSectionGroup;
+    internal readonly bool RetainedAfterPageRemoval;
     internal readonly string[] AncestorIds;
     private static readonly string[] NoAncestors = new string[0];
 
     internal BookmarkLocation(BookmarkNotebook notebook, string name, Color color, string sectionId = null,
-        bool isSectionGroup = false, string[] ancestorIds = null)
+        bool isSectionGroup = false, string[] ancestorIds = null, bool retainedAfterPageRemoval = false)
     {
         Notebook = notebook;
         SectionName = String.IsNullOrWhiteSpace(name) ? null : name;
@@ -59,6 +60,12 @@ internal sealed class BookmarkLocation
         SectionId = sectionId ?? "";
         IsSectionGroup = isSectionGroup;
         AncestorIds = ancestorIds ?? NoAncestors;
+        RetainedAfterPageRemoval = retainedAfterPageRemoval;
+    }
+    internal BookmarkLocation RetainEmptySection()
+    {
+        return RetainedAfterPageRemoval ? this :
+            new BookmarkLocation(Notebook, SectionName, SectionColor, SectionId, IsSectionGroup, AncestorIds, true);
     }
     internal bool SameAs(BookmarkLocation other)
     {
@@ -82,7 +89,8 @@ internal sealed class BookmarkLocation
         return notebook == null ? null : new BookmarkLocation(notebook, section == null ? null : (string)section.Attribute("name"),
             section == null ? Color.Empty : BookmarkNotebook.ReadColor((string)section.Attribute("color")),
             section == null ? null : (string)section.Attribute("id"), section != null && (bool?)section.Attribute("group") == true,
-            section == null ? null : section.Elements("ancestor").Select(a => (string)a.Attribute("id")).Where(id => !String.IsNullOrEmpty(id)).ToArray());
+            section == null ? null : section.Elements("ancestor").Select(a => (string)a.Attribute("id")).Where(id => !String.IsNullOrEmpty(id)).ToArray(),
+            (bool?)page.Attribute("retainedAfterPageRemoval") == true);
     }
     internal static Dictionary<string, BookmarkLocation> IndexSections(XElement hierarchy, bool includeGroups = false)
     {
@@ -237,7 +245,7 @@ internal sealed class BookmarkHeader : BookmarkScopeItem
         {
             g.FillPath(body, interior);
             g.SetClip(interior, CombineMode.Intersect);
-            PaintBookmarkEffect(g, face, palette.Dpi);
+            PaintGroupDecorations(g, face, palette.Dpi, fill);
         }
         g.Restore(saved);
         int notebookLeft = face.Left + (HasScopedPicker ? HostChrome.Px(22, palette.Dpi) : 0);

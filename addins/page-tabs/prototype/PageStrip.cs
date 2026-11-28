@@ -326,13 +326,13 @@ internal sealed partial class PageStrip : ToolStrip
     private readonly ToolStripMenuItem enableThemes = new ToolStripMenuItem("Enable themes");
     private readonly ToolStripMenuItem showLabels = new ToolStripMenuItem("Show notebook labels");
     private readonly ToolStripMenuItem groupTabs = new ToolStripMenuItem("Group tabs by notebook");
-    private readonly ToolStripMenuItem gradient = new ToolStripMenuItem("Blend combined group colors");
     private readonly ToolStripSeparator bookmarkDivider = new ToolStripSeparator();
     private readonly ContextMenuStrip groupMenu = new ContextMenuStrip();
     private readonly Dictionary<GroupEffect, GroupAnimation> animations = Enum.GetValues(typeof(GroupEffect)).Cast<GroupEffect>()
         .Where(effect => effect != GroupEffect.None).ToDictionary(effect => effect, effect => new GroupAnimation(effect));
     private readonly Timer effectTimer = new Timer { Interval = 80 };
     private readonly List<NotebookTabLabel> animatedGroups = new List<NotebookTabLabel>();
+    private readonly List<NotebookTabLabel> displayedGroups = new List<NotebookTabLabel>();
     private bool allowAnimation;
     private readonly ToolTip notice = new ToolTip();
     private readonly TabActionInput stripActions, overflowActions;
@@ -463,10 +463,9 @@ internal sealed partial class PageStrip : ToolStrip
             choice.Click += delegate { Perform(delegate { ChangeOption(choice); }); };
             themeSettings.DropDownItems.Add(choice);
         }
-        themeSettings.DropDownItems.AddRange(new ToolStripItem[] { new ToolStripSeparator(), gradient });
         layoutSettings.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels });
         options.DropDownOpening += delegate { openHomeAfterPicking = false; Perform(delegate { ApplyState(this.store.Read()); }); };
-        foreach (var item in new[] { groupTabs, showLabels, enableThemes, gradient })
+        foreach (var item in new[] { groupTabs, showLabels, enableThemes })
         {
             var setting = item;
             setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
@@ -950,9 +949,11 @@ internal sealed partial class PageStrip : ToolStrip
         label.Palette = appearance;
         GroupAnimation effect;
         animations.TryGetValue(highContrast || state == null ? GroupEffect.None : state.EffectFor(label.GroupKey), out effect);
-        if (label.Animation != effect)
+        var pattern = highContrast || state == null ? GroupPattern.None : state.PatternFor(label.GroupKey);
+        if (label.Animation != effect || label.Pattern != pattern)
         {
             label.Animation = effect;
+            label.Pattern = pattern;
             label.Invalidate(true);
             Invalidate();
         }
@@ -975,7 +976,7 @@ internal sealed partial class PageStrip : ToolStrip
                 return cover.IsEmpty ? appearance.Surface : cover;
             }).ToArray();
             label.BandInks = label.BandColors == null ? null : label.BandColors.Select(appearance.NotebookInk).ToArray();
-            label.Gradient = state.GradientGroupColors;
+            label.Gradient = state.GradientFor(label.GroupKey);
             label.Invalidate(true);
             Invalidate();
         }
@@ -1004,8 +1005,6 @@ internal sealed partial class PageStrip : ToolStrip
         overflowBookmarks.Available = !bookmarks.Available;
         showLabels.Enabled = state.GroupByNotebook;
         showLabels.Checked = WantsCaptionRow;
-        gradient.Checked = state.GradientGroupColors;
-        gradient.Enabled = ShowGroupColors;
         enableThemes.Checked = state.ThemesEnabled;
         var choices = themeSettings.DropDownItems.OfType<ToolStripMenuItem>().Where(item => item.Tag is MoreTabsTheme);
         foreach (var option in choices)
@@ -1017,7 +1016,6 @@ internal sealed partial class PageStrip : ToolStrip
         chooseSection.Text = "New note location (" + (state.NewNoteSectionName ?? "Quick Notes").Replace("&", "&&") + ")";
         chooseHome.Text = "Home page (" + (state.HomePage == null ? "Choose a page" : state.HomePage.Caption.Replace("&", "&&")) + ")";
         string appearanceSummary = state.ThemesEnabled ? ThemeTitle(state.Theme) : "Themes off";
-        if (ShowGroupColors) appearanceSummary += state.GradientGroupColors ? " · Gradients on" : " · Gradients off";
         themeSettings.SetSummary(highContrast ? "Windows high contrast" : appearanceSummary);
         layoutSettings.SetSummary(state.GroupByNotebook ? (WantsCaptionRow ? "By notebook · Labels on" : "By notebook · Labels off") : "Notebook grouping off");
         var tools = toolVisibility.DropDownItems.OfType<ToolStripMenuItem>();
@@ -1077,8 +1075,7 @@ internal sealed partial class PageStrip : ToolStrip
                 }
                 if (item == enableThemes) { s.ThemesEnabled = enable; return true; }
                 if (item != groupTabs && !s.GroupByNotebook) return false;
-                if (item == gradient) s.GradientGroupColors = enable;
-                else if (item == showLabels) s.ShowNotebookLabels = enable;
+                if (item == showLabels) s.ShowNotebookLabels = enable;
                 else if (item == groupTabs) s.GroupByNotebook = enable;
                 else return false;
                 return true;
@@ -1344,7 +1341,8 @@ internal sealed partial class PageStrip : ToolStrip
             button.AccessibleName = page.Caption;
             if (appearance.UsesCustomColors && button.SectionName != (page.Location == null ? null : page.Location.SectionName))
                 button.Invalidate();
-            button.SetPage(slot, IsBookmarked(page));
+            var bookmark = state.Bookmarks.Find(page.Matches);
+            button.SetPage(slot, bookmark != null, bookmark == null ? GroupPattern.None : bookmark.BookmarkPattern);
         }
         int position = Items.IndexOf(bookmarkDivider) + 1;
         var used = new HashSet<string>();
@@ -1393,8 +1391,9 @@ internal sealed partial class PageStrip : ToolStrip
                     if (label.ListButton == null)
                     {
                         label.ListButton = new GroupListButton { Tag = label };
-                        ((PageActionMenu)label.ListButton.DropDown).ConfigureTabGroupEffect(
-                            () => state.EffectFor(label.GroupKey), () => allowAnimation && !highContrast);
+                        ((PageActionMenu)label.ListButton.DropDown).ConfigureTabGroupStyles(
+                            () => state.EffectFor(label.GroupKey), () => state.PatternFor(label.GroupKey),
+                            () => allowAnimation && !highContrast);
                         label.ListButton.DropDownOpening += delegate { Perform(delegate { BuildGroupMenu(label); }); };
                         label.ListButton.DropDownClosed += delegate { FinishSingleTabMenu(label); };
                     }
@@ -1512,19 +1511,22 @@ internal sealed partial class PageStrip : ToolStrip
         }
         // The caption and the tab strip have separate windows. Continue each visible
         // caption's fill across the tab row before WinForms paints the individual tabs.
-        foreach (var label in Host.Captions.Controls.OfType<NotebookTabLabel>())
+        foreach (var label in displayedGroups)
         {
-            if (!label.Visible) continue;
-            var band = new Rectangle(label.Left, 0, label.Width, Height);
-            if (!label.GroupFill.IsEmpty)
-                using (var fill = new SolidBrush(label.GroupFill)) e.Graphics.FillRectangle(fill, band);
-            if (label.BandColors != null)
+            var bounds = label.EffectBounds;
+            var band = new Rectangle(0, 0, bounds.Width, Height);
+            var saved = e.Graphics.Save();
+            e.Graphics.TranslateTransform(bounds.Left, 0);
+            if (label.Visible)
             {
-                var saved = e.Graphics.Save();
-                e.Graphics.TranslateTransform(label.Left, 0);
+                if (!label.GroupFill.IsEmpty)
+                    using (var fill = new SolidBrush(label.GroupFill)) e.Graphics.FillRectangle(fill, band);
                 label.PaintSegments(e.Graphics, 0, Height);
-                e.Graphics.Restore(saved);
+                label.PaintPattern(e.Graphics, band, new Point(0, bounds.Top));
             }
+            else if (!highContrast)
+                GroupPatternArt.Paint(e.Graphics, band, new Point(0, bounds.Top), label.Dpi, label.Pattern, appearance.Surface);
+            e.Graphics.Restore(saved);
         }
         // Keep effects on the background, including the gaps between tabs when captions are hidden.
         foreach (var group in animatedGroups)
@@ -1558,6 +1560,8 @@ internal sealed partial class PageStrip : ToolStrip
         // Use the final main-row item bounds. Overflow pages and notebook names consume no caption width.
         var visible = Items.OfType<PageTabButton>().Where(t => t.Available && t.Placement == ToolStripItemPlacement.Main).ToLookup(t => t.Group);
         animatedGroups.Clear();
+        displayedGroups.Clear();
+        displayedGroups.Add(toolsLabel);
         int toolsCaptionHeight = WantsCaptionRow ? Host.Captions.Height : 0;
         toolsLabel.EffectBounds = new Rectangle(toolsLabel.Left, AtBottom ? -toolsCaptionHeight : 0,
             toolsLabel.Width, Height + toolsCaptionHeight);
@@ -1569,6 +1573,7 @@ internal sealed partial class PageStrip : ToolStrip
             var first = tabs.FirstOrDefault();
             if (label.Buttons != null && (first == null || !WantsCaptionRow)) label.Buttons.Hide();
             if (first == null) { label.Hide(); continue; }
+            displayedGroups.Add(label);
             int pad = GroupEndPadding(label);
             int captionHeight = WantsCaptionRow ? Host.Captions.Height : 0;
             int buttonSpace = GroupButtonSpace(label);
@@ -1781,7 +1786,7 @@ internal sealed partial class PageStrip : ToolStrip
                         MoreTabs.HideDropDown();
                         break;
                     }
-                    row.SetPage(saved, source.Bookmarked);
+                    row.SetPage(saved, source.Bookmarked, source.BookmarkPattern);
                 }
             }
         }
@@ -1868,13 +1873,13 @@ internal sealed partial class PageStrip : ToolStrip
     {
         var tab = (SavedTab)button.Tag;
         bool current = tab.Key == activeKey;
-        bool bookmarked = IsBookmarked(tab.Page);
+        bool bookmarked = button.Bookmarked;
         var row = new PageMenuRow(tab.Page, tab.Page.Location, button.GroupSectionColor, current, current ? selectedTabFont : tabFont,
             captionFont, appearance.Dpi, AtBottom,
             () => Perform(delegate { EditListedTab(label, tab, () => CloseTab(tab)); }),
             () => Perform(delegate { EditListedTab(label, tab, () => SetTabPinned(tab, !tab.Pinned)); }),
             () => Perform(delegate { EditListedTab(label, tab, () => SetTabBookmarked(tab, !bookmarked)); }))
-            { Tag = tab.Key, Pinned = tab.Pinned, Bookmarked = bookmarked };
+            { Tag = tab.Key, Pinned = tab.Pinned, Bookmarked = bookmarked, BookmarkPattern = button.BookmarkPattern };
         row.Click += delegate { Perform(delegate {
             ApplyState(store.Read());
             var selected = state.Tabs.Find(t => t.Key == tab.Key);
@@ -1946,7 +1951,7 @@ internal sealed partial class PageStrip : ToolStrip
                     AccessibleName = saved.Page.Caption, ToolTipText = saved.Page.Caption,
                     DisplayStyle = ToolStripItemDisplayStyle.Text, Padding = source.Padding, Margin = Padding.Empty
                 };
-                row.SetPage(saved, source.Bookmarked);
+                row.SetPage(saved, source.Bookmarked, source.BookmarkPattern);
                 row.Click += delegate {
                     MoreTabs.HideDropDown();
                     Perform(delegate {
@@ -1971,19 +1976,24 @@ internal sealed partial class PageStrip : ToolStrip
             popup.MaximumSize = new Size(popup.MinimumSize.Width + popup.Padding.Horizontal, 0);
         }
     }
-    private ToolStripMenuItem EffectMenu(string key)
+    private ToolStripMenuItem PatternMenu(GroupPattern selected, Func<WorkingSet, GroupPattern, bool> apply, bool bookmark = false)
     {
-        return EffectMenu(state.EffectFor(key), (s, effect) => s.SetGroupEffect(key, effect));
+        return StyleMenu("Patterns", selected, GroupPatternArt.DisplayName, apply, bookmark);
     }
     private ToolStripMenuItem EffectMenu(GroupEffect selected, Func<WorkingSet, GroupEffect, bool> apply, bool bookmark = false)
     {
-        var menu = new ToolStripMenuItem("Apply effect");
-        if (bookmark) menu.DropDown = new BookmarkEffectChoices();
+        return StyleMenu("Effects", selected, GroupAnimation.DisplayName, apply, bookmark);
+    }
+    private ToolStripMenuItem StyleMenu<T>(string title, T selected, Func<T, string> displayName,
+        Func<WorkingSet, T, bool> apply, bool bookmark) where T : struct
+    {
+        var menu = new ToolStripMenuItem(title);
+        if (bookmark) menu.DropDown = new BookmarkStyleChoices();
         menu.DropDown.Renderer = appearance;
-        foreach (GroupEffect effect in Enum.GetValues(typeof(GroupEffect)))
+        foreach (T option in Enum.GetValues(typeof(T)))
         {
-            var choice = new ToolStripMenuItem(GroupAnimation.DisplayName(effect)) { Checked = selected == effect };
-            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => apply(s, effect))); }); };
+            var choice = new ToolStripMenuItem(displayName(option)) { Checked = EqualityComparer<T>.Default.Equals(selected, option) };
+            choice.Click += delegate { Perform(delegate { ApplyState(store.Change(s => apply(s, option))); }); };
             menu.DropDownItems.Add(choice);
         }
         return menu;
@@ -1997,8 +2007,6 @@ internal sealed partial class PageStrip : ToolStrip
         }));
         RefreshActive();
     }
-    private bool IsBookmarked(SavedPage page) { return state.IsBookmarked(page); }
-
     private void SetTabBookmarked(SavedTab tab, bool bookmarked)
     {
         // Another window can close this tab or navigate its slot between pressing
@@ -2049,7 +2057,7 @@ internal sealed partial class PageStrip : ToolStrip
         if (groupedMenu != null)
         {
             BookmarkScopeItem.ArrangeNotebookGroups(menu.Items);
-            groupedMenu.UpdateGroupEffectViewport();
+            groupedMenu.UpdateGroupViewport();
         }
         int screenWidth = Screen.FromControl(this).WorkingArea.Width;
         var rows = menu.Items.OfType<PageMenuRow>().ToArray();

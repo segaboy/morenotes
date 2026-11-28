@@ -10,9 +10,10 @@ internal sealed partial class PageStrip
     private void ConfigureBookmarksMenu(ToolStripDropDownItem button)
     {
         var menu = (PageActionMenu)button.DropDown;
-        menu.ConfigureBookmarkEffects(book => state.BookmarkEffectFor(book),
-            book => EffectMenu(state.BookmarkEffectFor(book), (s, effect) => s.SetBookmarkEffect(book, effect), true),
-            () => allowAnimation && !highContrast);
+        menu.ConfigureBookmarkStyles(book => state.BookmarkEffectFor(book), book => state.BookmarkPatternFor(book), (items, book) => {
+            items.Add(PatternMenu(state.BookmarkPatternFor(book), (s, pattern) => s.SetBookmarkPattern(book, pattern), true));
+            items.Add(EffectMenu(state.BookmarkEffectFor(book), (s, effect) => s.SetBookmarkEffect(book, effect), true));
+        }, () => allowAnimation && !highContrast);
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
         menu.ShowItemToolTips = true;
         var plus = new BookmarkNewTab();
@@ -38,7 +39,7 @@ internal sealed partial class PageStrip
             BeginInvoke((Action)delegate {
                 if (!item.IsDisposed) item.Dispose();
                 if (menu.IsDisposed || !menu.Visible || menu.OpenBookmarkPicker != null ||
-                    menu.BookmarkEffectPopup.Visible) return;
+                    menu.BookmarkContextMenu.Visible) return;
                 var items = menu.Items;
                 if (!items.Cast<ToolStripItem>().Any(i => i.Selected))
                     items[Math.Min(index, items.Count - 1)].Select();
@@ -162,11 +163,13 @@ internal sealed partial class PageStrip
                 if (!pagesById.TryGetValue(page.Id, out row) || !SameBookmarkRow(row, page, current))
                     row = CreateBookmarkRow(button, page, page.Location, book, current);
                 row.Pinned = state.Tabs.Any(tab => tab.Pinned && page.Matches(tab.Page));
+                row.BookmarkPattern = page.BookmarkPattern;
                 desired.Add(row);
             }
             foreach (var section in state.BookmarkedSections.Where(s => state.SameBookmarkNotebook(s.Notebook, book)))
                 if (!bookPages.Any(page => state.SameBookmarkSection(page.Location, section)))
                     desired.Add(emptySections.FirstOrDefault(r => section.SameAs((BookmarkLocation)r.Tag) &&
+                        section.RetainedAfterPageRemoval == ((BookmarkLocation)r.Tag).RetainedAfterPageRemoval &&
                         r.Font == tabFont && r.AtBottom == AtBottom) ?? CreateBookmarkRow(button, null, section, book, false));
         }
         var keep = new HashSet<ToolStripItem>(desired);
@@ -218,7 +221,11 @@ internal sealed partial class PageStrip
                 (section.SectionId.Length != 0 || !s.Bookmarks.Any(p => s.SameBookmarkSection(p.Location, section))) &&
                 s.SetBookmarked(section, false))); });
         row.EnableSectionActions(removeSection);
-        if (page != null) row.Click += delegate { Perform(delegate { button.HideDropDown(); OpenSaved(page); }); };
+        if (page != null)
+        {
+            row.CreatePatternMenu = () => PatternMenu(row.BookmarkPattern, (s, pattern) => s.SetBookmarkPattern(page, pattern), true);
+            row.Click += delegate { Perform(delegate { button.HideDropDown(); OpenSaved(page); }); };
+        }
         // An unknown section is still a scoped picker. Do not broaden it to the whole notebook.
         AttachBookmarkPicker(button, row, book, section ?? new BookmarkLocation(book, null, Color.Empty));
         return row;

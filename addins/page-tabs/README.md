@@ -57,9 +57,11 @@ Click the **M** in **Tools** to open **Bookmarks**. If you’ve hidden that butt
 
 Click the star beside a notebook, section group, section, or page to toggle its bookmark. The Bookmarks menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
 
-Bookmarking a page saves its section and notebook too. Remove the last page bookmark in a section and the section stays, with its colored label beside a blank page area. Remove the last section and the notebook stays as a rounded pill. When the notebook has bookmarks, its first row sits flush against the heading, and the last row completes the rounded outline.
+Bookmarking a page saves its section and notebook too. When you remove the last page bookmark in a section, the section stays and a shrug appears beside its colored label. A section you bookmark on its own starts with a blank page area. Remove the last section and the notebook stays as a rounded pill. When the notebook has bookmarks, its first row sits flush against the heading, and the last row completes the rounded outline.
 
-To animate a notebook in Bookmarks, right-click its heading and choose **Apply effect**. The animation runs across the notebook heading and its section labels as one continuous scene. MoreTabs remembers this choice separately from the effect on the notebook's tab group. Choose **None** to turn off the bookmark effect. Turning off Windows animations gives you a still frame, and high contrast hides the artwork.
+Right-click a notebook heading and choose **Patterns** or **Effects**. The pattern and animation share one canvas across the heading and its section labels, with the pattern behind the animation. MoreTabs remembers these choices separately from the notebook's tab group. Choose **None** in either menu to clear that layer. Turning off Windows animations gives you a still frame, and high contrast hides the artwork.
+
+To give a single bookmarked page a pattern, right-click the page title area and choose **Patterns**. The pattern also appears on that page's open tab, including when you reopen it. Its shade follows the tab face as it changes from inactive to active, leaving the section stripe and title legible.
 
 | Control | What it does |
 | --- | --- |
@@ -98,12 +100,14 @@ Click the gear in **Tools**. Each category shows a summary of your current setti
 
 | Category | What you can change |
 | --- | --- |
-| **Appearance** | Choose a theme and control whether colors blend across a combined notebook group. |
+| **Appearance** | Choose a theme or turn themes off. |
 | **Tab layout** | Group tabs by notebook and show or hide the group labels. |
 | **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. The Settings gear stays visible in Tools. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
 
-![The MoreTabs gear menu showing all four categories and their current settings, with Appearance open to the themes and gradient option](media/settings-menu.png)
+![An earlier version of the settings menu with the four categories and Appearance expanded.](media/settings-menu.png)
+
+The gradient control shown in this earlier screenshot now lives in each combined group's right-click menu.
 
 #### Home and new notes
 
@@ -117,7 +121,7 @@ Choose **Page destinations → Home page** to pick a page from any open notebook
 
 #### Tab layout and appearance
 
-Grouping and notebook labels start enabled. Blending is available when themes, grouping, and labels are on and Windows is showing group colors.
+Grouping and notebook labels start enabled. When themes and labels are on, each combined group's color band shows its saved blend setting. With labels hidden, the collapsed tab list still offers the group's appearance commands.
 
 | Option | When turned off |
 | --- | --- |
@@ -133,7 +137,7 @@ Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the d
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
-To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then right-click the group name and choose **Apply effect → RoboCop Visor**. A red optical scan sweeps across the exposed group background, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
+To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then right-click the group name and choose **Effects → RoboCop Visor**. A red optical scan sweeps across the exposed group background, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
 
 ![The RoboCop theme on two groups, with a magnified view of the moving visor effect on Metro Archive.](media/robocop-visor-demo.gif)
 
@@ -144,6 +148,10 @@ To pair the theme with a moving visor, choose **Tools gear → Appearance → Ro
 **Christmas** uses evergreen, cranberry, candlelight gold, and ice blue. A star-topped tree marks the active page. A snowy village with lit windows appears to its right when there is room beyond the tabs.
 
 ![Christmas in dark and light appearances, with a tree on the active tab and a snowy village at the end of the strip](christmas-appearance.png)
+
+**Racecar** gives Tools a graphite band and Pinned a racing-red band. A checkered flag marks the active tab. When there is space beyond the tabs, a red open-wheel car appears at the finish line.
+
+![Racecar in dark and light appearances, with a checkered flag on the active Grid tab and a red car crossing the finish line](racecar-appearance.png)
 
 On light Office surfaces, including the Colorful and White themes, inactive page tabs have white faces and section-colored stripes. Hovering adds a light tint. The active tab has a stronger fill in its section color. Dark appearances keep their darker tab faces, and Windows high contrast uses system colors.
 
@@ -163,7 +171,11 @@ Click the outlined pushpin at the left of a notebook group to pin the entire gro
 
 Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing tab or opens a new tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a new Workshop page tab goes straight into that combined group. With notebook grouping off, a new tab joins the unpinned tabs.
 
-Right-click the group name or its exposed band and choose **Apply effect**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
+Right-click the group name or its exposed band to open **Patterns** and **Effects**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. Each menu marks the current choice. Choose **None** to clear that layer. When labels are hidden, a collapsed group's tab list also offers these commands.
+
+**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. A pattern spans the whole group behind its labels and effects. On a combined band the pattern takes a lighter or darker shade of each notebook color for contrast. Its colors blend at the same boundaries as the band.
+
+![Waves cross the narrow seam between the green Garden studio and purple Workshop bands. The active Floor plan tab has its own gold check pattern, shown in light and dark appearances.](media/patterned-group.png)
 
 **Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.
 
@@ -173,7 +185,7 @@ Right-click the group name or its exposed band and choose **Apply effect**. This
 
 ![Translucent flames moving behind the two Open Studio tabs beside a Workshop group with its normal colors](media/group-flames.gif)
 
-Effects start off and are saved per group. The animation shows behind the group name and in the gaps around tabs. Page tabs, the collapsed tab-list button, and the group toolbox have opaque faces above it. When you combine groups, the group you drop onto keeps its effect. If it has none, it picks up the dragged group's effect. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still pattern. High contrast hides the effects.
+Patterns and effects start off and are saved per group. The artwork shows behind the group name and in the gaps around tabs. Page tabs, the collapsed tab-list button, and the group toolbox have opaque faces above it. When you combine groups, the destination keeps its pattern and effect. For either layer it has left off, it takes the dragged group's choice. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still frame. High contrast hides patterns and effects.
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 
@@ -181,7 +193,7 @@ When a notebook group, a combined group, or **Pinned** contains two or more tabs
 
 ![Atlas expanded with the collapse arrow before the pin and star on Trail plan, then collapsed with the expand arrow beside the list. Packing list keeps its filled bookmark star in both views.](media/tab-group-arrows.png)
 
-Click the list icon to choose a page. Its button uses a darker shade of the group color, taken from the rightmost notebook in a combined group. As in Bookmarks, each notebook heading and its rows form a single pill. Titles line up on the left, and section names share a colored column on the right. The list inherits the tab group's effect. In a combined group, one animation spans the notebook headings and section labels across the full list.
+Click the list icon to choose a page. Its button uses a darker shade of the group color, taken from the rightmost notebook in a combined group. As in Bookmarks, each notebook heading and its rows form a single pill. Titles line up on the left, and section names share a colored column on the right. The list inherits the tab group's pattern and effect. Both span the notebook headings and section labels across the full list, including when several notebooks share the group.
 
 A checkmark and bold title identify the current page. Picking a page makes it the visible tab and keeps the group collapsed. MoreTabs remembers that selection when you switch groups or restart.
 
@@ -193,7 +205,11 @@ Up to two previews sit between the visible page and the list icon, tucked behind
 
 ![Two narrow tab previews and the list icon behind the visible page, with the notebook name aligned left, center, and right](media/collapsed-alignment.png)
 
-To combine notebook groups, drag one notebook's **label**. The standard pointer changes to the move cursor when the drag starts. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it. By default the band blends the colors where neighboring notebooks meet. Turn off **Appearance → Blend combined group colors** for solid segments. A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
+To combine notebook groups, drag one notebook's **label**. The standard pointer changes to the move cursor when the drag starts. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it.
+
+By default, neighboring notebook colors blend over a narrow seam, four pixels on either side at 100% scaling. Adding tabs or widening the window keeps that distance fixed. To switch one group's band and pattern to solid color segments, right-click its colored area and clear **Blend combined group colors**. Existing groups keep the blend setting from earlier versions.
+
+A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 
 To take one notebook out of a combined group, click the small tab with an outward arrow beside its name on the strip or in the tab list. Its open tabs move together, and the current page stays active. If you separate one of three open notebooks, the other two stay combined. When only one notebook has tabs in the group, the arrow disappears from both its label and its list heading.
 

@@ -57,7 +57,7 @@ internal static class SavedSessionTests
         Directory.CreateDirectory(directory);
         try
         {
-            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins", "close-group" })
+            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "racecar-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins", "close-group" })
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath, "sessiontest " + run.ToString("D") + " " + phase) {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
@@ -580,6 +580,11 @@ internal static class SavedSessionTests
                 case "christmas-restart":
                     Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Christmas && strip.TabCount == 0,
                         "The Christmas theme did not survive a restart.");
+                    PrototypeTests.Option(strip, "Appearance", "Racecar").PerformClick();
+                    break;
+                case "racecar-restart":
+                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Racecar && strip.TabCount == 0,
+                        "The Racecar theme did not survive a restart.");
                     break;
                 default: throw new ArgumentException("Unknown session fixture phase.");
             }

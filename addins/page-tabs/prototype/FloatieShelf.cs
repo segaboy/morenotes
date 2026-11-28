@@ -40,6 +40,7 @@ internal sealed class FloatiePageButton : Button
         // ButtonBase is opaque by default. Let WinForms paint the parent caption
         // (including its current effect frame) behind the outline of the page.
         SetStyle(ControlStyles.Opaque, false);
+        SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Color.Transparent;
         TabStop = false;
@@ -110,6 +111,7 @@ internal sealed class FloatieShelf : IDisposable
     internal readonly ToolStripMenuItem Menu = new ToolStripMenuItem("Floaties") { Overflow = ToolStripItemOverflow.Always };
     private readonly ToolStripMenuItem add = new ToolStripMenuItem("Add Floatie");
     private readonly List<FloatiePageButton> icons = new List<FloatiePageButton>();
+    private readonly ContextMenuStrip iconMenu = new ContextMenuStrip();
     private readonly ContextMenuStrip moreMenu = new ContextMenuStrip();
     private FloatiePageButton more;
     private readonly FloatieTitleTip notice = new FloatieTitleTip();
@@ -126,6 +128,18 @@ internal sealed class FloatieShelf : IDisposable
         this.open = open;
         this.remove = remove;
         this.changeIcon = changeIcon;
+        // Removing the last Floatie disposes its button while the command is
+        // still being dispatched. The shelf owns the menu across button changes.
+        SavedPage target = null;
+        var reset = AddIconCommands(iconMenu.Items, () => target);
+        iconMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
+            var icon = iconMenu.SourceControl as FloatiePageButton;
+            target = icon == null ? null : icon.Tag as SavedPage;
+            if (target == null) { e.Cancel = true; return; }
+            reset.Enabled = target.FloatieEmoji != null;
+            notice.HideTitle(icon);
+        };
+        iconMenu.Items.Add("Remove Floatie", null, delegate { if (target != null) remove(target); });
         Menu.DropDown.ShowItemToolTips = moreMenu.ShowItemToolTips = true;
         Picker = new FloatiePicker(pages, keep, showStickyPicker);
         FloatiePicker.AttachSources(add, pages, keep, showStickyPicker);
@@ -138,16 +152,14 @@ internal sealed class FloatieShelf : IDisposable
 
     internal void Style(TabRenderer palette, Font font)
     {
-        moreMenu.Renderer = Menu.DropDown.Renderer = palette;
+        iconMenu.Renderer = moreMenu.Renderer = Menu.DropDown.Renderer = palette;
         Picker.DropDown.Renderer = add.DropDown.Renderer = palette.NotebookMenu;
-        if (font != null) moreMenu.Font = Picker.DropDown.Font = Menu.DropDown.Font = add.DropDown.Font = font;
+        if (font != null) iconMenu.Font = moreMenu.Font = Picker.DropDown.Font = Menu.DropDown.Font = add.DropDown.Font = font;
         if (more != null) { more.Palette = palette; more.Invalidate(); }
         foreach (var icon in icons)
         {
             icon.Palette = palette;
             icon.Invalidate();
-            icon.ContextMenuStrip.Renderer = palette;
-            icon.ContextMenuStrip.Font = moreMenu.Font;
         }
     }
 
@@ -164,17 +176,7 @@ internal sealed class FloatieShelf : IDisposable
         {
             if (i == icons.Count)
             {
-                var removeMenu = new ContextMenuStrip { Renderer = moreMenu.Renderer, Font = moreMenu.Font };
-                var icon = new FloatiePageButton { ContextMenuStrip = removeMenu, Palette = moreMenu.Renderer as TabRenderer };
-                SavedPage target = null;
-                var reset = AddIconCommands(removeMenu.Items, () => target);
-                removeMenu.Opening += delegate {
-                    target = icon.Tag as SavedPage;
-                    reset.Enabled = target != null && target.FloatieEmoji != null;
-                    notice.Hide(icon);
-                };
-                removeMenu.Items.Add("Remove Floatie", null, delegate { if (target != null) remove(target); });
-                icon.Disposed += delegate { removeMenu.Dispose(); };
+                var icon = new FloatiePageButton { ContextMenuStrip = iconMenu, Palette = moreMenu.Renderer as TabRenderer };
                 icon.Click += delegate {
                     var page = (SavedPage)icon.Tag;
                     // Another editor may insert or remove references while this preview is open.
@@ -191,7 +193,7 @@ internal sealed class FloatieShelf : IDisposable
             {
                 icons[i].Tag = pages[i];
                 icons[i].Invalidate();
-                notice.Refresh(icons[i]);
+                notice.RefreshTitle(icons[i]);
             }
             icons[i].AccessibleName = "Show Floatie: " + pages[i].BookmarkTitle;
         }
@@ -212,12 +214,12 @@ internal sealed class FloatieShelf : IDisposable
     private void AttachHint(FloatiePageButton icon)
     {
         icon.MouseHover += delegate {
-            if (icon.ContextMenuStrip == null || !icon.ContextMenuStrip.Visible) notice.Show(icon);
+            if (icon.ContextMenuStrip == null || !icon.ContextMenuStrip.Visible) notice.ShowTitle(icon);
         };
-        icon.MouseLeave += delegate { notice.Hide(icon); };
-        icon.MouseDown += delegate { notice.Hide(icon); };
-        icon.VisibleChanged += delegate { if (!icon.Visible) notice.Hide(icon); };
-        icon.Disposed += delegate { notice.Hide(icon); };
+        icon.MouseLeave += delegate { notice.HideTitle(icon); };
+        icon.MouseDown += delegate { notice.HideTitle(icon); };
+        icon.VisibleChanged += delegate { if (!icon.Visible) notice.HideTitle(icon); };
+        icon.Disposed += delegate { notice.HideTitle(icon); };
     }
 
     private ToolStripMenuItem AddIconCommands(ToolStripItemCollection items, Func<SavedPage> target)
@@ -303,6 +305,7 @@ internal sealed class FloatieShelf : IDisposable
     public void Dispose()
     {
         notice.Dispose();
+        iconMenu.Dispose();
         moreMenu.Dispose();
     }
 }

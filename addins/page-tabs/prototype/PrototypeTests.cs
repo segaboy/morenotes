@@ -188,6 +188,7 @@ internal static class PrototypeTests
     }
     internal static void ControlledWindow()
     {
+        GroupPatternTests.Run();
         NavigationBackdropTests.Run();
         CheckVerticalTabs();
         CheckLiveResize(false);
@@ -627,7 +628,7 @@ internal static class PrototypeTests
         SendMessage(source.Handle, 0x007B, source.Handle, (IntPtr)((location.Y << 16) | (location.X & 0xffff)));
         var popup = source.ContextMenuStrip;
         Check(popup != null && popup.Visible && popup.SourceControl == source, "The group controls did not open their context menu.");
-        return popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+        return popup.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Effects");
     }
 
     internal static void CheckGroupMenuTargets(PageStrip strip, PageTabButton tab)
@@ -645,7 +646,7 @@ internal static class PrototypeTests
             if (point == band)
             {
                 Check(groupMenu.Visible && groupMenu.SourceControl == group &&
-                    groupMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Apply effect"), "The exposed band must open its group's effect menu.");
+                    groupMenu.Items.Cast<ToolStripItem>().Any(i => i.Text == "Effects"), "The exposed band must open its group's effect menu.");
                 groupMenu.Close();
             }
             else
@@ -841,7 +842,7 @@ internal static class PrototypeTests
                     "Hidden labels must release the button grid and keep the collapsed pages accessible.");
                 atlas.ListButton.ShowDropDown();
                 AppearanceTests.CheckPreviewPages(atlas);
-                var effectMenu = atlas.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Apply effect");
+                var effectMenu = atlas.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Effects");
                 effectMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
                 Check(atlas.Animation == null && store.Read().GroupEffects.Count == 2, "Hidden labels must still allow removing only this group's effect.");
                 atlas.ListButton.HideDropDown();
@@ -1031,12 +1032,19 @@ internal static class PrototypeTests
                 AppearanceTests.CheckCaptionArrows(combined);
                 ClickDisclosure(strip, combined);
             }
-            var blend = Option(strip, "Appearance", "Blend combined group colors");
+            Check(!Option(strip, "Appearance").DropDownItems.OfType<ToolStripMenuItem>().Any(i => i.Text == "Blend combined group colors"),
+                "A combined group's gradient should be controlled from its own color area.");
+            OpenGroupEffects(combined);
+            var blend = combined.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Blend combined group colors");
             Check(blend.Enabled && blend.Checked == !reopen, "The gradient default or saved preference was lost.");
-            CheckBandColors(combined, blend.Checked);
+            bool initialBlend = blend.Checked;
+            combined.ContextMenuStrip.Close();
+            CheckBandColors(combined, initialBlend);
             CheckCombinedDropColors(strip, combined, label("Personal"));
-            blend.PerformClick();
-            CheckBandColors(combined, blend.Checked);
+            OpenGroupEffects(combined);
+            combined.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Blend combined group colors").PerformClick();
+            combined.ContextMenuStrip.Close();
+            CheckBandColors(combined, !initialBlend);
             CheckCombinedDropColors(strip, combined, label("Personal"));
             Check(combined.Visible && combined.ListButton.Available && combined.ListButton.Bounds.Left == face(combined).Bounds.Right &&
                 combined.ListButton.Bounds.Right <= combined.Right && !strip.MoreTabs.Available &&
@@ -1132,6 +1140,10 @@ internal static class PrototypeTests
                 Check(restored.ListButton.Available && !restored.Visible && ((SavedTab)face(restored).Tag).Key != outside,
                     "Hiding labels on a combined group failed to keep the list accessible.");
                 restored.ListButton.ShowDropDown();
+                var fallbackStyles = restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
+                Check(fallbackStyles.Single(i => i.Text == "Blend combined group colors").Checked == store.Read().GradientFor(restored.GroupKey) &&
+                    fallbackStyles.Any(i => i.Text == "Patterns") && fallbackStyles.Any(i => i.Text == "Effects"),
+                    "With captions hidden the list must still offer this group's blend, pattern and effect settings.");
                 restored.ListButton.DropDownItems.OfType<ToolStripMenuItem>().Single(i => (string)i.Tag == "a/1").PerformClick();
                 restored.ListButton.HideDropDown();
                 strip.OpenSaved(store.Read().Tabs.First(t => t.Key == "a/1").Page, newTab: true);
@@ -1234,8 +1246,8 @@ internal static class PrototypeTests
                 "Widening the strip must restore both previews without changing the selected page.");
             var grouping = Option(strip, "Tab layout", "Group tabs by notebook");
             grouping.PerformClick();
-            Check(!blend.Enabled && !blend.Checked && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4,
-                "Turning grouping off should suspend the gradient control and expand every page.");
+            Check(!store.Read().GradientFor(combined.GroupKey) && strip.Items.OfType<PageTabButton>().Count(t => t.Available) == 4,
+                "Turning grouping off should preserve this combination's gradient preference and expand every page.");
             grouping.PerformClick();
             Check(label("Atlas / Workshop").ListButton.Available, "Re-enabling notebook groups lost the combination.");
             ClickDisclosure(strip, label("Atlas / Workshop"));
@@ -2006,10 +2018,11 @@ internal static class PrototypeTests
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
-    internal static void RightClickMenuItem(ToolStripItem item)
+    internal static void RightClickMenuItem(ToolStripItem item, Point? localPoint = null)
     {
         var menu = item.Owner;
-        int x = item.Bounds.Left + item.Width / 2, y = item.Bounds.Top + item.Height / 2;
+        var hit = localPoint ?? new Point(item.Width / 2, item.Height / 2);
+        int x = item.Bounds.Left + hit.X, y = item.Bounds.Top + hit.Y;
         Check(menu.GetItemAt(x, y) == item, "The mouse must hit the intended menu row.");
         var point = (IntPtr)((y << 16) | x);
         SendMessage(menu.Handle, 0x0200, IntPtr.Zero, point);
