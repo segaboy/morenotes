@@ -402,11 +402,12 @@ internal static class SavedSessionTests
         var store = new SessionStore(Path.Combine(DirectoryFor(run), "fixture.xml"));
         var source = new Pages { reopened = phase != "save" };
         source.Navigate(phase == "save" ? "a1" : "untracked");
-        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-16000, -16000) })
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(1000, 300) })
         using (var strip = new PageStrip(frame.Handle, source, delegate { }, e => { throw e; }, store))
         {
             frame.Show();
-            strip.Attach(new Rectangle(0, 0, 650, HostChrome.StripHeight(96)));
+            strip.Attach(new Rectangle(0, 0, frame.ClientSize.Width, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed();
             switch (phase)
             {
@@ -426,7 +427,10 @@ internal static class SavedSessionTests
                     store.Change(s => { s.HomePage = b; s.NewNoteSectionId = "section-b"; s.NewNoteSectionName = "B & C / Projects"; return true; });
                     strip.CloseTab(store.Read().Tabs.Single(t => t.Page.Matches(b)));
                     Check(strip.TabCount == 2 && source.Current == "b1", "Closing a tab navigated or changed the wrong tab.");
-                    PrototypeTests.ClickCaption(strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned));
+                    var pinnedCaption = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned);
+                    Check(pinnedCaption.Visible, "Pinned must be visible with an individually pinned tab.");
+                    PrototypeTests.ClickCaption(pinnedCaption);
+                    Check(store.Read().LabelAlignment == ContentAlignment.MiddleCenter, "The Pinned caption did not cycle alignment.");
                     PrototypeTests.Option(strip, "Tab layout", "Group tabs by notebook").PerformClick();
                     PrototypeTests.Option(strip, "Appearance", "Fall").PerformClick();
                     PrototypeTests.Option(strip, "Toolbar buttons", "Forward").PerformClick();
@@ -435,7 +439,8 @@ internal static class SavedSessionTests
                     var stored = store.Read();
                     Check(stored.LabelAlignment == ContentAlignment.MiddleCenter &&
                         strip.Host.Captions.Controls.OfType<NotebookTabLabel>().All(l => l.TextAlign == ContentAlignment.MiddleCenter),
-                        "Restarting MoreTabs must restore the shared label alignment.");
+                        "Restarting MoreTabs must restore the shared label alignment. Saved " + stored.LabelAlignment + ", labels " +
+                        String.Join(", ", strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Select(l => l.Text + "=" + l.TextAlign)));
                     Check(stored.HiddenTools.SetEquals(new[] { "Forward" }) &&
                         strip.Items.OfType<ToolButton>().All(t => t.Available == (t.Name != "Forward")),
                         "A fresh process did not restore individual tool visibility.");
@@ -451,7 +456,7 @@ internal static class SavedSessionTests
                     var themeSummary = ((TabRenderer)strip.Renderer).HighContrast ? "Windows high contrast" : "Fall";
                     Check(PrototypeTests.Option(strip, "Appearance").AccessibleDescription == themeSummary &&
                         PrototypeTests.Option(strip, "Tab layout").AccessibleDescription == "Notebook grouping off" &&
-                        PrototypeTests.Option(strip, "Toolbar buttons").AccessibleDescription == "4 of 5 visible" &&
+                        PrototypeTests.Option(strip, "Toolbar buttons").AccessibleDescription == "5 of 6 visible" &&
                         PrototypeTests.Option(strip, "Page destinations").AccessibleDescription == "Home set · Custom section",
                         "The four category summaries must reflect the settings from the prior process.");
                     var pinned = strip.Items.OfType<PageTabButton>().First();
@@ -471,22 +476,31 @@ internal static class SavedSessionTests
                     var offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
                     Check(offlineRow.SectionName == "Projects" && offlineRow.SectionColor.ToArgb() == Color.Indigo.ToArgb(),
                         "The closed notebook lost its saved section name or color.");
-                    PrototypeTests.ClickMenuItem(offline, MouseButtons.Right);
+                    PrototypeTests.RightClickMenuItem(offline);
                     Check(dropdown.DropDown.Visible && !offline.HasDropDownItems, "A notebook heading offered page actions.");
-                    PrototypeTests.ClickMenuItem(offlineRow, MouseButtons.Right);
-                    Check(offlineRow.DropDown.Visible && offlineRow.DropDownItems.Count == 1 && offlineRow.DropDownItems[0].Text == "Remove bookmark" &&
-                        source.Current == "untracked" && store.Read().Bookmarks.Count == 1, "Right-click must offer removal without activating the bookmark.");
-                    offlineRow.HideDropDown();
-                    Check(dropdown.DropDown.Visible && !offlineRow.HasDropDownItems && store.Read().Bookmarks.Count == 1,
-                        "Dismissing the context menu must return to the original bookmark list.");
-                    offlineRow.Select();
-                    var menuKey = Message.Create(dropdown.DropDown.Handle, 0x0100, (IntPtr)Keys.Apps, IntPtr.Zero);
-                    Check(dropdown.DropDown.PreProcessMessage(ref menuKey) && offlineRow.DropDown.Visible,
-                        "The keyboard context-menu key should target the selected bookmark.");
-                    offlineRow.HideDropDown();
-                    PrototypeTests.ClickMenuItem(offlineRow, MouseButtons.Left);
-                    dropdown.HideDropDown();
-                    Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b2"), "Bookmark link did not restore the renamed ID.");
+                    PrototypeTests.RightClickMenuItem(offlineRow);
+                    Check(!offlineRow.HasDropDownItems && source.Current == "untracked" && store.Read().Bookmarks.Count == 1,
+                        "Right-clicking a bookmark should leave the reference and editor alone.");
+                    if (!dropdown.DropDown.Visible) dropdown.ShowDropDown();
+                    offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
+                    PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.CloseBounds, false);
+                    PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds, false);
+                    Check(dropdown.DropDown.Visible && store.Read().Bookmarks.Count == 1 && source.Current == "untracked" &&
+                        strip.TabCount == 2, "Dragging off a bookmark icon removed, opened, or pinned it.");
+                    PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds);
+                    var opened = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+                    Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b2") &&
+                        opened.Bookmarked && ((SavedTab)opened.Tag).Pinned && store.Read().Bookmarks.Count == 1,
+                        "Pinning a closed bookmark must resolve its changed ID and activate a single pinned, bookmarked tab.");
+                    dropdown.ShowDropDown();
+                    offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
+                    Check(offlineRow.Pinned, "A pinned bookmark must show the filled pin when the menu opens.");
+                    PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds);
+                    Check(strip.TabCount == 3 && ((SavedTab)opened.Tag).Pinned && opened.Checked,
+                        "Clicking an already-pinned bookmark must focus its tab and retain its pin.");
+                    dropdown.ShowDropDown();
+                    PrototypeTests.LeftClickItem(dropdown.DropDownItems.OfType<PageMenuRow>().Single());
+                    Check(source.Current == "b2" && opened.Checked && strip.TabCount == 3, "Activating a bookmark title changed its tab identity.");
                     strip.ClickKeepCurrent();
                     Check(strip.TabCount == 3 && strip.IsSelected("b2"), "Changed runtime ID created a duplicate tab.");
                     var gone = new SavedPage("missing", "Unavailable page", "onenote:missing");
@@ -494,17 +508,20 @@ internal static class SavedSessionTests
                     Check(!strip.OpenSaved(gone) && strip.TabCount == 3 && store.Read().Bookmarks.Count == 2, "Failed navigation lost a bookmark.");
                     dropdown.ShowDropDown();
                     var missing = dropdown.DropDownItems.OfType<PageMenuRow>().Single(i => i.Text == "Unavailable page");
-                    PrototypeTests.ClickMenuItem(missing, MouseButtons.Right, true);
-                    Check(missing.DropDown.Visible, "The section-colored side of an unavailable bookmark did not open its context menu.");
-                    PrototypeTests.ClickMenuItem(missing.DropDownItems[0], MouseButtons.Left);
+                    PrototypeTests.ClickInlineTarget(missing, missing.PinBounds);
+                    Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 2 && source.Current == "b2",
+                        "An unavailable bookmark acquired a phantom pin or changed the editor.");
+                    if (!dropdown.DropDown.Visible) dropdown.ShowDropDown();
+                    missing = dropdown.DropDownItems.OfType<PageMenuRow>().Single(i => i.Text == "Unavailable page");
+                    PrototypeTests.ClickInlineTarget(missing, missing.CloseBounds);
                     Check(store.Read().Bookmarks.Single().Matches(saved) && source.Current == "b2" && strip.TabCount == 3,
-                        "Remove must target only the right-clicked bookmark and preserve the editor and tabs.");
+                        "The bookmark X must remove exactly the clicked reference and preserve the editor and tabs.");
                     dropdown.HideDropDown();
                     dropdown.ShowDropDown();
                     var last = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
-                    PrototypeTests.ClickMenuItem(last, MouseButtons.Right);
-                    PrototypeTests.ClickMenuItem(last.DropDownItems[0], MouseButtons.Left);
-                    Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0, "Removing a bookmark closed a tab.");
+                    PrototypeTests.ClickInlineTarget(last, last.CloseBounds);
+                    Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0 && !opened.Bookmarked &&
+                        opened.Checked && ((SavedTab)opened.Tag).Pinned, "Removing the bookmark must clear its star while keeping the active pinned tab.");
                     dropdown.ShowDropDown();
                     Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Text == "Bookmark current page",
                         "Removing the last bookmark left a stale row or command in the list.");

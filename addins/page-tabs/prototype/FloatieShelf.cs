@@ -9,8 +9,12 @@ internal sealed class FloatiePicker : AnchoredPicker
 {
     internal FloatiePicker(IPages pages, Action<SavedPage> keep, Action<bool> showStickyPicker)
     {
-        AccessibleName = "Add Floatie";
-        Available = false;
+        Name = "Floaties";
+        Text = AccessibleName = ToolTipText = "Add Floatie";
+        AccessibleDescription = "Add a page or Sticky Note as a Floatie";
+        AutoToolTip = ShowDropDownArrow = false;
+        Enabled = pages != null;
+        DisplayStyle = ToolStripItemDisplayStyle.None;
         Overflow = ToolStripItemOverflow.Never;
         AttachSources(this, pages, keep, showStickyPicker);
     }
@@ -43,6 +47,12 @@ internal sealed class FloatiePageButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        if (Tag == null)
+        {
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, ForeColor, TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
         float dpiScale = Palette == null ? 1f : Palette.Dpi / 96f;
         float scale = Math.Min(dpiScale, Math.Min(Width / 13f, Height / 15f));
         if (scale <= 0) return;
@@ -50,14 +60,7 @@ internal sealed class FloatiePageButton : Button
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TranslateTransform(Width / 2f, Height / 2f);
         g.ScaleTransform(scale, scale);
-        var page = Tag as SavedPage;
-        if (page == null)
-        {
-            float radius = ClientRectangle.Contains(PointToClient(Cursor.Position)) ? 1.35f : 1.1f;
-            using (var brush = new SolidBrush(ForeColor))
-                for (int i = -4; i <= 4; i += 4) g.FillEllipse(brush, i - radius, -radius, 2 * radius, 2 * radius);
-        }
-        else DrawPage(g, page);
+        DrawPage(g, (SavedPage)Tag);
         g.Restore(state);
     }
 
@@ -91,7 +94,7 @@ internal sealed class FloatiePageButton : Button
     }
 }
 
-// Keep the page buttons on the Pinned caption. The menu also reaches every
+// Keep the page buttons on the Tools caption. The menu also reaches every
 // reference when the window is narrow or notebook captions have been hidden.
 internal sealed class FloatieShelf : IDisposable
 {
@@ -209,35 +212,41 @@ internal sealed class FloatieShelf : IDisposable
         }
     }
 
-    internal int DesiredWidth(NotebookTabLabel label, uint dpi, int widthLimit = Int32.MaxValue)
-    {
-        int title = TextRenderer.MeasureText("Pinned", label.Font, Size.Empty, TextFormatFlags.NoPadding).Width
-            + 2 * TabRenderer.CornerRadius(dpi);
-        int cell = HostChrome.Px(17, dpi);
-        int slots = Math.Min(references.Count, Math.Max(0, widthLimit - title) / cell);
-        return title + slots * cell;
-    }
-
     internal void Align(NotebookTabLabel label, uint dpi)
     {
         if (more == null) return;
         int cell = HostChrome.Px(17, dpi);
-        int title = TextRenderer.MeasureText("Pinned", label.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        int title = TextRenderer.MeasureText(label.Text, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width;
         int available = Math.Max(0, label.Width - label.Padding.Horizontal - title);
-        int slots = Math.Min(icons.Count, available / cell);
-        bool overflow = slots > 0 && slots < icons.Count;
-        int visible = overflow ? slots - 1 : slots;
-        int left = label.Width - label.Padding.Right - slots * cell;
+        int visible = Math.Min(icons.Count, available / cell);
+        int countWidth = 0;
+        if (visible < icons.Count)
+        {
+            // As icons move into the menu its count can gain a digit. Measure
+            // the actual label and reserve enough space to fit it in full.
+            for (;;)
+            {
+                string count = "+" + (icons.Count - visible);
+                countWidth = Math.Max(cell, TextRenderer.MeasureText(count, label.Font, Size.Empty,
+                    TextFormatFlags.NoPadding).Width + HostChrome.Px(4, dpi));
+                int fit = Math.Max(0, available - countWidth) / cell;
+                if (fit >= visible) { more.Text = count; break; }
+                visible = fit;
+            }
+            if (countWidth > available) countWidth = 0; // The strip overflow menu still reaches every Floatie.
+        }
+        int width = visible * cell + countWidth;
+        int left = label.Width - label.Padding.Right - width;
         for (int i = 0; i < icons.Count; i++)
         {
             if (i < visible) icons[i].Bounds = new Rectangle(left + i * cell, 0, cell, label.Height);
             icons[i].Visible = i < visible;
         }
-        if (overflow) more.Bounds = new Rectangle(left + visible * cell, 0, cell, label.Height);
-        more.Visible = overflow;
-        if (label.FloatieInset != slots * cell)
+        if (countWidth > 0) more.Bounds = new Rectangle(left + visible * cell, 0, countWidth, label.Height);
+        more.Visible = countWidth > 0;
+        if (label.FloatieInset != width)
         {
-            label.FloatieInset = slots * cell;
+            label.FloatieInset = width;
             label.Invalidate();
         }
     }

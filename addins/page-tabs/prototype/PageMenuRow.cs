@@ -4,52 +4,58 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-// Handle the inline buttons before a normal menu-item release can open a page and dismiss the list.
-internal sealed class GroupPageMenu : ToolStripDropDownMenu
-{
-    private ToolStripItem pressedButton;
+internal enum PageMenuAction { None, Close, Pin, Bookmark, Detach }
 
-    private static ToolStripItem ButtonAt(ToolStripItem item, Point point)
+// Handle inline buttons before a normal menu-item release can open a page and dismiss the list.
+internal sealed class PageActionMenu : ToolStripDropDownMenu
+{
+    private ToolStripItem pressedItem;
+    private PageMenuAction pressedAction;
+    private bool canceledPress;
+
+    private static PageMenuAction ActionAt(ToolStripItem item, Point point)
     {
-        if (item == null || !item.Enabled) return null;
+        if (item == null || !item.Enabled) return PageMenuAction.None;
         point.Offset(-item.Bounds.Left, -item.Bounds.Top);
         var row = item as PageMenuRow;
-        if (row != null && row.CloseBounds.Contains(point)) return row;
+        if (row != null) return row.ActionAt(point);
         var header = item as BookmarkHeader;
-        return header != null && header.DetachBounds.Contains(point) ? header : null;
+        return header != null && header.DetachBounds.Contains(point) ? PageMenuAction.Detach : PageMenuAction.None;
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        pressedButton = null;
-        var item = GetItemAt(e.Location);
-        if (e.Button == MouseButtons.Left) pressedButton = ButtonAt(item, e.Location);
+        if (e.Button != MouseButtons.Left) return;
+        canceledPress = false;
+        pressedItem = GetItemAt(e.Location);
+        pressedAction = ActionAt(pressedItem, e.Location);
         // Only the arrow acts on a heading. Its name and the rest of the band are inert.
-        if (pressedButton == null && !(item is BookmarkHeader)) base.OnMouseDown(e);
+        if (pressedAction == PageMenuAction.None && !(pressedItem is BookmarkHeader)) base.OnMouseDown(e);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (e.Button != MouseButtons.Left) return;
         var item = GetItemAt(e.Location);
-        if (e.Button == MouseButtons.Left)
+        var pressed = pressedItem;
+        var action = pressedAction;
+        pressedItem = null;
+        pressedAction = PageMenuAction.None;
+        if (canceledPress || (pressed != null && pressed != item)) return;
+        var released = ActionAt(item, e.Location);
+        if (action != PageMenuAction.None || released != PageMenuAction.None)
         {
-            var pressed = pressedButton;
-            pressedButton = null;
-            var released = ButtonAt(item, e.Location);
-            if (pressed != null || released != null)
+            if (pressed == item && released == action)
             {
-                if (pressed != null && pressed == released)
-                {
-                    var row = pressed as PageMenuRow;
-                    if (row != null) row.CloseTab();
-                    else ((BookmarkHeader)pressed).Detach();
-                }
-                return;
+                var row = item as PageMenuRow;
+                if (row != null) row.InvokeAction(released);
+                else ((BookmarkHeader)item).Detach();
             }
+            return;
         }
         if (!(item is BookmarkHeader)) base.OnMouseUp(e);
     }
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
-        if (!Capture) pressedButton = null;
+        if (!Capture && pressedItem != null) canceledPress = true;
         base.OnMouseCaptureChanged(e);
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
@@ -59,10 +65,12 @@ internal sealed class GroupPageMenu : ToolStripDropDownMenu
             var header = Items.OfType<BookmarkHeader>().FirstOrDefault(item => item.Selected && item.Enabled);
             if (header != null) { header.Detach(); return true; }
         }
-        if (keys == Keys.Delete)
+        if (keys == Keys.Delete || keys == (Keys.Control | Keys.P) || keys == (Keys.Control | Keys.D))
         {
             var row = Items.OfType<PageMenuRow>().FirstOrDefault(item => item.Selected && item.Enabled);
-            if (row != null) { row.CloseTab(); return true; }
+            var action = keys == Keys.Delete ? PageMenuAction.Close :
+                keys == (Keys.Control | Keys.P) ? PageMenuAction.Pin : PageMenuAction.Bookmark;
+            if (row != null && row.InvokeAction(action)) return true;
         }
         return base.ProcessCmdKey(ref message, keys);
     }
@@ -78,13 +86,15 @@ internal sealed class PageMenuRow : ToolStripMenuItem
     private readonly Font sectionFont;
     private readonly uint dpi;
     private readonly bool bottom;
-    private readonly Action closeTab;
-    private bool closeHovered;
+    private readonly Action close, pin, bookmark;
+    internal bool Pinned, Bookmarked;
+    private PageMenuAction hovered;
+    private readonly string description;
     private const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
     private const TextFormatFlags Draw = Measure | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.Left;
 
     internal PageMenuRow(SavedPage page, BookmarkLocation location, Color accent, bool current, Font font, Font sectionFont, uint dpi, bool bottom,
-        Action closeTab = null)
+        Action close, Action pin, Action bookmark = null)
         : base(page.BookmarkTitle.Replace("&", "&&"))
     {
         title = page.BookmarkTitle;
@@ -93,40 +103,66 @@ internal sealed class PageMenuRow : ToolStripMenuItem
         this.sectionFont = sectionFont;
         this.dpi = dpi;
         this.bottom = bottom;
-        this.closeTab = closeTab;
+        this.close = close;
+        this.pin = pin;
+        this.bookmark = bookmark;
         Checked = current;
         Font = font;
         AccessibleName = title;
-        AccessibleDescription = ToolTipText = SectionName + " - " + page.Caption;
-        if (closeTab != null) AccessibleDescription += ". Press Delete to close this tab.";
+        description = SectionName + " - " + page.Caption;
+        AccessibleDescription = description + (bookmark == null ?
+            ". Delete removes the bookmark. Ctrl+P opens it as a pinned tab." :
+            ". Delete closes the tab. Ctrl+P toggles its pin. Ctrl+D toggles its bookmark.");
+        ToolTipText = description;
     }
 
     private int Px(int value) { return HostChrome.Px(value, dpi); }
-    private int CloseWidth { get { return closeTab == null ? 0 : Px(22); } }
-    internal Rectangle CloseBounds
+    internal int ActionsWidth { get { return (bookmark == null ? 2 : 3) * Px(22); } }
+    internal Rectangle CloseBounds { get { return ButtonBounds(0); } }
+    internal Rectangle PinBounds { get { return ButtonBounds(1); } }
+    internal Rectangle BookmarkBounds { get { return bookmark == null ? Rectangle.Empty : ButtonBounds(2); } }
+    private Rectangle ButtonBounds(int column)
     {
-        get
-        {
-            if (closeTab == null || Owner == null) return Rectangle.Empty;
-            var face = FaceBounds(this, dpi);
-            return new Rectangle(face.Left, face.Top, Math.Min(face.Width, CloseWidth), face.Height);
-        }
+        if (Owner == null) return Rectangle.Empty;
+        var face = FaceBounds(this, dpi);
+        return Rectangle.Intersect(face, new Rectangle(face.Left + column * Px(22), face.Top, Px(22), face.Height));
     }
-    internal void CloseTab() { if (closeTab != null) closeTab(); }
+    internal PageMenuAction ActionAt(Point point)
+    {
+        if (CloseBounds.Contains(point)) return PageMenuAction.Close;
+        if (PinBounds.Contains(point)) return PageMenuAction.Pin;
+        if (BookmarkBounds.Contains(point)) return PageMenuAction.Bookmark;
+        return PageMenuAction.None;
+    }
+    internal bool InvokeAction(PageMenuAction action)
+    {
+        Action callback = action == PageMenuAction.Close ? close : action == PageMenuAction.Pin ? pin :
+            action == PageMenuAction.Bookmark ? bookmark : null;
+        if (callback == null) return false;
+        callback();
+        return true;
+    }
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        SetCloseHover(CloseBounds.Contains(e.Location));
+        SetHover(ActionAt(e.Location));
     }
     protected override void OnMouseLeave(EventArgs e)
     {
-        SetCloseHover(false);
+        SetHover(PageMenuAction.None);
         base.OnMouseLeave(e);
     }
-    private void SetCloseHover(bool hovered)
+    private void SetHover(PageMenuAction action)
     {
-        if (closeHovered == hovered) return;
-        closeHovered = hovered;
+        if (hovered == action) return;
+        hovered = action;
+        switch (action)
+        {
+            case PageMenuAction.Close: ToolTipText = bookmark == null ? "Remove bookmark" : "Close tab"; break;
+            case PageMenuAction.Pin: ToolTipText = bookmark == null ? "Open as pinned tab" : Pinned ? "Unpin tab" : "Pin tab"; break;
+            case PageMenuAction.Bookmark: ToolTipText = Bookmarked ? "Remove bookmark" : "Bookmark tab"; break;
+            default: ToolTipText = description; break;
+        }
         Invalidate();
     }
     internal int MeasuredSectionWidth
@@ -142,7 +178,7 @@ internal sealed class PageMenuRow : ToolStripMenuItem
     {
         if (dpi == 0) return base.GetPreferredSize(constrainingSize);
         int text = TextRenderer.MeasureText(title, Font, Size.Empty, Measure).Width;
-        int width = Math.Max(Px(190), Math.Min(Px(380), text + Px(40)) + SectionWidth) + CloseWidth;
+        int width = Math.Max(Px(190), Math.Min(Px(380), text + Px(40)) + SectionWidth) + ActionsWidth;
         return new Size(width, Math.Max(Font.Height + Px(12), Px(30)));
     }
 
@@ -175,14 +211,16 @@ internal sealed class PageMenuRow : ToolStripMenuItem
             {
                 int cy = face.Height / 2;
                 using (var check = new Pen(ink, Px(2)) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round })
-                    g.DrawLines(check, new[] { new Point(CloseWidth + Px(7), cy), new Point(CloseWidth + Px(10), cy + Px(3)), new Point(CloseWidth + Px(16), cy - Px(3)) });
+                    g.DrawLines(check, new[] { new Point(ActionsWidth + Px(7), cy), new Point(ActionsWidth + Px(10), cy + Px(3)), new Point(ActionsWidth + Px(16), cy - Px(3)) });
             }
             if (Selected || palette.HighContrast)
                 using (var border = new Pen(ink, Px(1))) g.DrawPath(border, shape);
         }
         g.Restore(saved);
-        if (closeTab != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, closeHovered);
-        var titleBox = new Rectangle(face.Left + CloseWidth + Px(22), face.Top, Math.Max(0, cellLeft - CloseWidth - Px(29)), face.Height);
+        palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+        palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
+        if (bookmark != null) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, fill, Bookmarked, hovered == PageMenuAction.Bookmark);
+        var titleBox = new Rectangle(face.Left + ActionsWidth + Px(22), face.Top, Math.Max(0, cellLeft - ActionsWidth - Px(29)), face.Height);
         var sectionBox = new Rectangle(face.Left + cellLeft + Px(7), face.Top,
             Math.Max(0, face.Width - cellLeft - 2 * Px(7)), face.Height);
         TextRenderer.DrawText(g, title, Font, titleBox, ink, Draw);

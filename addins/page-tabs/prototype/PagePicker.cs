@@ -9,43 +9,16 @@ using System.Xml.Linq;
 // Opening a branch reads just that level of the hierarchy.
 internal class AnchoredPicker : StripMenuButton
 {
-    private Rectangle? groupAnchor;
-    private bool openAbove;
-
-    internal void ShowFrom(Control button, bool above)
-    {
-        if (!Enabled) return;
-        var group = button.Parent;
-        var bounds = group.RectangleToScreen(new Rectangle(button.Left, 0, button.Width, group.Height));
-        if (DropDown.Visible)
-        {
-            bool sameButton = groupAnchor == bounds;
-            HideDropDown();
-            if (sameButton) return;
-        }
-        openAbove = above;
-        groupAnchor = bounds;
-        try { ShowDropDown(); }
-        finally { if (!DropDown.Visible) groupAnchor = null; }
-    }
-
     protected override Point DropDownLocation
     {
         get
         {
-            if (groupAnchor.HasValue) return MenuLocation(groupAnchor.Value, openAbove);
             var strip = Owner as PageStrip;
             if (strip == null || strip.Host == null) return base.DropDownLocation;
             var host = strip.Host;
             var anchor = new Rectangle(strip.Left + Bounds.Left, host.Padding.Top, Width, host.ClientSize.Height - host.Padding.Top);
             return MenuLocation(host.RectangleToScreen(anchor), strip.AtBottom);
         }
-    }
-
-    protected override void OnDropDownClosed(EventArgs e)
-    {
-        groupAnchor = null;
-        base.OnDropDownClosed(e);
     }
 }
 
