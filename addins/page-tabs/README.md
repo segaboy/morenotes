@@ -76,7 +76,7 @@ Removing a bookmark leaves the OneNote content and any open tabs in place. Noteb
 
 ### Floaties
 
-Click the **life ring** in **Tools** to pick a reference page from any open notebook. The saved Floaties sit at the right edge of the **Tools** label. Each starts with a folded-page icon and a ribbon in its section color. Hover over an icon to see the note title. Click it to read the page while keeping your place in the editor. The viewer opens below its icon when the strip is docked at the top and above its icon when docked at the bottom. A short reference takes only the space it needs. Longer or wider content scrolls inside the OneNote window.
+Click the **life ring** in **Tools** to pick a reference page from any open notebook. The saved Floaties sit at the right edge of the **Tools** label. Each starts with a folded-page icon and a ribbon in its section color. Hover over an icon to see the note title. Click it to read the page while keeping your place in the editor. The viewer opens below its icon when the strip is docked at the top and above its icon when docked at the bottom. A short reference takes only the space it needs. A tall Floatie scrolls and leaves the same gap at the far edge of OneNote as the gap between its icon and the flat edge of the card. That gap is eight pixels at 100% scaling. Wide content scrolls horizontally.
 
 The frame, inset paper and top-right button use the same corner radius as the tabs. The frame follows the Office theme. The inset page and the pointer leading back to the Floatie icon use the page’s own paper color. Automatic paper follows the Office canvas, including OneNote’s **Switch Background** setting. The button shows the notebook, page title and section in one line. Its top stripe matches the section color. Click the outward arrow to edit the page. MoreTabs activates its existing tab or creates one if needed. The Floatie stays in **Tools**.
 
@@ -102,7 +102,7 @@ Click the gear in **Tools**. Each category shows a summary of your current setti
 
 | Category | What you can change |
 | --- | --- |
-| **Appearance** | Choose a theme or turn themes off. |
+| **Appearance** | Choose a theme, apply its pattern and effect together, or turn themes off. |
 | **Tab layout** | Group tabs by notebook and show or hide the group labels. |
 | **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. The Settings gear stays visible in Tools. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
@@ -135,11 +135,26 @@ Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the d
 
 ![Fall in dark and light OneNote appearances](fall-appearance.png)
 
+Choose **Tools gear → Appearance → Apply whole theme suite** to use the selected theme's pattern and animated effect on **Tools**, **Pinned**, notebook groups, their collapsed lists, and notebook headings in **Bookmarks**. Newly opened notebooks pick up the suite too. Switching themes while this option is checked changes both layers together.
+
+| Theme | Group pattern | Animated effect |
+| --- | --- | --- |
+| Notebook Colors | Pinstripes | Ink Ripple |
+| Fall | Maple leaves | Falling Leaves |
+| RoboCop | Crosshatch | RoboCop Visor |
+| ALF | Paw prints | Shooting Stars |
+| Christmas | Stars | Snowfall |
+| Racecar | Checks | Speed Trails |
+
+![The six theme suites in motion, with each notebook band showing its own pattern and effect.](media/theme-suites.gif)
+
+The pattern starts still. To move it, right-click a group and choose **Patterns → Loop pattern**. You can also change either layer for an individual group. Each theme remembers those edits. Choose **Restore suite defaults** in Appearance to reapply that theme's original pair everywhere. Clear **Apply whole theme suite** to return to your usual group artwork with the current theme's colors. Individual page bookmark patterns keep their own settings.
+
 **RoboCop** uses titanium, gunmetal, and icy blue accents across tabs, bookmarks, and pickers. A pixel-art visor marks the active tab. A Detroit skyline appears to the right of the tabs when the strip has room. Both images are bundled with MoreTabs and scale with the display. Windows high contrast uses the system palette and omits the artwork.
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
-To pair the theme with a moving visor, choose **Tools gear → Appearance → RoboCop**. Then right-click the group name and choose **Effects → RoboCop Visor**. A red optical scan sweeps across the exposed group background, framed by pale blue brackets and fine scan lines. You can use the visor with any theme.
+The RoboCop suite adds a moving red optical scan framed by pale blue brackets and fine scan lines. To use the visor on a single group with any theme, right-click the group name and choose **Effects → RoboCop Visor**.
 
 ![The RoboCop theme on two groups, with a magnified view of the moving visor effect on Metro Archive.](media/robocop-visor-demo.gif)
 
@@ -175,7 +190,7 @@ Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing ta
 
 Right-click the group name or its exposed band to open **Patterns** and **Effects**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. Each menu marks the current choice. Choose **None** to clear that layer. When labels are hidden, a collapsed group's tab list also offers these commands.
 
-**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. The paw prints tilt along staggered diagonal trails. A faint tint of each notebook color carries the pattern behind the labels and effects. On a combined band, the tint follows the same color transition as the background.
+**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, Stars, and Maple leaves. The paw prints tilt along staggered diagonal trails. A faint tint of each notebook color carries the pattern behind the labels and effects. On a combined band, the tint follows the same color transition as the background.
 
 After selecting a pattern, turn on **Patterns → Loop pattern** to make it travel continuously toward the upper right. Clear the check to keep the pattern still. Windows' animation setting also controls motion. High contrast hides decorative artwork.
 

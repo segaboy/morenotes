@@ -121,8 +121,9 @@ internal sealed class WorkingSet
     internal readonly List<SavedPage> Floaties = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
-    internal readonly Dictionary<string, GroupEffect> GroupEffects = new Dictionary<string, GroupEffect>(StringComparer.Ordinal);
-    internal readonly Dictionary<string, PatternStyle> GroupPatterns = new Dictionary<string, PatternStyle>(StringComparer.Ordinal);
+    internal readonly GroupArtwork ManualArtwork = new GroupArtwork();
+    internal readonly Dictionary<MoreTabsTheme, GroupArtwork> SuiteArtwork = new Dictionary<MoreTabsTheme, GroupArtwork>();
+    internal Dictionary<string, GroupEffect> GroupEffects { get { return ManualArtwork.Effects; } }
     internal readonly Dictionary<string, Color> GroupColors = new Dictionary<string, Color>(StringComparer.Ordinal);
     // A null tab key is valid for a notebook collapsed by an earlier version.
     internal readonly Dictionary<string, string> CollapsedGroups = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -130,10 +131,44 @@ internal sealed class WorkingSet
     internal readonly HashSet<string> HiddenTools = new HashSet<string>(StringComparer.Ordinal);
     internal SavedPage HomePage;
     internal string NewNoteSectionId, NewNoteSectionName;
-    internal bool ThemesEnabled = true, ShowNotebookLabels = true, GroupByNotebook = true;
+    internal bool ThemesEnabled = true, UseThemeSuite, ShowNotebookLabels = true, GroupByNotebook = true;
     internal MoreTabsTheme Theme = MoreTabsTheme.NotebookColors;
     internal MoreTabsTheme EffectiveTheme { get { return ThemesEnabled ? Theme : MoreTabsTheme.NotebookColors; } }
     internal ContentAlignment LabelAlignment = ContentAlignment.MiddleLeft;
+
+    private ThemeSuite SuiteDefaults { get { return ThemesEnabled && UseThemeSuite ? ThemeSuite.For(Theme) : default(ThemeSuite); } }
+
+    internal bool HasSuiteOverrides
+    {
+        get
+        {
+            GroupArtwork artwork;
+            return SuiteArtwork.TryGetValue(Theme, out artwork) && artwork.HasChoices;
+        }
+    }
+
+    internal bool RestoreSuiteDefaults()
+    {
+        return ThemesEnabled && UseThemeSuite && SuiteArtwork.Remove(Theme);
+    }
+
+    private GroupArtwork CurrentArtwork(bool create = false)
+    {
+        if (!ThemesEnabled || !UseThemeSuite) return ManualArtwork;
+        GroupArtwork artwork;
+        if (!SuiteArtwork.TryGetValue(Theme, out artwork) && create)
+            SuiteArtwork.Add(Theme, artwork = new GroupArtwork());
+        return artwork;
+    }
+
+    private IEnumerable<GroupArtwork> AllArtwork
+    {
+        get
+        {
+            yield return ManualArtwork;
+            foreach (var artwork in SuiteArtwork.Values) yield return artwork;
+        }
+    }
 
     internal bool CycleLabelAlignment()
     {
@@ -330,15 +365,14 @@ internal sealed class WorkingSet
             Gradient = replaced.Count == 0 ? DefaultGroupGradient : replaced[0].Gradient,
             GradientAngled = replaced.Count == 0 || replaced[0].GradientAngled
         };
-        InheritGroupStyle(GroupEffects, destination, source, combined.Key);
-        var pattern = PatternStyleFor(destination);
-        if (pattern.Pattern == GroupPattern.None) pattern = PatternStyleFor(source);
-        if (pattern.Pattern != GroupPattern.None) GroupPatterns.Add(combined.Key, pattern);
+        var destinationGroup = PatternGroup(destination);
+        var sourceGroup = PatternGroup(source);
+        foreach (var artwork in AllArtwork)
+            artwork.Combine(destination, destinationGroup, source, sourceGroup, combined.Key);
         foreach (var old in replaced)
         {
             CombinedGroups.Remove(old);
-            GroupEffects.Remove(old.Key);
-            GroupPatterns.Remove(old.Key);
+            foreach (var artwork in AllArtwork) artwork.RemoveGroup(old.Key);
         }
         CombinedGroups.Add(combined);
         PinnedNotebookKeys.Remove(destination);
@@ -357,16 +391,8 @@ internal sealed class WorkingSet
             PinnedNotebookKeys.RemoveAt(index);
             PinnedNotebookKeys.InsertRange(index, group.Books);
         }
-        GroupEffects.Remove(key);
-        GroupPatterns.Remove(key);
+        foreach (var artwork in AllArtwork) artwork.RemoveGroup(key);
         return CombinedGroups.Remove(group);
-    }
-
-    private static void InheritGroupStyle<T>(Dictionary<string, T> values, string destination, string source, string combined)
-    {
-        T style;
-        if (values.TryGetValue(destination, out style) || values.TryGetValue(source, out style))
-            values.Add(combined, style);
     }
 
     internal bool GradientFor(string key)
@@ -431,26 +457,25 @@ internal sealed class WorkingSet
 
     internal GroupEffect EffectFor(string key)
     {
+        if (String.IsNullOrEmpty(key)) return GroupEffect.None;
+        var artwork = CurrentArtwork();
         GroupEffect effect;
-        return key != null && GroupEffects.TryGetValue(key, out effect) ? effect : GroupEffect.None;
+        return artwork != null && artwork.Effects.TryGetValue(key, out effect) ? effect : SuiteDefaults.Effect;
+    }
+
+    internal bool UsesEffect(GroupEffect effect)
+    {
+        var artwork = CurrentArtwork();
+        return SuiteDefaults.Effect == effect || (artwork != null && artwork.Effects.ContainsValue(effect));
     }
 
     private PatternStyle PatternStyleFor(string key)
     {
         if (String.IsNullOrEmpty(key)) return default(PatternStyle);
+        var artwork = CurrentArtwork();
         PatternStyle style;
-        var group = PatternGroup(key);
-        if (group == null)
-        {
-            GroupPatterns.TryGetValue(key, out style);
-            return style;
-        }
-        if (GroupPatterns.TryGetValue(group.Key, out style)) return style;
-        // A combined group saved before bookmark styles were linked can have a
-        // pattern on a member only. Follow the group's existing notebook order.
-        foreach (string member in group.Books)
-            if (GroupPatterns.TryGetValue(member, out style)) return style;
-        return default(PatternStyle);
+        return artwork != null && artwork.TryPattern(key, PatternGroup(key), out style)
+            ? style : new PatternStyle(SuiteDefaults.Pattern, false);
     }
 
     private CombinedGroup PatternGroup(string key)
@@ -508,7 +533,7 @@ internal sealed class WorkingSet
         if (String.IsNullOrEmpty(key)) return false;
         if (key.StartsWith("group:", StringComparison.Ordinal) && !CombinedGroups.Any(g => g.Key == key)) return false;
         if (key.StartsWith("name:", StringComparison.Ordinal)) key = ResolveNamedPin(key, KnownNotebooks());
-        return SetStyle(GroupEffects, key, effect);
+        return SetStyle(CurrentArtwork(true).Effects, key, effect, SuiteDefaults.Effect);
     }
 
     internal bool SetGroupPattern(string key, GroupPattern pattern)
@@ -531,18 +556,20 @@ internal sealed class WorkingSet
         var old = PatternStyleFor(key);
         if (animated.HasValue && old.Pattern == GroupPattern.None) return false;
         var style = new PatternStyle(pattern ?? old.Pattern, animated ?? old.Animated);
-        if (group == null) return SetStyle(GroupPatterns, key, style);
+        var patterns = CurrentArtwork(true).Patterns;
+        var inherited = new PatternStyle(SuiteDefaults.Pattern, false);
+        if (group == null) return SetStyle(patterns, key, style, inherited);
         // Joining alone preserves each original. Editing the shared pattern
         // also changes each member, including notebooks that are currently closed.
-        bool changed = SetStyle(GroupPatterns, group.Key, style);
-        foreach (string member in group.Books) changed |= SetStyle(GroupPatterns, member, style);
+        bool changed = SetStyle(patterns, group.Key, style, inherited);
+        foreach (string member in group.Books) changed |= SetStyle(patterns, member, style, inherited);
         return changed;
     }
 
-    private static bool SetStyle<T>(Dictionary<string, T> styles, string key, T style) where T : struct
+    private static bool SetStyle<T>(Dictionary<string, T> styles, string key, T style, T inherited) where T : struct
     {
         var comparer = EqualityComparer<T>.Default;
-        if (comparer.Equals(style, default(T))) return styles.Remove(key);
+        if (comparer.Equals(style, inherited)) return styles.Remove(key);
         T previous;
         if (styles.TryGetValue(key, out previous) && comparer.Equals(previous, style)) return false;
         styles[key] = style;
@@ -582,18 +609,23 @@ internal sealed class WorkingSet
     internal void ResolveNotebookPins()
     {
         // Older tabs can supply just a notebook name until OneNote identifies the page.
-        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(GroupEffects.Keys).Concat(GroupPatterns.Keys)
+        var styleKeys = AllArtwork.SelectMany(artwork => artwork.Keys);
+        if (!PinnedNotebookKeys.Concat(CollapsedGroups.Keys).Concat(styleKeys)
             .Concat(CombinedGroups.SelectMany(g => g.Books)).Any(k => k.StartsWith("name:", StringComparison.Ordinal))) return;
         var known = KnownNotebooks();
-        foreach (string key in GroupEffects.Keys.Concat(GroupPatterns.Keys).Concat(CollapsedGroups.Keys)
+        foreach (string key in styleKeys.Concat(CollapsedGroups.Keys)
             .Where(k => k.StartsWith("name:", StringComparison.Ordinal)).Distinct().ToArray())
         {
             string resolved = ResolveNamedPin(key, known);
             if (key == resolved) continue;
-            MovePreference(GroupEffects, key, resolved);
             // Name-only bookmarks need the complete catalog to rule out a
             // same-name notebook that does not currently have a tab.
-            if (!HasUnresolvedNotebookBookmark(key)) MovePreference(GroupPatterns, key, resolved);
+            bool promotePattern = !HasUnresolvedNotebookBookmark(key);
+            foreach (var artwork in AllArtwork)
+            {
+                MovePreference(artwork.Effects, key, resolved);
+                if (promotePattern) MovePreference(artwork.Patterns, key, resolved);
+            }
             MovePreference(CollapsedGroups, key, resolved);
         }
         foreach (var group in CombinedGroups)
@@ -751,21 +783,23 @@ internal sealed class WorkingSet
         // A saved page from an older session may have supplied only a notebook name.
         // Promote its menu preference only when the full OneNote catalog agrees on the identity.
         const string namedHeading = BookmarkStylePrefix + "name:";
-        foreach (string key in GroupEffects.Keys.Where(k => k.StartsWith(namedHeading, StringComparison.Ordinal)).ToArray())
+        foreach (var artwork in AllArtwork)
         {
-            string name = key.Substring(namedHeading.Length);
-            var book = catalog.FindNotebook(new BookmarkNotebook("", name, Color.Empty));
-            if (book == null) continue;
-            string resolved = BookmarkStylePrefix + book.GroupKey;
-            MovePreference(GroupEffects, key, resolved);
-            changed = true;
-        }
-        foreach (string key in GroupPatterns.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
-        {
-            var book = catalog.FindNotebook(new BookmarkNotebook("", key.Substring(5), Color.Empty));
-            if (book == null) continue;
-            MovePreference(GroupPatterns, key, book.GroupKey);
-            changed = true;
+            foreach (string key in artwork.Effects.Keys.Where(k => k.StartsWith(namedHeading, StringComparison.Ordinal)).ToArray())
+            {
+                string name = key.Substring(namedHeading.Length);
+                var book = catalog.FindNotebook(new BookmarkNotebook("", name, Color.Empty));
+                if (book == null) continue;
+                MovePreference(artwork.Effects, key, BookmarkStylePrefix + book.GroupKey);
+                changed = true;
+            }
+            foreach (string key in artwork.Patterns.Keys.Where(k => k.StartsWith("name:", StringComparison.Ordinal)).ToArray())
+            {
+                var book = catalog.FindNotebook(new BookmarkNotebook("", key.Substring(5), Color.Empty));
+                if (book == null) continue;
+                MovePreference(artwork.Patterns, key, book.GroupKey);
+                changed = true;
+            }
         }
         for (int i = BookmarkedNotebooks.Count - 1; i >= 0; i--)
         {
@@ -867,9 +901,10 @@ internal sealed class WorkingSet
     {
         // Old releases kept an independent "bookmark:id:..." pattern. The
         // notebook's existing strip choice wins when both were explicitly set.
-        var headings = GroupPatterns.Keys.Where(key => key.StartsWith(BookmarkStylePrefix, StringComparison.Ordinal)).ToArray();
+        var patterns = ManualArtwork.Patterns;
+        var headings = patterns.Keys.Where(key => key.StartsWith(BookmarkStylePrefix, StringComparison.Ordinal)).ToArray();
         foreach (string key in headings)
-            MovePreference(GroupPatterns, key, key.Substring(BookmarkStylePrefix.Length));
+            MovePreference(patterns, key, key.Substring(BookmarkStylePrefix.Length));
         return headings.Length != 0;
     }
 }
@@ -951,20 +986,15 @@ internal sealed class SessionStore
                     GradientAngled = (bool?)element.Attribute("angle") ?? true
                 });
             }
-            foreach (var element in options.Elements("groupEffect"))
+            state.ManualArtwork.ReadXml(options, false);
+            state.UseThemeSuite = (bool?)options.Attribute("useThemeSuite") ?? false;
+            foreach (var element in options.Elements("themeArtwork"))
             {
-                string key = (string)element.Attribute("key");
-                string name = (string)element.Attribute("name");
-                if (!String.IsNullOrEmpty(key) && name != null && name != "None" && Enum.IsDefined(typeof(GroupEffect), name))
-                    state.GroupEffects[key] = (GroupEffect)Enum.Parse(typeof(GroupEffect), name);
-            }
-            foreach (var element in options.Elements("groupPattern"))
-            {
-                string key = (string)element.Attribute("key");
-                string name = (string)element.Attribute("name");
-                if (!String.IsNullOrEmpty(key) && name != null && name != "None" && Enum.IsDefined(typeof(GroupPattern), name))
-                    state.GroupPatterns[key] = new PatternStyle((GroupPattern)Enum.Parse(typeof(GroupPattern), name),
-                        (bool?)element.Attribute("animate") == true);
+                string name = (string)element.Attribute("theme");
+                if (name == null || !Enum.IsDefined(typeof(MoreTabsTheme), name)) continue;
+                var artwork = new GroupArtwork();
+                artwork.ReadXml(element, true);
+                state.SuiteArtwork[(MoreTabsTheme)Enum.Parse(typeof(MoreTabsTheme), name)] = artwork;
             }
             foreach (var tool in options.Elements("hiddenTool"))
             {
@@ -1082,17 +1112,16 @@ internal sealed class SessionStore
             state.Revision = Guid.NewGuid().ToString("N");
             var root = new XElement("workingSet", new XAttribute("version", "5"), new XAttribute("revision", state.Revision),
                 new XElement("options", new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
+                    state.UseThemeSuite ? new XAttribute("useThemeSuite", true) : null,
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
                     new XAttribute("gradientGroupColors", state.DefaultGroupGradient),
                     state.GroupColors.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
                         new XElement("groupColor", new XAttribute("key", pair.Key),
                             new XAttribute("rgb", "#" + (pair.Value.ToArgb() & 0xffffff).ToString("X6")))),
-                    state.GroupEffects.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
-                        new XElement("groupEffect", new XAttribute("key", pair.Key), new XAttribute("name", pair.Value))),
-                    state.GroupPatterns.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair =>
-                        new XElement("groupPattern", new XAttribute("key", pair.Key), new XAttribute("name", pair.Value.Pattern),
-                            pair.Value.Animated ? new XAttribute("animate", true) : null)),
+                    state.ManualArtwork.WriteXml(),
+                    state.SuiteArtwork.Where(pair => pair.Value.HasChoices).OrderBy(pair => pair.Key).Select(pair =>
+                        new XElement("themeArtwork", new XAttribute("theme", pair.Key), pair.Value.WriteXml())),
                     state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
                     state.CollapsedGroups.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .Select(pair => new XElement(pair.Key == WorkingSet.PinnedGroupKey ? "collapsedPinned" : "collapsedNotebook",

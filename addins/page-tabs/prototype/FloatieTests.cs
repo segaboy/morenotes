@@ -188,20 +188,26 @@ internal static class FloatieTests
     private static void CheckAnchorLimits()
     {
         var host = new Rectangle(-930, 22, 610, 300);
-        var bars = new Size(17, 17);
         foreach (bool bottom in new[] { false, true })
+        foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
         {
+            int tail = HostChrome.Px(8, dpi), bar = HostChrome.Px(17, dpi);
+            var bars = new Size(bar, bar);
             var icon = new Rectangle(host.Right - 18, bottom ? host.Bottom - 30 : host.Top + 30, 16, 16);
-            var fitted = FloatieViewer.Fit(host, icon, bottom, new Size(80, 45), bars);
+            var fitted = FloatieViewer.Fit(host, icon, bottom, new Size(80, 45), bars, tail);
             Check(fitted.Size == new Size(80, 45) && fitted.Right == host.Right &&
                 (bottom ? fitted.Bottom == icon.Top : fitted.Top == icon.Bottom),
                 "A compact Floatie at the monitor's right edge lost its anchor or natural size.");
-            var full = FloatieViewer.Fit(host, icon, bottom, new Size(700, 600), bars);
-            Check(full.Width == host.Width && host.Contains(full) && !icon.IntersectsWith(full),
-                "An oversized Floatie crossed a negative-coordinate host boundary.");
-            icon.Y = bottom ? host.Top : host.Bottom - icon.Height;
-            Check(FloatieViewer.Fit(host, icon, bottom, new Size(80, 45), bars).IsEmpty,
-                "A Floatie appeared over its icon when the dock had no viewing space.");
+            var full = FloatieViewer.Fit(host, icon, bottom, new Size(700, 600), bars, tail);
+            Check(full.Width == host.Width && host.Contains(full) && !icon.IntersectsWith(full) &&
+                (bottom ? full.Top - host.Top : host.Bottom - full.Bottom) == tail,
+                "A height-limited Floatie must leave its pointer depth clear at the far edge of OneNote.");
+            var justOver = FloatieViewer.Fit(host, icon, bottom, new Size(80, full.Height + 1), bars, tail);
+            Check(justOver.Width == 80 + bar && justOver.Height == full.Height,
+                "The protected edge gap was missing from vertical scrollbar measurement.");
+            icon.Y = bottom ? host.Top + tail : host.Bottom - icon.Height - tail;
+            Check(FloatieViewer.Fit(host, icon, bottom, new Size(80, 45), bars, tail).IsEmpty,
+                "A Floatie appeared when there was only enough room for the edge gap.");
         }
     }
 
@@ -356,6 +362,14 @@ internal static class FloatieTests
                     viewer.Reanchor(host, edgeIcon, bottom);
                     Check(viewer.Right == host.Right, "A right-aligned Floatie failed to stay inside the editor.");
                     CheckCallout(viewer, edgeIcon, bottom, pink);
+                    // Shrink the owner's available height so even the compact page must scroll.
+                    var shallowHost = bottom ? Rectangle.FromLTRB(host.Left, edgeIcon.Top - 100, host.Right, host.Bottom) :
+                        Rectangle.FromLTRB(host.Left, host.Top, host.Right, edgeIcon.Bottom + 100);
+                    viewer.Reanchor(shallowHost, edgeIcon, bottom);
+                    var body = viewer.RectangleToScreen(viewer.CalloutBody);
+                    int anchorGap = bottom ? edgeIcon.Top - body.Bottom : body.Top - edgeIcon.Bottom;
+                    int farGap = bottom ? body.Top - shallowHost.Top : shallowHost.Bottom - body.Bottom;
+                    Check(anchorGap > 0 && farGap == anchorGap, "The gaps above and below the constrained Floatie body differ.");
                     viewer.Close();
                 }
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&

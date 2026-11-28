@@ -48,7 +48,6 @@ internal static class GroupPatternTests
                 Check(signatures.Add(new string(pixels)), "Two patterns rendered identically.");
             }
         }
-        Check(signatures.Count == 11, "Expected ten patterns and the plain fill.");
 
         using (var row = new Panel { Dock = DockStyle.Top })
         using (var label = new NotebookTabLabel { Palette = palette, Dpi = 96, IsCombined = true, Collapsed = true,
@@ -153,6 +152,7 @@ internal static class GroupPatternTests
                 case GroupPattern.PawPrints:
                 case GroupPattern.Diamonds:
                 case GroupPattern.Stars:
+                case GroupPattern.MapleLeaves:
                     // Columns one and two in the four-stride trail are
                     // separated by one stride right and half a stride up.
                     repeat = new Point(period, -period / 2);

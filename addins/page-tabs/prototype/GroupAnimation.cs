@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor }
+internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor, InkRipple, ShootingStars, SpeedTrails }
 
 // Groups using the same effect share its tiles. The strip and caption backgrounds
 // sample the same coordinates so the artwork continues across the two windows.
@@ -22,6 +22,9 @@ internal sealed class GroupAnimation : IDisposable
         if (kind == GroupEffect.FallingLeaves) return "Falling Leaves";
         if (kind == GroupEffect.LavaLamp) return "Lava Lamp";
         if (kind == GroupEffect.RoboCopVisor) return "RoboCop Visor";
+        if (kind == GroupEffect.InkRipple) return "Ink Ripple";
+        if (kind == GroupEffect.ShootingStars) return "Shooting Stars";
+        if (kind == GroupEffect.SpeedTrails) return "Speed Trails";
         return kind.ToString();
     }
 
@@ -69,7 +72,11 @@ internal sealed class GroupAnimation : IDisposable
                 }
                 else if (Kind == GroupEffect.LavaLamp) GroupEffectArt.DrawLava(g, progress);
                 else if (Kind == GroupEffect.RoboCopVisor) GroupEffectArt.DrawVisor(g, progress);
-                else GroupEffectArt.DrawFalling(g, progress, Kind == GroupEffect.FallingLeaves);
+                else if (Kind == GroupEffect.InkRipple) GroupEffectArt.DrawInk(g, progress);
+                else if (Kind == GroupEffect.ShootingStars) GroupEffectArt.DrawStars(g, progress);
+                else if (Kind == GroupEffect.SpeedTrails) GroupEffectArt.DrawSpeedTrails(g, progress);
+                else if (Kind == GroupEffect.Snowfall || Kind == GroupEffect.FallingLeaves)
+                    GroupEffectArt.DrawFalling(g, progress, Kind == GroupEffect.FallingLeaves);
             }
             return new TextureBrush(bitmap, WrapMode.Tile);
         }

@@ -143,8 +143,10 @@ internal static class BookmarkMenuEffectTests
             "The group context menu must put Patterns immediately above Effects.");
         patterns.ShowDropDown();
         var choices = patterns.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
-        Check(choices.Length == 12 && !choices.Single(i => i.Text == "Loop pattern").Enabled && choices.Single(i => i.Checked).Text == "None",
-            "A new group must offer ten patterns and have None checked.");
+        var names = Enum.GetValues(typeof(GroupPattern)).Cast<GroupPattern>().Select(GroupPatternArt.DisplayName);
+        Check(choices.Where(i => i.Text != "Loop pattern").Select(i => i.Text).SequenceEqual(names) &&
+            !choices.Single(i => i.Text == "Loop pattern").Enabled && choices.Single(i => i.Checked).Text == "None",
+            "A new group must offer all patterns and have None checked.");
         PrototypeTests.LeftClickItem(choices.Single(i => i.Text == GroupPatternArt.DisplayName(GroupPattern.Checks)), false);
     }
 

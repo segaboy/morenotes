@@ -329,6 +329,8 @@ internal sealed partial class PageStrip : ToolStrip
     }
     private readonly SettingsCategory themeSettings = new SettingsCategory("Appearance", SettingsIcon.Appearance);
     private readonly ToolStripMenuItem enableThemes = new ToolStripMenuItem("Enable themes");
+    private readonly ToolStripMenuItem useThemeSuite = new ToolStripMenuItem("Apply whole theme suite");
+    private readonly ToolStripMenuItem restoreSuite = new ToolStripMenuItem("Restore suite defaults");
     private readonly ToolStripMenuItem showLabels = new ToolStripMenuItem("Show notebook labels");
     private readonly ToolStripMenuItem groupTabs = new ToolStripMenuItem("Group tabs by notebook");
     private readonly ToolStripSeparator bookmarkDivider = new ToolStripSeparator();
@@ -464,16 +466,24 @@ internal sealed partial class PageStrip : ToolStrip
         var menu = (ToolStripDropDownMenu)options.DropDown;
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
         options.DropDownItems.AddRange(new ToolStripItem[] { themeSettings, layoutSettings, toolVisibility, destinations });
-        themeSettings.DropDownItems.AddRange(new ToolStripItem[] { enableThemes, new ToolStripSeparator() });
+        themeSettings.DropDownItems.AddRange(new ToolStripItem[] { enableThemes, useThemeSuite, restoreSuite, new ToolStripSeparator() });
+        restoreSuite.Click += delegate {
+            var selectedTheme = state.Theme;
+            Perform(delegate { ApplyState(store.Change(s => s.Theme == selectedTheme && s.RestoreSuiteDefaults())); });
+        };
         foreach (MoreTabsTheme theme in Enum.GetValues(typeof(MoreTabsTheme)))
         {
-            var choice = new ToolStripMenuItem(ThemeTitle(theme)) { Tag = theme };
+            var suite = ThemeSuite.For(theme);
+            string description = GroupPatternArt.DisplayName(suite.Pattern) + " + " + GroupAnimation.DisplayName(suite.Effect);
+            var choice = new ToolStripMenuItem(ThemeTitle(theme)) {
+                Tag = theme, ToolTipText = description, AccessibleDescription = description
+            };
             choice.Click += delegate { Perform(delegate { ChangeOption(choice); }); };
             themeSettings.DropDownItems.Add(choice);
         }
         layoutSettings.DropDownItems.AddRange(new ToolStripItem[] { groupTabs, showLabels });
         options.DropDownOpening += delegate { openHomeAfterPicking = false; Perform(delegate { ApplyState(this.store.Read()); }); };
-        foreach (var item in new[] { groupTabs, showLabels, enableThemes })
+        foreach (var item in new[] { groupTabs, showLabels, enableThemes, useThemeSuite })
         {
             var setting = item;
             setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
@@ -1021,6 +1031,9 @@ internal sealed partial class PageStrip : ToolStrip
         showLabels.Enabled = state.GroupByNotebook;
         showLabels.Checked = WantsCaptionRow;
         enableThemes.Checked = state.ThemesEnabled;
+        useThemeSuite.Enabled = state.ThemesEnabled;
+        useThemeSuite.Checked = state.ThemesEnabled && state.UseThemeSuite;
+        restoreSuite.Available = useThemeSuite.Checked && state.HasSuiteOverrides;
         var choices = themeSettings.DropDownItems.OfType<ToolStripMenuItem>().Where(item => item.Tag is MoreTabsTheme);
         foreach (var option in choices)
         {
@@ -1031,6 +1044,7 @@ internal sealed partial class PageStrip : ToolStrip
         chooseSection.Text = "New note location (" + (state.NewNoteSectionName ?? "Quick Notes").Replace("&", "&&") + ")";
         chooseHome.Text = "Home page (" + (state.HomePage == null ? "Choose a page" : state.HomePage.Caption.Replace("&", "&&")) + ")";
         string appearanceSummary = state.ThemesEnabled ? ThemeTitle(state.Theme) : "Themes off";
+        if (useThemeSuite.Checked) appearanceSummary += " suite";
         themeSettings.SetSummary(highContrast ? "Windows high contrast" : appearanceSummary);
         layoutSettings.SetSummary(state.GroupByNotebook ? (WantsCaptionRow ? "By notebook · Labels on" : "By notebook · Labels off") : "Notebook grouping off");
         var tools = toolVisibility.DropDownItems.OfType<ToolStripMenuItem>();
@@ -1089,6 +1103,12 @@ internal sealed partial class PageStrip : ToolStrip
                     return true;
                 }
                 if (item == enableThemes) { s.ThemesEnabled = enable; return true; }
+                if (item == useThemeSuite)
+                {
+                    if (!s.ThemesEnabled || s.UseThemeSuite == enable) return false;
+                    s.UseThemeSuite = enable;
+                    return true;
+                }
                 if (item != groupTabs && !s.GroupByNotebook) return false;
                 if (item == showLabels) s.ShowNotebookLabels = enable;
                 else if (item == groupTabs) s.GroupByNotebook = enable;
@@ -1298,7 +1318,7 @@ internal sealed partial class PageStrip : ToolStrip
         RefreshOptions();
         if (displayedRevision == updated.Revision) return;
         foreach (var animation in animations.Values)
-            if (!updated.GroupEffects.ContainsValue(animation.Kind)) animation.ClearFrames();
+            if (!updated.UsesEffect(animation.Kind)) animation.ClearFrames();
         bool resize = attachedLayout != null && attachedLayout.ShowCaptions != WantsCaptionRow;
         SuspendLayout();
         try { UpdateTabItems(); displayedRevision = updated.Revision; }

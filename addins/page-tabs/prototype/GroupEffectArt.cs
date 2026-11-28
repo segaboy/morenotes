@@ -67,6 +67,82 @@ internal static class GroupEffectArt
         g.Restore(state);
     }
 
+    // The ripple expands in place, fading in and out before the next drop.
+    internal static void DrawInk(Graphics g, double progress)
+    {
+        for (int drop = 0; drop < 3; drop++)
+            for (int ring = 0; ring < 2; ring++)
+            {
+                double age = (progress + drop / 3d + ring * .27) % 1;
+                float opacity = (float)Math.Sin(Math.PI * age);
+                float radius = (float)(2 + 20 * age);
+                float x = 25 + 57 * drop, y = 10 + 9 * drop;
+                var oval = new RectangleF(x - radius, y - radius * .33f, radius * 2, radius * .66f);
+                using (var ink = new Pen(Color.FromArgb((int)(85 * opacity), 43, 62, 106), 1.4f))
+                using (var shine = new Pen(Color.FromArgb((int)(95 * opacity), 206, 226, 252), .8f))
+                {
+                    g.DrawEllipse(ink, oval);
+                    oval.Offset(0, -.6f);
+                    g.DrawArc(shine, oval, 195, 145);
+                }
+            }
+    }
+
+    internal static void DrawStars(Graphics g, double progress)
+    {
+        // Each meteor enters and leaves at zero opacity. The full stroke stays
+        // inside the tile vertically and its horizontal copies meet at the seam.
+        for (int i = 0; i < 3; i++)
+        {
+            double age = (progress + i / 3d) % 1;
+            float opacity = (float)Math.Sin(Math.PI * age);
+            float x = (float)((21 + 61 * i + 103 * age) % Width);
+            float y = (float)(30 + i * 1.5 - 25 * age);
+            using (var tail = new Pen(Color.FromArgb((int)(112 * opacity), 119, 182, 199), 1.5f))
+            using (var streak = new Pen(Color.FromArgb((int)(191 * opacity), 251, 222, 164), 1))
+            using (var glow = new SolidBrush(Color.FromArgb((int)(199 * opacity), 255, 237, 191)))
+            {
+                for (int tile = -1; tile <= 1; tile++)
+                {
+                    float head = x + tile * Width;
+                    if (head < -3 || head > Width + 17) continue;
+                    g.DrawLine(tail, head - 16, y + 4, head, y);
+                    g.DrawLine(streak, head - 8, y + 2, head, y);
+                    g.FillPolygon(glow, new[] { new PointF(head, y - 3), new PointF(head + .65f, y - .65f),
+                        new PointF(head + 3, y), new PointF(head + .65f, y + .65f), new PointF(head, y + 3),
+                        new PointF(head - .65f, y + .65f), new PointF(head - 3, y), new PointF(head - .65f, y - .65f) });
+                }
+            }
+        }
+    }
+
+    internal static void DrawSpeedTrails(Graphics g, double progress)
+    {
+        // Parallel flashes in three livery colors. Each lane travels a whole
+        // number of tile widths per loop so the last frame leads into the first.
+        using (var red = new SolidBrush(Color.FromArgb(124, 241, 74, 66)))
+        using (var gold = new SolidBrush(Color.FromArgb(121, 255, 191, 66)))
+        using (var ice = new SolidBrush(Color.FromArgb(116, 192, 232, 245)))
+        using (var highlight = new Pen(Color.FromArgb(136, 247, 248, 243), .8f))
+        {
+            Brush[] lanes = { red, ice, gold, ice, red };
+            for (int lane = 0; lane < lanes.Length; lane++)
+            {
+                float x = (float)((18 + 65 * lane + Width * progress * (1 + lane % 2)) % Width);
+                float y = 5 + lane * 7, length = 18 + lane % 3 * 7;
+                // The tapered tail can cross the left edge after the head wraps.
+                for (int tile = 0; tile <= 1; tile++)
+                {
+                    float head = x + tile * Width;
+                    if (head > Width + length) continue;
+                    g.FillPolygon(lanes[lane], new[] { new PointF(head - length, y + 1.6f),
+                        new PointF(head, y - 1), new PointF(head - 2, y + 1.6f) });
+                    g.DrawLine(highlight, head - length * .64f, y + 3.4f, head - 6, y + 3.4f);
+                }
+            }
+        }
+    }
+
     internal static void DrawVisor(Graphics g, double progress)
     {
         // Smoothly track back and forth. The readout stays visible in the still frame.

@@ -24,6 +24,7 @@ internal static class FloatieFixedDocumentTests
         try
         {
             WriteSample(path);
+            bool pageRequestCompleted = false;
             using (var fixedView = FloatieFixedDocument.TryOpen(path, GdiColor.MidnightBlue, GdiColor.White))
             {
                 Check(fixedView != null, "A native XPS export could not be opened.");
@@ -48,8 +49,16 @@ internal static class FloatieFixedDocumentTests
                 finally { DataObject.RemoveCopyingHandler(view, intercept); }
                 Check(copied != null && copied.Contains("Trail plan") && copied.Contains("Scout the trail") &&
                     copied.Contains("Return route"), "Copying a multi-page native Floatie lost its selectable text.");
+                // A resize can request a page just before the user closes a Floatie.
+                var second = ((FixedDocumentSequence)view.Document).References[0].GetDocument(false).Pages[1];
+                second.GetPageRootCompleted += (s, e) => pageRequestCompleted = e.Error == null && e.Result != null;
+                second.GetPageRootAsync(true);
             }
             File.Delete(path);
+            var pending = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)delegate { pending.Continue = false; });
+            Dispatcher.PushFrame(pending);
+            Check(pageRequestCompleted, "A pending page request needed the closed Floatie's export.");
             File.WriteAllText(path, "unavailable");
             Check(FloatieFixedDocument.TryOpen(path, GdiColor.White, GdiColor.Black) == null,
                 "An invalid native export must allow the text-based fallback.");

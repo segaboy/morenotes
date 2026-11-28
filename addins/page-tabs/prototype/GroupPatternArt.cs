@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
-internal enum GroupPattern { None, PolkaDots, PawPrints, DiagonalLines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, Stars }
+internal enum GroupPattern { None, PolkaDots, PawPrints, DiagonalLines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, Stars, MapleLeaves }
 
 internal static class GroupPatternArt
 {
@@ -18,6 +18,7 @@ internal static class GroupPatternArt
         if (pattern == GroupPattern.PolkaDots) return "Polka dots";
         if (pattern == GroupPattern.PawPrints) return "Paw prints";
         if (pattern == GroupPattern.DiagonalLines) return "Diagonal lines";
+        if (pattern == GroupPattern.MapleLeaves) return "Maple leaves";
         return pattern.ToString();
     }
 
@@ -64,7 +65,7 @@ internal static class GroupPatternArt
         // Place individual symbols along rising trails. Waves and chevrons
         // instead line up their ends so the continuous strokes meet.
         bool trails = pattern == GroupPattern.PawPrints || pattern == GroupPattern.Diamonds ||
-            pattern == GroupPattern.Stars || pattern == GroupPattern.Waves;
+            pattern == GroupPattern.Stars || pattern == GroupPattern.Waves || pattern == GroupPattern.MapleLeaves;
         bool byRow = !trails;
         int laneOrigin = byRow ? origin.Y : origin.X, alongOrigin = byRow ? origin.X : origin.Y;
         int laneStart = byRow ? clip.Top : clip.Left, laneEnd = byRow ? clip.Bottom : clip.Right;
@@ -120,6 +121,11 @@ internal static class GroupPatternArt
             case GroupPattern.PolkaDots:
                 tile.AddEllipse(2, 2, 4, 4);
                 tile.AddEllipse(10, 10, 4, 4);
+                break;
+            case GroupPattern.MapleLeaves:
+                tile.AddPolygon(FallPalette.MapleOutline);
+                tile.AddPolygon(new[] { new PointF(6.7f, 10), new PointF(7.7f, 10), new PointF(6.6f, 14.4f), new PointF(5.6f, 14.4f) });
+                Tilt(tile, 26);
                 break;
             case GroupPattern.PawPrints:
                 tile.AddEllipse(2, 5, 2.5f, 3.5f);

@@ -20,9 +20,6 @@ internal sealed class FloatieFixedDocument : IDisposable
 {
     private XpsDocument package;
     private readonly DocumentViewer viewer;
-    // PageContent's resource-loaded pages are weakly held. Retain the cropped
-    // pages while the preview is open so scrolling cannot reload a print-size page.
-    private readonly List<FixedPage> pages = new List<FixedPage>();
     internal FrameworkElement View { get { return viewer; } }
     internal Size ContentSize { get; private set; }
 
@@ -56,11 +53,16 @@ internal sealed class FloatieFixedDocument : IDisposable
         var background = new SolidColorBrush(Color.FromRgb(paper.R, paper.G, paper.B));
         var foreground = new SolidColorBrush(Color.FromRgb(ink.R, ink.G, ink.B));
         var bounds = new List<Rect>();
+        var pages = new List<FixedPage>();
         Rect extent = Rect.Empty;
         foreach (DocumentReference reference in sequence.References)
             foreach (PageContent pageContent in reference.GetDocument(false).Pages)
             {
                 var page = pageContent.GetPageRoot(false);
+                // Keep the cropped page inline. A URI-backed PageContent can queue
+                // its own reload that runs after the viewer and export are closed.
+                pageContent.Source = null;
+                pageContent.Child = page;
                 var sheet = new Rect(0, 0, page.Width, page.Height);
                 page.Measure(sheet.Size);
                 page.Arrange(sheet);
@@ -202,7 +204,6 @@ internal sealed class FloatieFixedDocument : IDisposable
     {
         if (package == null) return;
         viewer.Document = null;
-        pages.Clear();
         package.Close();
         package = null;
     }

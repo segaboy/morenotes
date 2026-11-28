@@ -129,7 +129,7 @@ internal sealed class FloatieViewer : Form
             tail + 2 * inset + (int)Math.Ceiling((documentSize.Height + headerSize.Height) * scale));
         var bars = new Size((int)Math.Ceiling(Wpf.SystemParameters.VerticalScrollBarWidth * scale),
             (int)Math.Ceiling(Wpf.SystemParameters.HorizontalScrollBarHeight * scale));
-        var bounds = Fit(owner, icon, atBottom, content, bars);
+        var bounds = Fit(owner, icon, atBottom, content, bars, tail);
         if (bounds.Width <= 2 * inset || bounds.Height <= tail + 2 * inset) return false;
         var body = new Rectangle(0, atBottom ? 0 : tail, bounds.Width, bounds.Height - tail);
         var tip = new Point(Math.Max(0, Math.Min(bounds.Width - 1, icon.Left + icon.Width / 2 - bounds.Left)),
@@ -175,10 +175,12 @@ internal sealed class FloatieViewer : Form
         return path;
     }
 
-    internal static Rectangle Fit(Rectangle host, Rectangle icon, bool atBottom, Size contentSize, Size scrollbarSize)
+    internal static Rectangle Fit(Rectangle host, Rectangle icon, bool atBottom, Size contentSize, Size scrollbarSize, int tailHeight)
     {
         if (!host.IntersectsWith(icon) || icon.Width <= 0 || icon.Height <= 0) return Rectangle.Empty;
-        int heightLimit = atBottom ? icon.Top - host.Top : host.Bottom - icon.Bottom;
+        // The pointer touches the icon. Mirror the distance from the icon to the
+        // flat edge of the card at the far edge of the OneNote client area.
+        int heightLimit = (atBottom ? icon.Top - host.Top : host.Bottom - icon.Bottom) - tailHeight;
         if (heightLimit <= 0) return Rectangle.Empty;
         bool vertical = contentSize.Height > heightLimit;
         bool horizontal = contentSize.Width + (vertical ? scrollbarSize.Width : 0) > host.Width;

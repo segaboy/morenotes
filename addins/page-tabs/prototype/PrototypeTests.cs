@@ -202,6 +202,7 @@ internal static class PrototypeTests
         CheckLiveResize(true);
         CheckPagePicker();
         BookmarkPickerTests.Run();
+        ThemeSuiteTests.Run();
         BookmarkMenuEffectTests.Run();
         FloatieTests.Run();
         StickyNotesTests.Run();
