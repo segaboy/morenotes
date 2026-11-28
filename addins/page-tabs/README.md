@@ -131,7 +131,7 @@ As you drag a window border, the strip follows the edge and keeps the existing p
 
 The setting starts checked and is saved across sessions. Check it again to bring native navigation back. Closing MoreTabs also releases the space to OneNote. You can still switch layouts from OneNote's **View → Tabs Layout** while the tabs are hidden. The toggle applies in either MoreTabs dock position and with notebook grouping turned off.
 
-Use **Close prototype** when switching builds so MoreTabs can restore OneNote’s original controls. If MoreTabs is forcibly terminated while the tabs are hidden, reopening OneNote recreates those controls.
+Use **Close prototype** when switching builds. Closing the prototype's console window or pressing Ctrl+C also gives MoreTabs time to return the native controls to OneNote. If the process is forcibly terminated while the tabs are hidden, reopening OneNote recreates those controls.
 
 Some builds draw vertical navigation in a shared pane. There MoreTabs looks for OneNote's own notebook-list collapse control. If it cannot identify the section area or determine the control's current state, it leaves the pane in place. [Microsoft's guide to Vertical Tabs](https://support.microsoft.com/en-us/onenote/vertical-tabs-in-onenote-for-windows)
 
@@ -366,7 +366,13 @@ Bottom placement requires the document to reach the bottom of the frame and a fr
 
 The controlled Windows host reproduced flicker by restoring the entire document or moving a splitter in stages. The previous prototype released its clipping region while measuring the new layout. MoreTabs now retains the region through those moves. The regression test checks whether a native section control can paint between updates to the page list and editor. For vertical layouts that draw multiple controls on a shared surface, MoreTabs also watches OneNote’s own notebook-collapse command for changes.
 
-In a controlled Windows editor at 96 DPI, a 48-step border drag with 36 page tabs previously triggered 48 additional document resizes and 45 tab layouts. With the revised sizing path, all four combinations of native tab layout and dock position recorded zero of each during the drag and one document resize after release. These measurements count layout work in the fixture. The installed OneNote `16.0.20723.20002` (x64, 96 DPI) was available for read-only inspection. Interactive resize performance in that build still needs desktop verification.
+In a controlled Windows editor at 96 DPI, a 48-step border drag with 36 page tabs previously triggered 48 additional document resizes and 45 tab layouts. With the revised sizing path, all four combinations of native tab layout and dock position recorded zero of each during the drag and one document resize after release. The user subsequently confirmed that window resizing was fixed in OneNote.
+
+On November 28, 2026, a live trace of the running prototype on OneNote `16.0.20723.20002` (x64, 96 DPI) captured the remaining flicker as the user reported it. In Vertical Tabs, the page list and editor jumped right by the 222-pixel width of the notebook column. The empty regions on the hidden controls stayed in effect, but the shift exposed OneNote’s background. In Horizontal Tabs, the editor and page list dropped 31 pixels. Twenty-five such drops lasted 8–42 ms each. The OneNote document window stayed in place through both kinds of movement. The accent stayed at the correct position even while the page content below it jumped.
+
+For these layouts, MoreTabs now positions the document window and crops its navigation area. OneNote can put the editor and page list at their usual positions inside that window, including during hover and idle redraws. A separate-process Windows fixture replayed the native child layout 240 times across both orientations, dock positions, left and right page lists, and a pinned notebook pane. On the previous build the content moved in all 240 replays. On the rebuilt prototype the editor and page list held their positions through every replay, including when the host cleared the native row’s window region. The checks sampled before MoreTabs could run another layout pass.
+
+On the same installed OneNote build, the revised top-docked prototype held the horizontal editor at the same frame-relative position for 13.7 seconds, including ten pointer movements over OneNote. After the prototype closed, the editor returned to its native position and the horizontal tab row accepted mouse input again. The new vertical layout and bottom docking were exercised in the controlled host.
 
 ## Follow-up requirements
 

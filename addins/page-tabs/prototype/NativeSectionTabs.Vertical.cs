@@ -49,6 +49,10 @@ internal sealed partial class NativeLayout
         var pagesBox = plan.Original(pages);
         int freed = (pagesOnLeft ? pagesBox.Left : editor.Left) - booksBox.Left;
         if (freed <= 0) return false;
+        IntPtr rail = FindIndependentRail(plan, booksBox.Left, body, workspace, notebooks, pages);
+        if (editor.Top == pagesBox.Top && (booksBox.Left == body.Left || rail != IntPtr.Zero))
+            plan.Project(new Point(-freed, body.Top + NativeSectionHeader.HeightFor(Dpi) - editor.Top),
+                row, notebooks, rail);
         if (row != IntPtr.Zero)
             plan.Place(row, new Rectangle(header.Left, body.Top - header.Height, header.Width, header.Height), suppress: true);
         plan.Place(notebooks, new Rectangle(body.Left - booksBox.Width, booksBox.Top, booksBox.Width, booksBox.Height), suppress: true);
@@ -67,6 +71,17 @@ internal sealed partial class NativeLayout
         if (pages != IntPtr.Zero)
             plan.Place(pages, Rectangle.FromLTRB(pagesBox.Left, top, pagesBox.Right, pagesBox.Bottom));
         plan.Place(workspace, Rectangle.FromLTRB(editor.Left, top, editor.Right, editor.Bottom));
+    }
+
+    private IntPtr FindIndependentRail(NativeTabLayout plan, int right, Rectangle body, IntPtr workspace,
+        IntPtr notebooks, IntPtr pages)
+    {
+        if (right <= body.Left || right - body.Left > HostChrome.Px(64, Dpi)) return IntPtr.Zero;
+        var rail = NativeTabChildAt(new Point((body.Left + right) / 2, body.Top + body.Height / 2));
+        if (rail == workspace || rail == notebooks || rail == pages) return IntPtr.Zero;
+        var bounds = plan.Original(rail);
+        return bounds.Left == body.Left && bounds.Right == right && bounds.Top == body.Top && bounds.Bottom == body.Bottom ?
+            rail : IntPtr.Zero;
     }
 
     // Some versions collapse the shared notebook surface themselves. Reserve
@@ -102,6 +117,13 @@ internal sealed partial class NativeLayout
                 pageBox.Top != editor.Top || editor.Top - body.Top != height) return false;
             var middle = new Point(pageBox.Left + pageBox.Width / 2, body.Top + height / 2);
             if (IsVerticalNavColumn(NativeTabChildAt(middle))) return false;
+        }
+        if (pages == IntPtr.Zero || pageBox.Top == editor.Top)
+        {
+            var rail = FindIndependentRail(plan, span.Left, body, workspace, IntPtr.Zero, pages);
+            if (span.Left - body.Left <= trim || rail != IntPtr.Zero)
+                plan.Project(new Point(0, body.Top + NativeSectionHeader.HeightFor(Dpi) - editor.Top),
+                    IntPtr.Zero, IntPtr.Zero, rail);
         }
         PlaceVerticalContent(plan, body, workspace, editor, pages, pageBox);
         return true;

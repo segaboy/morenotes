@@ -48,6 +48,10 @@ internal sealed partial class NativeLayout
 
         int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
         plan.Header = Rectangle.FromLTRB(columns[0].Value.Left, body.Top, right, top);
+        int nativeTop = columns[0].Value.Top;
+        if ((band.Left == body.Left || PinnedNavigationPane != IntPtr.Zero) &&
+            columns.TrueForAll(column => column.Value.Top == nativeTop))
+            plan.Project(new Point(0, top - nativeTop), row, IntPtr.Zero, PinnedNavigationPane);
         plan.Place(row, new Rectangle(band.Left, body.Top - band.Height, band.Width, band.Height), suppress: true);
         foreach (var column in columns)
         {

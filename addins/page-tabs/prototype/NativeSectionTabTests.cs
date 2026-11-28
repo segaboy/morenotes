@@ -50,8 +50,9 @@ internal static class NativeSectionTabTests
         private readonly Panel ribbon = new Panel { Height = 80, Width = 900 };
         private readonly Panel document = new Panel { Bounds = new Rectangle(0, 80, 900, 490) };
         internal readonly IntPtr Row, Books, Pages, Workspace;
-        private readonly IntPtr navigationBacking;
+        private readonly IntPtr navigationBacking, rail;
         private int pageWidth = 151;
+        internal int RailWidth, HorizontalGutter;
         internal readonly NativeLayout Layout;
         internal bool Vertical, Pinned, PagesOnLeft, Collapsed;
 
@@ -59,10 +60,11 @@ internal static class NativeSectionTabTests
         {
             Frame.Controls.AddRange(new Control[] { ribbon, document });
             Frame.Show();
-            // The horizontal desktop layout also has a full-document navigation
-            // window behind the actual section and page controls.
+            // Some installations keep a full-document navigation window
+            // behind the separate section and page controls.
             navigationBacking = Child(document.Handle, "OneNote::NavigationUI");
             Child(navigationBacking, "OneNote::NavigationUIHost");
+            rail = Child(document.Handle, "MoreTabsFixtureAppRail");
             Row = Child(document.Handle, "OneNote::NavigationUI");
             Books = Child(document.Handle, "OneNote::NavigationUI");
             Pages = Child(document.Handle, "OneNote::NavigationUI");
@@ -81,15 +83,25 @@ internal static class NativeSectionTabTests
         internal void Arrange()
         {
             int w = document.ClientSize.Width, h = document.ClientSize.Height;
-            int left = Vertical ? (Collapsed ? 0 : BookWidth) : (Pinned ? BookWidth : 0);
+            int left = Vertical ? RailWidth + (Collapsed ? 0 : BookWidth) : (Pinned ? BookWidth : 0);
             int top = Vertical ? HostChrome.Px(12, Layout.Dpi) : RowHeight;
             NativeLayout.Move(navigationBacking, document.ClientRectangle);
-            ShowWindow(navigationBacking, Vertical ? 0 : 8);
+            ShowWindow(navigationBacking, Vertical && Collapsed ? 0 : 8);
+            NativeLayout.Move(rail, new Rectangle(0, 0, RailWidth, h));
+            ShowWindow(rail, Vertical && RailWidth > 0 ? 8 : 0);
             NativeLayout.Move(Row, Rectangle.FromLTRB(Vertical ? 0 : left, 0, w, RowHeight));
-            NativeLayout.Move(Books, Rectangle.FromLTRB(0, Vertical ? RowHeight : 0, BookWidth, h));
-            NativeLayout.Move(Pages, new Rectangle(PagesOnLeft ? left : w - pageWidth, top, pageWidth, h - top));
+            NativeLayout.Move(Books, new Rectangle(Vertical ? RailWidth : 0, Vertical ? RowHeight : 0, BookWidth,
+                Vertical ? h - RowHeight : h));
+            int right = w;
+            if (!Vertical && HorizontalGutter > 0)
+            {
+                left += HorizontalGutter;
+                right -= HorizontalGutter;
+                top += HorizontalGutter - 1;
+            }
+            NativeLayout.Move(Pages, new Rectangle(PagesOnLeft ? left : right - pageWidth, top, pageWidth, h - top));
             NativeLayout.Move(Workspace, Rectangle.FromLTRB(left + (PagesOnLeft ? pageWidth : 0),
-                top, PagesOnLeft ? w : w - pageWidth, h));
+                top, PagesOnLeft ? right : right - pageWidth, h));
             ShowWindow(Books, (Vertical && !Collapsed) || (!Vertical && Pinned) ? 8 : 0);
             ShowWindow(Row, Vertical && Collapsed ? 0 : 8);
             // In vertical layout the page editor and page list cover the header
@@ -102,11 +114,18 @@ internal static class NativeSectionTabTests
         {
             ResizeHost(new Size(1010, 620));
         }
+
         internal void ResizeHost(Size size)
         {
             Frame.ClientSize = size;
             ribbon.Width = Frame.ClientSize.Width;
             document.Bounds = Rectangle.FromLTRB(0, ribbon.Bottom, Frame.ClientSize.Width, Frame.ClientSize.Height);
+        }
+
+        internal void SetPageListWidth(int width)
+        {
+            pageWidth = width;
+            Arrange();
         }
 
         internal void ExerciseNativeReflow()
@@ -143,6 +162,56 @@ internal static class NativeSectionTabTests
 
         internal Rectangle Bounds(IntPtr control) { return NativeLayout.Bounds(control, document.Handle); }
         internal IntPtr Hit(int x, int y) { return ChildWindowFromPointEx(document.Handle, new Point(x, y), 7); }
+        private IntPtr FrameHit(int x, int y)
+        {
+            var point = new Point(x, y);
+            IntPtr child = ChildWindowFromPointEx(Frame.Handle, point, 7);
+            if (child != document.Handle) return child;
+            var local = document.PointToClient(Frame.PointToScreen(point));
+            return Hit(local.X, local.Y);
+        }
+
+        internal Rectangle EditorArea()
+        {
+            int height = HostChrome.StripHeight(Layout.Dpi, Layout.ShowCaptions, Layout.AtBottom);
+            return Rectangle.FromLTRB(0, ribbon.Bottom + (Layout.AtBottom ? 0 : height), Frame.ClientSize.Width,
+                Frame.ClientSize.Height - (Layout.AtBottom ? height : 0));
+        }
+
+        internal void CheckReplayBeforePoll()
+        {
+            // The live failure was a page list and editor jumping by one notebook
+            // column while everything in front of that column remained clipped.
+            // Check where those two real HWNDs appear and take input during each
+            // native layout, before any MoreTabs event, timer or repair can run.
+            var list = NativeLayout.Bounds(Pages, Frame.Handle);
+            var editor = NativeLayout.Bounds(Workspace, Frame.Handle);
+            for (int i = 0; i < 12; i++)
+            {
+                if ((i & 3) == 2)
+                {
+                    // The live host sometimes replaced its own source region as
+                    // it restored the tabs. Exercise that before the next poll.
+                    Check(SetWindowRgn(Row, IntPtr.Zero, true) != 0, "The fixture could not restore the native row region.");
+                    if (Vertical) Check(SetWindowRgn(Books, IntPtr.Zero, true) != 0,
+                        "The fixture could not restore the vertical section column region.");
+                }
+                Arrange();
+                var actualList = NativeLayout.Bounds(Pages, Frame.Handle);
+                var actualEditor = NativeLayout.Bounds(Workspace, Frame.Handle);
+                var cap = Layout.HiddenSectionHeaderBounds;
+                int capX = cap.Left + cap.Width / 2;
+                var atDock = FrameHit(capX, cap.Top - 1);
+                var atBand = FrameHit(capX, cap.Bottom - 1);
+                Check(actualList == list && actualEditor == editor &&
+                    FrameHit(list.Left + 4, list.Top + 4) == Pages &&
+                    FrameHit(editor.Left + 4, editor.Top + 4) == Workspace &&
+                    atDock != Row && atBand != Row && (!Vertical || (atDock != Books && atBand != Books)),
+                    "Native pane replay moved or covered visible content before the next poll: list " +
+                    list + " -> " + actualList + ", editor " + editor + " -> " + actualEditor +
+                    ", vertical=" + Vertical + ", pages on left=" + PagesOnLeft + ", bottom=" + Layout.AtBottom + ".");
+            }
+        }
 
         private bool TabCanPaint(IntPtr handle)
         {
@@ -224,15 +293,15 @@ internal static class NativeSectionTabTests
             using (var activity = new NativeEditorActivity(Layout, delegate {}, delegate { wakes++; }))
             {
                 Check(GetForegroundWindow() != Frame.Handle, "The native layout notification fixture must remain in the background.");
-                var original = Bounds(Pages);
+                var original = NativeLayout.Bounds(document.Handle, Frame.Handle);
                 var displaced = original;
                 displaced.Y++;
-                NativeLayout.Move(Pages, displaced);
-                Check(Layout.SectionTabWindowDisplaced(Pages), "A native move of the page list was not tracked.");
-                NotifyWinEvent(locationChanged, Pages, 0, 0);
+                NativeLayout.Move(document.Handle, displaced);
+                Check(Layout.DocumentDisplaced, "A native move of the document was not tracked.");
+                NotifyWinEvent(locationChanged, document.Handle, 0, 0);
                 WaitForWake(delegate { return wakes > 0; });
-                NativeLayout.Move(Pages, original);
-                Check(!Layout.SectionTabWindowDisplaced(Pages) && !Layout.SectionTabWindowDisplaced(adorner),
+                NativeLayout.Move(document.Handle, original);
+                Check(!Layout.DocumentDisplaced && !Layout.SectionTabWindowDisplaced(Pages) && !Layout.SectionTabWindowDisplaced(adorner),
                     "Our own final geometry or an unrelated control requested another reservation.");
                 Application.DoEvents();
                 int before = wakes;
@@ -244,6 +313,28 @@ internal static class NativeSectionTabTests
                 NotifyWinEvent(locationChanged, Frame.Handle, 0, 0);
                 WaitForWake(delegate { return wakes > before; });
                 Check(wakes == before + 1, "Settled or unrelated controls woke the native layout hook.");
+            }
+        }
+
+        internal void CheckSidebarNotifications()
+        {
+            var sidebar = Vertical ? rail : Books;
+            Layout.Reserve();
+            var side = NativeLayout.Bounds(sidebar, Frame.Handle);
+            var editor = NativeLayout.Bounds(Workspace, Frame.Handle);
+            var list = NativeLayout.Bounds(Pages, Frame.Handle);
+            int wakes = 0;
+            using (var watcher = new NativeEditorActivity(Layout, delegate {}, delegate { wakes++; }))
+            {
+                Arrange();
+                Check(NativeLayout.Bounds(sidebar, Frame.Handle) != side && Layout.SectionTabWindowDisplaced(sidebar),
+                    "A native replay did not trigger the separate sidebar repair.");
+                NotifyWinEvent(0x800B, sidebar, 0, 0);
+                WaitForWake(delegate { return NativeLayout.Bounds(sidebar, Frame.Handle) == side; });
+                Check(wakes == 0 && NativeLayout.Bounds(Workspace, Frame.Handle) == editor &&
+                    NativeLayout.Bounds(Pages, Frame.Handle) == list,
+                    "Repairing the notebook sidebar displaced content or requested a full layout.");
+                CheckHidden();
             }
         }
 
@@ -261,30 +352,34 @@ internal static class NativeSectionTabTests
 
         internal void CheckHidden()
         {
-            var page = Bounds(Pages);
-            var editor = Bounds(Workspace);
+            var page = NativeLayout.Bounds(Pages, Frame.Handle);
+            var editor = NativeLayout.Bounds(Workspace, Frame.Handle);
             var header = Layout.HiddenSectionHeaderBounds;
-            var body = Layout.DocumentBounds;
+            var body = EditorArea();
             int inset = NativeSectionHeader.HeightFor(Layout.Dpi);
-            int headerLeft = !Vertical && Pinned ? BookWidth : 0;
-            Check(header == new Rectangle(body.Left + headerLeft, body.Top, body.Width - headerLeft, inset) &&
-                page.Top == inset && editor.Top == inset && page.Bottom == body.Height && editor.Bottom == body.Height,
+            int headerLeft = Vertical ? RailWidth : (Pinned ? BookWidth : 0) + HorizontalGutter;
+            int headerRight = body.Right - (Vertical ? 0 : HorizontalGutter);
+            Check(header == Rectangle.FromLTRB(body.Left + headerLeft, body.Top, headerRight, body.Top + inset) &&
+                page.Top == header.Bottom && editor.Top == header.Bottom && page.Bottom == body.Bottom && editor.Bottom == body.Bottom,
                 "The section header " + header + " must span the editor " + editor + " and page list " + page +
                 " inside the document " + body + " (expected header inset " + headerLeft + ", vertical=" + Vertical + ").");
             Check(Layout.VerticalTabs == Vertical, "Hiding tabs changed the detected native orientation.");
-            Check(page.Width == pageWidth && Hit(page.Left + pageWidth / 2, page.Top + 15) == Pages,
+            Check(page.Width == pageWidth && FrameHit(page.Left + pageWidth / 2, page.Top + 15) == Pages,
                 "The separate OneNote page list lost width or its mouse hit target.");
             if (Vertical)
             {
-                Check((PagesOnLeft ? page.Left == 0 && editor.Left == page.Right : editor.Left == 0 && editor.Right == page.Left) &&
-                    Hit(8, RowHeight + 10) == (PagesOnLeft ? Pages : Workspace) && Hit(editor.Left + 24, editor.Top + 18) == Workspace,
+                Check((PagesOnLeft ? page.Left == RailWidth && editor.Left == page.Right : editor.Left == RailWidth && editor.Right == page.Left) &&
+                    FrameHit(RailWidth + 8, header.Bottom + 10) == (PagesOnLeft ? Pages : Workspace) &&
+                    FrameHit(editor.Left + 24, editor.Top + 18) == Workspace,
                     "Hiding the vertical notebook column failed to give its space to the page editor and list.");
+                if (RailWidth > 0) Check(FrameHit(RailWidth / 2, header.Bottom + 24) == rail,
+                    "Hiding the notebook column took the native app rail's mouse target.");
             }
             else
             {
-                Check(Hit(editor.Left + 21, inset) == Workspace && Hit(page.Left + 17, inset) == Pages,
+                Check(FrameHit(editor.Left + 21, header.Bottom) == Workspace && FrameHit(page.Left + 17, header.Bottom) == Pages,
                     "The editor or page list lost its first usable row below the section color.");
-                if (Pinned) Check(Bounds(Books).Width == BookWidth && Hit(12, 8) == Books,
+                if (Pinned) Check(Bounds(Books).Width == BookWidth && FrameHit(12, body.Top + 8) == Books,
                     "Hiding the horizontal section row displaced the pinned notebook pane.");
             }
         }
@@ -353,7 +448,7 @@ internal static class NativeSectionTabTests
                                 " times and MoreTabs resized the native document " + writesDuringDrag + " times.");
                             var slot = strip.Host.StripBounds;
                             Check(!slot.IsEmpty && slot.Width == host.Frame.ClientSize.Width &&
-                                (bottom ? slot.Top == layout.DocumentBounds.Bottom : slot.Bottom == layout.DocumentBounds.Top),
+                                (bottom ? slot.Top == host.EditorArea().Bottom : slot.Bottom == host.EditorArea().Top),
                                 "The released drag did not restore the final native document reservation.");
                             host.CheckHidden();
                             // Office can briefly move an enabled editor before moving the
@@ -403,7 +498,33 @@ internal static class NativeSectionTabTests
     internal static void Run()
     {
         foreach (bool vertical in new[] { false, true })
+        foreach (bool pagesLeft in new[] { false, true })
+        foreach (bool bottom in new[] { false, true })
+        using (var host = new Editor { Vertical = vertical, PagesOnLeft = pagesLeft, HorizontalGutter = vertical ? 0 : 8 })
+        {
+            host.Arrange();
+            var slot = host.Layout.Reserve(atBottom: bottom);
+            host.Layout.SetNativeSectionTabsVisible(false);
+            host.CheckHidden();
+            host.CheckReplayBeforePoll();
+            Check(host.Layout.StillReserved(slot), "A native pane replay lost the dock.");
+            host.Layout.SetNativeSectionTabsVisible(true);
+            host.CheckVisible();
+        }
+        Console.WriteLine("PASS native page-list and editor bounds and hit targets survive repeated native child replays before a MoreTabs poll in both layouts and docks.");
+        foreach (bool vertical in new[] { false, true })
             foreach (bool bottom in new[] { false, true }) CheckRapidResize(vertical, bottom);
+        using (var host = new Editor { Vertical = true, PagesOnLeft = true, RailWidth = 40 })
+        {
+            host.Arrange();
+            host.Layout.Reserve();
+            host.Layout.SetNativeSectionTabsVisible(false);
+            host.CheckHidden();
+            host.CheckReplayBeforePoll();
+            host.CheckSidebarNotifications();
+            host.Layout.SetNativeSectionTabsVisible(true);
+            Check(host.Bounds(host.Books).Left == host.RailWidth, "Restoring the notebook column covered the app rail.");
+        }
         foreach (bool dockBottom in new[] { false, true })
         foreach (bool pagesLeft in new[] { false, true })
         using (var host = new Editor { Pinned = !pagesLeft, PagesOnLeft = pagesLeft })
@@ -413,6 +534,11 @@ internal static class NativeSectionTabTests
             host.CheckVisible();
             host.Layout.SetNativeSectionTabsVisible(false);
             host.CheckHidden();
+            if (host.Pinned)
+            {
+                host.CheckReplayBeforePoll();
+                host.CheckSidebarNotifications();
+            }
             host.ExerciseRedraw(slot);
             host.ExerciseNativeReflow();
             host.CheckLocationNotifications();
@@ -478,13 +604,12 @@ internal static class NativeSectionTabTests
             host.Layout.SetNativeSectionTabsVisible(false);
             host.CheckHidden();
             // Do not replace a later native pane allocation with our saved width.
-            var newer = host.Bounds(host.Pages);
-            newer.Width += 20;
-            NativeLayout.Move(host.Pages, newer);
+            host.SetPageListWidth(host.Bounds(host.Pages).Width + 20);
+            var newer = NativeLayout.Bounds(host.Pages, host.Frame.Handle);
             host.Layout.SetNativeSectionTabsVisible(true);
-            var restored = host.Bounds(host.Pages);
-            Check(restored.Width == newer.Width && restored.Left == newer.Left && restored.Bottom == newer.Bottom &&
-                restored.Top == RowHeight, "Restoring the native row lost a newer pane width or left page titles behind the row.");
+            var restored = NativeLayout.Bounds(host.Pages, host.Frame.Handle);
+            Check(restored.Width == newer.Width && restored.Bottom == newer.Bottom && restored.Left == newer.Left &&
+                host.Bounds(host.Pages).Top == RowHeight, "Restoring the native row lost a newer pane width or left page titles behind the row.");
         }
         foreach (bool vertical in new[] { false, true })
         using (var host = new Editor { Vertical = vertical })
@@ -510,6 +635,34 @@ internal static class NativeSectionTabTests
             finally
             {
                 if (source != IntPtr.Zero) DeleteObject(source);
+                DeleteObject(expected);
+                DeleteObject(actual);
+            }
+        }
+        using (var host = new Editor())
+        {
+            host.Layout.Reserve();
+            var doc = host.Layout.Document;
+            var original = NativeLayout.Bounds(doc, host.Frame.Handle);
+            var shape = CreateRectRgn(2, 1, original.Width - 1, original.Height - 2);
+            var expected = CreateRectRgn(2, 1, original.Width - 1, original.Height - 2);
+            var actual = CreateRectRgn(0, 0, 0, 0);
+            try
+            {
+                Check(SetWindowRgn(doc, shape, true) != 0, "The fixture could not set OneNote's document region.");
+                shape = IntPtr.Zero;
+                host.Layout.SetNativeSectionTabsVisible(false);
+                host.CheckHidden();
+                Check(GetWindowRgn(doc, actual) != 0 && EqualRgn(expected, actual),
+                    "Hiding the native tabs replaced the host's existing document region.");
+                host.Layout.SetNativeSectionTabsVisible(true);
+                Check(NativeLayout.Bounds(doc, host.Frame.Handle) == original &&
+                    GetWindowRgn(doc, actual) != 0 && EqualRgn(expected, actual),
+                    "Restoring the native tabs changed the document's bounds or original window region.");
+            }
+            finally
+            {
+                if (shape != IntPtr.Zero) DeleteObject(shape);
                 DeleteObject(expected);
                 DeleteObject(actual);
             }

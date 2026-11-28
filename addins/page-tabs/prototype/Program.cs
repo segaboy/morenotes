@@ -12,7 +12,8 @@ internal static class Program
     private static int Main(string[] args)
     {
         bool testing = args.Length > 0 && (String.Equals(args[0], "selftest", StringComparison.OrdinalIgnoreCase) ||
-            String.Equals(args[0], "sessiontest", StringComparison.OrdinalIgnoreCase));
+            String.Equals(args[0], "sessiontest", StringComparison.OrdinalIgnoreCase) ||
+            String.Equals(args[0], "consoletest", StringComparison.OrdinalIgnoreCase));
         try
         {
             if (testing)
@@ -61,6 +62,12 @@ internal static class Program
             return 0;
         }
         if (mode == "sessiontest" && args.Length == 3) { SavedSessionTests.ProcessPhase(Guid.Parse(args[1]), args[2]); return 0; }
+        if (mode == "consoletest" && args.Length <= 2)
+        {
+            if (args.Length == 1) ConsoleCloseTests.Run();
+            else ConsoleCloseTests.RunWorker(Guid.Parse(args[1]));
+            return 0;
+        }
         if (mode == "com")
         {
             var app = new One.Application();
@@ -127,6 +134,7 @@ internal static class Program
         if (mode == "bind") return 0;
         bool firstAttachment;
         using (var owner = new System.Threading.Mutex(false, @"Local\MoreTabs.Layout." + layouts[0].Frame.ToInt64(), out firstAttachment))
+        using (var consoleClose = mode == "run" ? new ConsoleCloseRequest() : null)
         using (var layout = layouts[0])
         {
             if (!firstAttachment)
@@ -143,6 +151,7 @@ internal static class Program
             var store = mode == "run" ? SessionStore.ForUser() : null;
             using (var strip = new PageStrip(layout.Frame, source, close, stop, store))
             {
+                if (consoleClose != null && consoleClose.Requested) return 0;
                 layout.ShowCaptions = strip.WantsCaptionRow;
                 Rectangle slot = layout.Reserve(mode == "run");
                 if (slot.IsEmpty)
@@ -157,11 +166,13 @@ internal static class Program
                             Console.WriteLine("Waiting for the editor: " + reported);
                         }
                         layout.ReleaseForDialog();
+                        if (consoleClose != null && consoleClose.Requested) return 0;
                         System.Threading.Thread.Sleep(500);
                         if (!NativeLayout.IsIconic(layout.Frame)) slot = layout.Reserve(true);
                     }
                     if (slot.IsEmpty) return WaitForEditor;
                 }
+                if (consoleClose != null && consoleClose.Requested) return 0;
                 strip.Attach(slot, layout);
                 layout.CheckHitTargets(strip.Host.Handle, slot);
                 Console.WriteLine("Child strip {0}; document now starts at {1}", slot, layout.DocumentBounds.Top);
@@ -204,11 +215,14 @@ internal static class Program
                 }
                 else if (mode == "run")
                 {
+                    if (consoleClose.Requested) return 0;
                     strip.RestoreOrSeed(previousFrame == frame ? previousTab : null);
+                    if (consoleClose.Requested) return 0;
                     strip.ConnectNativePageMenu(source.App);
                     previousFrame = frame;
                     Console.WriteLine("Tabs restored. Click + to pick a page or create a Quick Note.");
-                    bool detached = RunInteractive(layout, strip, null);
+                    bool detached = RunInteractive(layout, strip, null, consoleClose);
+                    if (consoleClose.Requested) return 0;
                     previousTab = strip.ActiveTabKey;
                     if (!closeRequested && failure == null && detached) return WaitForEditor;
                 }
@@ -222,7 +236,8 @@ internal static class Program
         return 0;
     }
 
-    internal static bool RunInteractive(NativeLayout layout, PageStrip strip, Action<Rectangle> observe)
+    internal static bool RunInteractive(NativeLayout layout, PageStrip strip, Action<Rectangle> observe,
+        ConsoleCloseRequest consoleClose = null)
     {
         int cancel = 0;
         bool detached = false;
@@ -244,7 +259,11 @@ internal static class Program
             {
                 try
                 {
-                    if (System.Threading.Volatile.Read(ref cancel) != 0) { Application.ExitThread(); return; }
+                    if (System.Threading.Volatile.Read(ref cancel) != 0 || (consoleClose != null && consoleClose.Requested))
+                    {
+                        Application.ExitThread();
+                        return;
+                    }
                     if (NativeLayout.IsIconic(layout.Frame)) return;
                     Rectangle fileRow, fileSlot;
                     if (!layout.Alive)
@@ -361,9 +380,12 @@ internal static class Program
             };
             strip.UpdateFocusShortcut();
             timer.Start();
-            Console.CancelKeyPress += cancelHandler;
+            // The production console handler already owns Ctrl+C and Ctrl+Break.
+            // Registering/unregistering another handler during CTRL_CLOSE_EVENT
+            // can wait on Windows' console dispatch while it waits for cleanup.
+            if (consoleClose == null) Console.CancelKeyPress += cancelHandler;
             try { Application.Run(); }
-            finally { Console.CancelKeyPress -= cancelHandler; }
+            finally { if (consoleClose == null) Console.CancelKeyPress -= cancelHandler; }
         }
         if (failure != null) throw failure;
         return cancel == 0 && (detached || !layout.Alive);

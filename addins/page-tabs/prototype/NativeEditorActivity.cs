@@ -9,7 +9,7 @@ using System.Windows.Forms;
 internal sealed class NativeEditorActivity : NativeWindow, IDisposable
 {
     private const uint PopupStart = 6, PopupEnd = 7, MoveSizeStart = 10, MoveSizeEnd = 11, LocationChange = 0x800B;
-    private const int SidebarChanged = 0x8001; // Private WM_APP message on this receiver.
+    private const int SidebarChanged = 0x8001, RepairSectionPanes = 0x8002;
     private readonly HashSet<IntPtr> popups = new HashSet<IntPtr>();
     private readonly WinEvent callback;
     private readonly IntPtr hook, locationHook, frame, document;
@@ -17,6 +17,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private readonly Action invalidateAppearance;
     private readonly NativeLayout layout;
     private bool movingOrSizing;
+    private IntPtr displacedPane;
     private Size clientSize;
     private DateTime settleUntil;
     private readonly Action<int> markGesture;
@@ -87,6 +88,18 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
                 if (movingOrSizing || DateTime.UtcNow < settleUntil) return;
                 bool displaced = window == document ? layout.DocumentDisplaced : layout.SectionTabWindowDisplaced(window);
                 if (!displaced) return;
+                if (window != document)
+                {
+                    // Office emits separate events for the row, notebook tree,
+                    // page list and editor. Reconcile the batch before the next
+                    // WM_TIMER, outside the accessibility callback.
+                    if (displacedPane != IntPtr.Zero) return;
+                    if (Handle != IntPtr.Zero && PostMessage(Handle, RepairSectionPanes, IntPtr.Zero, IntPtr.Zero))
+                    {
+                        displacedPane = window;
+                        return;
+                    }
+                }
             }
             wakeLayout();
         }
@@ -102,6 +115,17 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     }
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == RepairSectionPanes)
+        {
+            try
+            {
+                if (!layout.Alive || TrackingResize(layout.ClientBounds.Size) || !layout.TryRepairSectionPanes(displacedPane))
+                    wakeLayout();
+            }
+            catch (System.ComponentModel.Win32Exception) { wakeLayout(); } // OneNote replaced the frame mid-message.
+            finally { displacedPane = IntPtr.Zero; }
+            return;
+        }
         if (m.Msg == SidebarChanged) { wakeLayout(); return; }
         const int settingChange = 0x001A, sysColorChange = 0x0015, displayChange = 0x007E, themeChanged = 0x031A;
         const int dwmCompositionChanged = 0x031E, dwmColorizationColorChanged = 0x0320;

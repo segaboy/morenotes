@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -120,7 +121,7 @@ internal sealed partial class NativeLayout : IDisposable
     }
     internal bool StillReserved(Rectangle slot)
     {
-        if (!Alive || slot.IsEmpty || DocumentBounds != applied || !SelectLandmark(applied)) return false;
+        if (!Alive || slot.IsEmpty || DocumentBounds != PhysicalDocument(applied) || !SelectLandmark(DocumentBounds)) return false;
         if (AtBottom)
         {
             var ribbon = RibbonFaceBounds;
@@ -139,7 +140,7 @@ internal sealed partial class NativeLayout : IDisposable
         if (strip != IntPtr.Zero)
         {
             CheckRow(slot, slot.Top + slot.Height / 2, strip, "tab strip");
-            if (AtBottom) CheckRow(DocumentBounds, slot.Top - 1, Document, "document above bottom strip");
+            if (AtBottom) CheckRow(applied, slot.Top - 1, Document, "document above bottom strip");
         }
         bool editor = VerticalTabs || hiddenTabs != null;
         foreach (var point in SamplePoints(target, editor, Dpi))
@@ -171,7 +172,7 @@ internal sealed partial class NativeLayout : IDisposable
         get
         {
             if (!HasReservation || GetParent(Document) != Frame) return false;
-            try { return DocumentBounds != applied; }
+            try { return DocumentBounds != PhysicalDocument(applied); }
             catch (Win32Exception) { return false; }
         }
     }
@@ -229,7 +230,7 @@ internal sealed partial class NativeLayout : IDisposable
         // The dialog may leave the original editor visible, or hide its navigation.
         // Keep its reserved row even when OneNote has just laid the full document out again.
         bool ownsDocument = GetParent(Document) == Frame;
-        var body = ownsDocument ? DocumentBounds : Rectangle.Empty;
+        var body = ownsDocument ? LogicalDocument(DocumentBounds) : Rectangle.Empty;
         if (ownsDocument && body != applied && body != original)
         {
             // Windows may resize the owner as the modal dialog opens (for example at a new DPI).
@@ -241,7 +242,7 @@ internal sealed partial class NativeLayout : IDisposable
             return true;
         }
         if (!client.Contains(editorSlot) || FreeBottom(editorSlot) < editorSlot.Bottom) return false;
-        if (ownsDocument && body != applied) Move(Document, applied);
+        if (ownsDocument && body != applied && !PlaceDocument(applied)) return false;
         row = RowBounds;
         slot = editorSlot;
         return true;
@@ -277,6 +278,8 @@ internal sealed partial class NativeLayout : IDisposable
         {
             if (KeepHiddenLandmark(body)) return true;
             ReleaseTabGeometry(hostChanged: true);
+            // Releasing a projection also restores the document's native coordinate system.
+            body = DocumentBounds;
         }
         uint dpi = Dpi;
         var rows = knownRow == IntPtr.Zero ? Children(Document, "OneNote::NavigationUI") : new[] { knownRow };
@@ -334,7 +337,14 @@ internal sealed partial class NativeLayout : IDisposable
         if (client.Height - top < 3 * height || editorSlot.Width + widthChange < 120) return Rectangle.Empty;
         int y = AtBottom ? client.Height - height : top;
         PreviewRowBounds = new Rectangle(RowBounds.Left, y, RowBounds.Width + widthChange, height);
-        if (hiddenTabs != null)
+        if (ProjectionActive)
+        {
+            var header = ProjectionHeaderBounds;
+            if (header.Width + widthChange > 0)
+                PreviewSectionHeaderBounds = new Rectangle(header.Left, (AtBottom ? top : y + height) + headerTop,
+                    header.Width + widthChange, header.Height);
+        }
+        else if (hiddenTabs != null)
         {
             var header = hiddenTabs.Header;
             if (header.Width + widthChange > 0)
@@ -351,12 +361,14 @@ internal sealed partial class NativeLayout : IDisposable
         bool follow = resizing && HasReservation;
         if (!Alive || (!FrameEnabled && !modal) || (!follow && (!IsWindowVisible(Ribbon) || !IsWindowVisible(Document))))
             return Unavailable(waitForEditor, "OneNote replaced, disabled or hid a required layout window.");
-        Rectangle body = DocumentBounds, ribbon = RibbonBounds;
+        if (ProjectionActive && projectionDpi != Dpi) ReleaseTabGeometry(hostChanged: true);
+        Rectangle observed = DocumentBounds, body = LogicalDocument(observed), ribbon = RibbonBounds;
         if (body.Top != ribbon.Bottom && (applied.IsEmpty || body.Top != applied.Top))
             return Unavailable(waitForEditor, "Unrecognized host layout. Cannot reserve a row.");
         // OneNote sizes the frame, document and navigation children in separate passes.
-        if (!OverlapsHorizontally(ribbon, body) || (!follow && !SelectLandmark(body)))
+        if (!OverlapsHorizontally(ribbon, body) || (!follow && !SelectLandmark(observed)))
             return Unavailable(waitForEditor, "OneNote's navigation row or vertical page editor is hidden, covered or no longer aligned with the ribbon.");
+        body = LogicalDocument(DocumentBounds);
         bool bottom = atBottom ?? AtBottom;
         var client = ClientBounds;
         // When the host has already laid out the full document, use its new edge. When our
@@ -381,12 +393,18 @@ internal sealed partial class NativeLayout : IDisposable
         var next = Rectangle.FromLTRB(full.Left, bottom ? full.Top : slot.Bottom, full.Right, bottom ? slot.Top : full.Bottom);
         if (bottom && next.Bottom > body.Bottom && FreeBottom(Rectangle.FromLTRB(body.Left, body.Bottom, body.Right, next.Bottom)) != next.Bottom)
             return Unavailable(waitForEditor, "Another OneNote control occupies the space below the document.");
-        if (next != body) Move(Document, next);
+        if (!PlaceDocument(next))
+        {
+            // OneNote assigned the document its own shape. Give that shape back to
+            // the host and use the ordinary per-pane layout on this document.
+            ReleaseTabGeometry(hostChanged: true);
+            if (!PlaceDocument(next)) return Unavailable(waitForEditor, "OneNote did not accept the reserved document bounds.");
+        }
         original = full;
         applied = next;
         AtBottom = bottom;
-        if (follow && !modal && hiddenTabs != null) ReflowHiddenTabs(next);
-        if (DocumentBounds != next || (!follow && !SelectLandmark(next)) || RibbonBounds != ribbon)
+        if (follow && !modal && hiddenTabs != null) ReflowHiddenTabs(DocumentBounds);
+        if (DocumentBounds != PhysicalDocument(next) || (!follow && !SelectLandmark(DocumentBounds)) || RibbonBounds != ribbon)
             return Unavailable(waitForEditor, "OneNote did not preserve the reserved row.");
         RowBounds = row;
         editorSlot = slot;
@@ -476,9 +494,28 @@ internal sealed partial class NativeLayout : IDisposable
 
     public void Dispose()
     {
-        ReleaseTabGeometry();
-        notebookCollapse.Restore(Document, finalAttempt: true);
-        ReleaseFilePane();
+        ExceptionDispatchInfo failure = null;
+        RestoreWindowState(Document, Frame, delegate { ReleaseTabGeometry(); }, ref failure);
+        RestoreWindowState(Document, Frame, delegate { notebookCollapse.Restore(Document, finalAttempt: true); }, ref failure);
+        RestoreWindowState(filePane, Frame, ReleaseFilePane, ref failure);
+        RestoreWindowState(Document, Frame, ReleaseDocumentReservation, ref failure);
+        if (failure != null) failure.Throw();
+    }
+
+    // Office can destroy any one of these windows between the ownership check
+    // and the native call. Always finish restoring the other surviving surfaces.
+    private static void RestoreWindowState(IntPtr window, IntPtr parent, Action restore, ref ExceptionDispatchInfo failure)
+    {
+        try { restore(); }
+        catch (Exception error)
+        {
+            if (error is Win32Exception && (!IsWindow(parent) || GetParent(window) != parent)) return;
+            if (failure == null) failure = ExceptionDispatchInfo.Capture(error);
+        }
+    }
+
+    private void ReleaseDocumentReservation()
+    {
         if (!applied.IsEmpty && IsWindow(Frame) && GetParent(Document) == Frame)
         {
             Rectangle body = DocumentBounds;
