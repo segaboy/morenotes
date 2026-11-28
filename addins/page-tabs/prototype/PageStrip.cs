@@ -618,6 +618,7 @@ internal sealed partial class PageStrip : ToolStrip
     internal void ShowReadOnlyRow(Rectangle row, Rectangle slot)
     {
         ReleaseFocusShortcut();
+        ApplyAppearance(attachedLayout.Appearance(Host.Enabled, editorVisible: false));
         Host.Enabled = false;
         Host.Place(row, slot);
         FinishResizePreview();

@@ -4,10 +4,9 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using Microsoft.Win32;
 
 // Sample OneNote chrome only. Never sample the page editor.
-internal sealed class HostChrome
+internal sealed partial class HostChrome
 {
     internal uint Dpi;
     internal int Inset;
@@ -20,11 +19,19 @@ internal sealed class HostChrome
     internal bool DarkSections { get { return nativeDark ?? (Surface.GetBrightness() < 0.5f); } }
     internal bool Measured, HighContrast;
     internal bool AllowAnimation = true;
+    private readonly Func<OfficeThemePreference> readTheme;
+    private OfficeThemePreference? previousTheme;
+
+    internal HostChrome(Func<OfficeThemePreference> readTheme = null)
+    {
+        this.readTheme = readTheme ?? OfficeThemePreference.Read;
+    }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
     private DateTime nextRead;
     private bool verticalTabs;
-    private IntPtr previousHeader, previousPane;
+    private bool backdropFromRibbon;
+    private IntPtr previousHeader, previousPane, previousRibbon;
     private Size ribbonSize;
     private uint ribbonDpi;
     private Size ribbonInsets;
@@ -94,8 +101,7 @@ internal sealed class HostChrome
                 bool visible = true;
                 foreach (int x in new[] { origin.X, origin.X + width - 1, rightX, rightX + width - 1 })
                 {
-                    IntPtr hit = WindowFromPoint(new Point(x, y));
-                    if (hit != ribbon && !IsChild(ribbon, hit)) { visible = false; break; }
+                    if (!OwnsPoint(ribbon, new Point(x, y))) { visible = false; break; }
                 }
                 if (!visible) continue;
                 try
@@ -141,19 +147,29 @@ internal sealed class HostChrome
     }
 
     internal void Update(IntPtr navigation, uint dpi, bool force = false, bool vertical = false,
-        IntPtr pinnedPane = default(IntPtr))
+        IntPtr pinnedPane = default(IntPtr), IntPtr ribbon = default(IntPtr))
     {
         bool contrast = SystemInformation.HighContrast;
         bool layoutChanged = verticalTabs != vertical || previousHeader != navigation || previousPane != pinnedPane;
-        if (!force && Dpi == dpi && HighContrast == contrast && !layoutChanged && DateTime.UtcNow < nextRead) return;
+        if (!force && Dpi == dpi && HighContrast == contrast && !layoutChanged && previousRibbon == ribbon && DateTime.UtcNow < nextRead) return;
         nextRead = DateTime.UtcNow.AddSeconds(2);
         int animations;
         if (SystemParametersInfo(0x1042, 0, out animations, 0)) AllowAnimation = animations != 0; // SPI_GETCLIENTAREAANIMATION
-        if (Dpi != dpi || HighContrast != contrast)
+        var theme = readTheme();
+        if (HighContrast != contrast || (previousTheme.HasValue && !theme.SameAs(previousTheme.Value)))
+        {
+            // Hidden tabs can stay clipped for the whole session. Even a valid
+            // wallpaper tint or section palette belongs to the previous theme.
+            Measured = false;
+            Backdrop = null;
+            NavigationBounds = Rectangle.Empty;
+            nativeDark = null;
+        }
+        previousTheme = theme;
+        if (Dpi != dpi)
         {
             // Retain the measured logical inset when moving a covered window between monitors.
             Inset = Dpi == 0 ? Px(25, dpi) : (int)Math.Round(Inset * (double)dpi / Dpi);
-            if (HighContrast != contrast) Measured = false;
         }
         if (layoutChanged)
         {
@@ -162,6 +178,7 @@ internal sealed class HostChrome
         }
         previousHeader = navigation;
         previousPane = pinnedPane;
+        previousRibbon = ribbon;
         verticalTabs = vertical;
         Dpi = dpi;
         HighContrast = contrast;
@@ -173,15 +190,18 @@ internal sealed class HostChrome
             nativeDark = null;
             return;
         }
-        Color background;
-        Rectangle bounds = Rectangle.Empty;
-        NavigationBackdrop profile;
-        bool sampledBand = false;
-        if (navigation != IntPtr.Zero && TryReadNavigationBand(navigation, pinnedPane, dpi, out bounds, out background, out profile))
+        Color background = Color.Empty;
+        Rectangle navBounds = Rectangle.Empty, ribbonBounds = Rectangle.Empty;
+        NavigationBackdrop profile = null;
+        bool sampledNavigation = navigation != IntPtr.Zero &&
+            TryReadNavigationBand(navigation, pinnedPane, dpi, out navBounds, out background, out profile);
+        bool sampledRibbon = !sampledNavigation && ribbon != IntPtr.Zero &&
+            TryReadRibbonBackdrop(ribbon, dpi, out ribbonBounds, out background, out profile);
+        if (sampledNavigation || sampledRibbon)
         {
-            sampledBand = true;
             if (background.ToArgb() != Surface.ToArgb()) nativeDark = null;
-            NavigationBounds = bounds;
+            backdropFromRibbon = sampledRibbon;
+            NavigationBounds = sampledRibbon ? ribbonBounds : navBounds;
             Backdrop = profile;
             Surface = background;
             Measured = true;
@@ -194,10 +214,12 @@ internal sealed class HostChrome
             nativeDark = null;
             Measured = true;
         }
-        else if (!layoutChanged && Backdrop != null && !bounds.IsEmpty)
+        else if (!layoutChanged && Backdrop != null)
         {
-            // Keep the last good tint aligned to the window while its navigation is covered.
-            NavigationBounds = bounds;
+            // A task pane can leave the ribbon wider than the document. Keep a
+            // covered gradient anchored to the surface it was measured across.
+            var bounds = backdropFromRibbon ? ribbonBounds : navBounds;
+            if (!bounds.IsEmpty) NavigationBounds = bounds;
         }
         if (navigation != IntPtr.Zero && !vertical)
         {
@@ -209,7 +231,7 @@ internal sealed class HostChrome
                 {
                     Inset = left;
                     InsetMeasured = true;
-                    if (!sampledBand && Backdrop == null)
+                    if (!sampledNavigation && !sampledRibbon && Backdrop == null)
                     {
                         if (Surface.ToArgb() != iconSurface.ToArgb()) nativeDark = null;
                         Surface = iconSurface;
@@ -220,7 +242,7 @@ internal sealed class HostChrome
                 nativeDark = SectionPalette.DarkPalette(band) ?? nativeDark;
             }
         }
-        if (!Measured) Surface = FallbackSurface();
+        if (!Measured) Surface = theme.FallbackSurface;
     }
 
     private static Rectangle ScreenBounds(IntPtr window)
@@ -246,6 +268,13 @@ internal sealed class HostChrome
         if (pane.Width > 2 * margin && pane.Top == row.Top && pane.Right == row.Left && pane.Height >= row.Height)
             bounds = Rectangle.FromLTRB(pane.Left, row.Top, row.Right, row.Bottom);
         var samples = new Color[17];
+        return ReadBandStations(header, bounds, row.Top + 1, depth, margin, samples, row.Left - bounds.Left, pinnedPane) &&
+            ResolveNavigationBand(samples, out surface, out profile);
+    }
+
+    private static bool ReadBandStations(IntPtr owner, Rectangle bounds, int top, int depth, int margin, Color[] samples,
+        int split = 0, IntPtr leftPane = default(IntPtr))
+    {
         var columns = new int[samples.Length];
         var owners = new IntPtr[samples.Length];
         using (var region = new Region())
@@ -255,22 +284,21 @@ internal sealed class HostChrome
             for (int i = 0; i < samples.Length; i++)
             {
                 int x = bounds.Left + (int)((long)(bounds.Width - 1) * i / (samples.Length - 1));
-                bool inPane = x < row.Left;
-                var source = inPane ? pane : row;
-                x = Math.Max(source.Left + margin, Math.Min(x, source.Right - margin - 1));
-                var point = new Point(x, row.Top + 1);
-                IntPtr owner = inPane ? pinnedPane : header;
-                if (!OwnsPoint(owner, point) || !OwnsPoint(owner, new Point(x, point.Y + depth / 2)) ||
-                    !OwnsPoint(owner, new Point(x, point.Y + depth - 1))) continue;
+                bool inPane = x < bounds.Left + split;
+                int left = bounds.Left + (inPane ? 0 : split), right = inPane ? bounds.Left + split : bounds.Right;
+                x = Math.Max(left + margin, Math.Min(x, right - margin - 1));
+                IntPtr source = inPane ? leftPane : owner;
+                if (!OwnsPoint(source, new Point(x, top)) || !OwnsPoint(source, new Point(x, top + depth / 2)) ||
+                    !OwnsPoint(source, new Point(x, top + depth - 1))) continue;
                 columns[i] = x - bounds.Left;
-                owners[i] = owner;
+                owners[i] = source;
                 region.Union(new Rectangle(columns[i], 0, 1, depth));
                 visible++;
             }
             if (visible * 3 < 2 * samples.Length) return false;
             using (var band = new Bitmap(bounds.Width, depth))
             {
-                var origin = new Point(bounds.Left, row.Top + 1);
+                var origin = new Point(bounds.Left, top);
                 if (!CopyColumns(band, region, origin)) return false;
                 var colors = new List<int>(depth);
                 for (int i = 0; i < samples.Length; i++)
@@ -284,7 +312,7 @@ internal sealed class HostChrome
                 }
             }
         }
-        return ResolveNavigationBand(samples, out surface, out profile);
+        return true;
     }
 
     // Copy all verified columns in one desktop readback. The destination clip excludes
@@ -316,6 +344,9 @@ internal sealed class HostChrome
 
     private static bool OwnsPoint(IntPtr owner, Point point)
     {
+        // WindowFromPoint can still name an offscreen window. Reading from
+        // the desktop there, or in a gap between monitors, can yield black.
+        if (owner == IntPtr.Zero || MonitorFromPoint(point, 0) == IntPtr.Zero) return false;
         IntPtr hit = WindowFromPoint(point);
         return hit == owner || IsChild(owner, hit);
     }
@@ -376,8 +407,7 @@ internal sealed class HostChrome
                 for (int x = 6; x < 64 && Px(x, dpi) < client.Right; x += 12)
                 {
                     var p = new Point(origin.X + Px(x, dpi), origin.Y + Px(y, dpi));
-                    var hit = WindowFromPoint(p);
-                    if (hit != header && !IsChild(header, hit)) continue;
+                    if (!OwnsPoint(header, p)) continue;
                     int rgb = GetPixel(dc, p.X, p.Y);
                     if (rgb != -1) colors.Add(rgb);
                 }
@@ -410,23 +440,6 @@ internal sealed class HostChrome
         return best >= 3 && best * 2 > pixels.Count;
     }
 
-    private static Color FallbackSurface()
-    {
-        const string office = @"HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Common";
-        const string windows = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-        try
-        {
-            object theme = Registry.GetValue(office, "UI Theme", null);
-            if (Object.Equals(theme, 4)) return Color.FromArgb(26, 25, 25);
-            if (Object.Equals(theme, 3)) return Color.FromArgb(62, 62, 62);
-            if (Object.Equals(theme, 0) || Object.Equals(theme, 5)) return Color.FromArgb(244, 244, 244);
-            if (Object.Equals(Registry.GetValue(windows, "AppsUseLightTheme", null), 0)) return Color.FromArgb(26, 25, 25);
-        }
-        catch (System.Security.SecurityException) { }
-        catch (UnauthorizedAccessException) { }
-        return SystemColors.Control;
-    }
-
     private static bool TryRead(IntPtr navigation, uint dpi, bool lookForIcon, out Color surface, out int left, out Color band)
     {
         surface = Color.Empty;
@@ -442,8 +455,7 @@ internal sealed class HostChrome
         foreach (int x in new[] { margin, size.Width / 2, size.Width - margin - 1 })
             foreach (int y in new[] { margin, size.Height / 2, size.Height - margin - 1 })
             {
-                IntPtr hit = WindowFromPoint(new Point(origin.X + x, origin.Y + y));
-                if (hit != navigation && !IsChild(navigation, hit)) return false;
+                if (!OwnsPoint(navigation, new Point(origin.X + x, origin.Y + y))) return false;
             }
         using (var image = new Bitmap(size.Width, size.Height))
         using (var graphics = Graphics.FromImage(image))
@@ -508,6 +520,7 @@ internal sealed class HostChrome
     [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out RECT rect);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref Point p);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
     [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);

@@ -56,7 +56,7 @@ internal static class NativeSectionTabTests
         internal readonly NativeLayout Layout;
         internal bool Vertical, Pinned, PagesOnLeft, Collapsed;
 
-        internal Editor()
+        internal Editor(Func<OfficeThemePreference> readTheme = null)
         {
             Frame.Controls.AddRange(new Control[] { ribbon, document });
             Frame.Show();
@@ -72,7 +72,7 @@ internal static class NativeSectionTabTests
             Child(Workspace, "OneNote::DocumentCanvas");
             document.SizeChanged += delegate { Arrange(); };
             Arrange();
-            Layout = new NativeLayout(Frame.Handle, document.Handle, ribbon.Handle);
+            Layout = new NativeLayout(Frame.Handle, document.Handle, ribbon.Handle, readTheme: readTheme);
         }
 
         private static IntPtr Child(IntPtr parent, string name)

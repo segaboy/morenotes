@@ -17,6 +17,7 @@ internal static class NavigationBackdropTests
 
     internal static void Run()
     {
+        CheckRibbonMaterial();
         // Distinct RGB values from a tinted surface, interspersed with text pixels.
         var header = Enumerable.Range(0, 12).Select(i => ColorTranslator.ToWin32(
             Color.FromArgb(35 + i / 3, 27 + i % 3, 43 + i / 4))).ToList();
@@ -99,6 +100,71 @@ internal static class NavigationBackdropTests
             CheckRendered(strip, null, flat, nativeBounds);
         }
         Console.WriteLine("PASS horizontal and vertical navigation tint sampling, live gradient replacement, flat and high contrast surfaces.");
+    }
+
+    private static void CheckRibbonMaterial()
+    {
+        Color surface;
+        NavigationBackdrop profile;
+        CheckBrandedRibbonMaterial();
+        var gray = Enumerable.Repeat(Color.FromArgb(82, 82, 82), 17).ToArray();
+        Check(HostChrome.ResolveRibbonBackdrop(gray, Color.FromArgb(89, 85, 85), Color.FromArgb(84, 83, 85),
+            out surface, out profile) && profile != null && Near(surface, Color.FromArgb(87, 84, 85)),
+            "A flat upper ribbon erased the tint observed nearer the navigation row.");
+        foreach (int level in new[] { 40, 198 })
+        {
+            var tint = Enumerable.Range(0, 17).Select(i => Color.FromArgb(level + i, level + 4, level + 16 - i)).ToArray();
+            var leftGutter = Color.FromArgb(level + 3, level + 5, level + 13);
+            var rightGutter = Color.FromArgb(level + 14, level + 7, level + 2);
+            var partlyCovered = (Color[])tint.Clone();
+            partlyCovered[4] = Color.Empty;
+            Check(HostChrome.ResolveRibbonBackdrop(partlyCovered, leftGutter, rightGutter, out surface, out profile) &&
+                profile != null && Near(surface, tint[8]), "The verified ribbon margins lost the Office material tint.");
+
+            var face = Enumerable.Repeat(Color.FromArgb(level + 35, level + 35, level + 35), tint.Length).ToArray();
+            Check(!HostChrome.ResolveRibbonBackdrop(face, leftGutter, rightGutter, out surface, out profile),
+                "A solid ribbon card that differed from the outside gutters set the navigation color.");
+            Check(!HostChrome.ResolveRibbonBackdrop(tint, leftGutter, Color.Empty, out surface, out profile),
+                "An unobservable ribbon gutter was used to validate the material.");
+            for (int i = 5; i <= 11; i++) tint[i] = Color.OrangeRed;
+            Check(!HostChrome.ResolveRibbonBackdrop(tint, leftGutter, rightGutter, out surface, out profile),
+                "An unrelated band of pixels on the ribbon became part of the navigation tint.");
+        }
+
+        // The offscreen fixture cannot own desktop pixels, even with a valid child HWND.
+        using (var host = new NativeSectionTabTests.Editor())
+        {
+            Rectangle bounds;
+            Check(!HostChrome.TryReadRibbonBackdrop(host.Layout.Ribbon, host.Layout.Dpi, out bounds, out surface, out profile),
+                "An offscreen ribbon produced a measured Office surface.");
+        }
+    }
+
+    private static void CheckBrandedRibbonMaterial()
+    {
+        var purple = Color.FromArgb(119, 25, 170);
+        var title = Enumerable.Repeat(purple, 17).ToArray();
+        var edges = new[] { Color.FromArgb(238, 232, 231), Color.FromArgb(236, 233, 239) };
+        Color surface;
+        NavigationBackdrop profile;
+        Check(HostChrome.ResolveBrandedRibbonBackdrop(title, edges, edges, out surface, out profile) &&
+            profile != null && Near(surface, Color.FromArgb(237, 233, 235)),
+            "The purple Office title replaced the light window material between the ribbon gutters.");
+        var white = new[] { Color.White, Color.White };
+        Check(HostChrome.ResolveBrandedRibbonBackdrop(title, white, white, out surface, out profile) &&
+            surface.ToArgb() == Color.White.ToArgb() && profile == null, "Flat white margins acquired a false tint.");
+        Check(HostChrome.ResolveBrandedRibbonBackdrop(Enumerable.Repeat(Color.White, 17).ToArray(), edges, edges,
+            out surface, out profile) && profile != null && Near(surface, Color.FromArgb(237, 233, 235)),
+            "A white title erased the light Office material below it.");
+        Check(!HostChrome.ResolveBrandedRibbonBackdrop(Enumerable.Repeat(Color.Gray, 17).ToArray(), edges, edges,
+            out surface, out profile), "A neutral ribbon card was treated as a branded title.");
+        var covered = (Color[])title.Clone();
+        for (int i = 5; i <= 11; i++) covered[i] = Color.OrangeRed;
+        Check(!HostChrome.ResolveBrandedRibbonBackdrop(covered, edges, edges, out surface, out profile),
+            "An overlaid band on the title was accepted as the OneNote brand.");
+        foreach (Color invalid in new[] { Color.Empty, Color.SlateGray })
+            Check(!HostChrome.ResolveBrandedRibbonBackdrop(title, edges, new[] { invalid, edges[1] }, out surface, out profile),
+                "An unverified second reading of the left gutter set the Office background.");
     }
 
     internal static void CheckBottomGutters(PageStrip strip)

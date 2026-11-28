@@ -20,17 +20,21 @@ internal sealed partial class NativeLayout : IDisposable
     internal readonly IntPtr Ribbon;
     private readonly IntPtr knownRow, knownWorkspace;
     private IntPtr landmark;
-    private readonly HostChrome chrome = new HostChrome();
+    private readonly HostChrome chrome;
     private bool foreground;
     internal void InvalidateAppearance() { chrome.InvalidateAppearance(); }
     internal IntPtr NavigationHeader { get; private set; }
     internal IntPtr PinnedNavigationPane { get; private set; }
     internal bool VerticalTabs { get; private set; }
     internal string WaitReason { get; private set; }
-    internal HostChrome Appearance(bool force = false)
+    internal HostChrome Appearance(bool force = false, bool editorVisible = true)
     {
         bool active = GetForegroundWindow() == Frame;
-        chrome.Update(NavigationHeader, Dpi, force || active != foreground, VerticalTabs, PinnedNavigationPane);
+        bool editor = editorVisible && GetParent(Document) == Frame;
+        var navigation = editor && GetParent(NavigationHeader) == Document ? NavigationHeader : IntPtr.Zero;
+        var pinnedPane = editor && GetParent(PinnedNavigationPane) == Document ? PinnedNavigationPane : IntPtr.Zero;
+        var ribbon = (HidingSectionTabs || navigation == IntPtr.Zero) && GetParent(Ribbon) == Frame ? Ribbon : IntPtr.Zero;
+        chrome.Update(navigation, Dpi, force || active != foreground, VerticalTabs, pinnedPane, ribbon);
         foreground = active;
         return chrome;
     }
@@ -47,13 +51,15 @@ internal sealed partial class NativeLayout : IDisposable
     internal IntPtr StripWindow;
     internal bool ShowCaptions = true;
 
-    internal NativeLayout(IntPtr frame, IntPtr document, IntPtr ribbon, IntPtr navigationRow = default(IntPtr), IntPtr workspace = default(IntPtr))
+    internal NativeLayout(IntPtr frame, IntPtr document, IntPtr ribbon, IntPtr navigationRow = default(IntPtr),
+        IntPtr workspace = default(IntPtr), Func<OfficeThemePreference> readTheme = null)
     {
         Frame = frame;
         Document = document;
         Ribbon = ribbon;
         knownRow = landmark = navigationRow;
         knownWorkspace = workspace;
+        chrome = new HostChrome(readTheme);
     }
 
     internal static List<NativeLayout> Discover(bool requireMatch = true)

@@ -95,5 +95,80 @@ internal static class NativeSectionHeaderTests
                 "Restoring native tabs left a visible replacement accent or an empty gap.");
         }
         Console.WriteLine("PASS live section-header toggle, top-only rounded paint, native tracked and untracked page colors, dark and contrast palettes.");
+        if (!SystemInformation.HighContrast)
+        {
+            CheckHiddenThemeChange(false, false);
+            CheckHiddenThemeChange(true, true);
+            Console.WriteLine("PASS running Office theme changes with projected tabs, cached wallpaper tint, read-only strip and active section colors.");
+        }
+    }
+
+    private static void CheckHiddenThemeChange(bool vertical, bool bottom)
+    {
+        var preference = new OfficeThemePreference(5, 1);
+        var pages = new PrototypeTests.TestPages();
+        pages.Navigate("a/1");
+        using (var host = new NativeSectionTabTests.Editor(() => preference) { Vertical = vertical, PagesOnLeft = vertical })
+        using (var strip = new PageStrip(host.Frame.Handle, pages, delegate {}, e => { throw e; }, new SessionStore(null)))
+        {
+            host.Arrange();
+            var layout = host.Layout;
+            var slot = layout.Reserve(atBottom: bottom);
+            strip.Attach(slot, layout);
+            strip.RestoreOrSeed();
+
+            // The fixture is offscreen. Seed the last good measurement from the visible native row.
+            var chrome = layout.Appearance(true);
+            Color tint;
+            var profile = NavigationBackdrop.FromSamples(new[] { Color.Lavender, Color.MistyRose }, out tint);
+            chrome.Backdrop = profile;
+            chrome.Surface = tint;
+            chrome.Measured = true;
+            chrome.NavigationBounds = host.Frame.RectangleToScreen(new Rectangle(0, 80, 900, 36));
+            PrototypeTests.Option(strip, "Tab layout", "Show OneNote section tabs").PerformClick();
+            Check(layout.ProjectionActive, "The theme test could not establish the hidden native layout.");
+            preference = new OfficeThemePreference(5, 0); // An explicit Office theme ignores Windows app mode.
+            layout.InvalidateAppearance();
+            strip.Attach(slot, layout);
+            Check(ReferenceEquals(chrome.Backdrop, profile) && strip.Host.BackColor.ToArgb() == tint.ToArgb(),
+                "Hiding the native row discarded the same Office theme's measured wallpaper tint: expected " + tint +
+                ", observed " + chrome.Surface + ", measured=" + chrome.Measured + ", ribbon=" + host.Frame.Bounds + ".");
+
+            preference = new OfficeThemePreference(3, 1);
+            if (vertical) layout.InvalidateAppearance();
+            else System.Threading.Thread.Sleep(2100); // Office can change theme without a Windows broadcast.
+            strip.Attach(slot, layout);
+            Color gray = Color.FromArgb(62, 62, 62), black = Color.FromArgb(26, 25, 25);
+            Check(!chrome.Measured && chrome.Backdrop == null && strip.Host.BackColor.ToArgb() == gray.ToArgb(),
+                "The hidden native tabs kept a previous Office theme's measured color or wallpaper tint.");
+            CheckPaint(strip, layout, SectionPalette.Native(pages.SectionColor("a/1"), true), gray);
+
+            // File > Account permits choosing another dark Office theme while the strip is read-only.
+            strip.ShowReadOnlyRow(layout.RowBounds, slot);
+            preference = new OfficeThemePreference(4, 1);
+            layout.InvalidateAppearance();
+            strip.ShowReadOnlyRow(layout.RowBounds, slot);
+            Check(!strip.Host.Enabled && strip.Host.BackColor.ToArgb() == black.ToArgb(),
+                "The read-only strip did not update from Dark Gray to Black.");
+            strip.Attach(slot, layout);
+            CheckPaint(strip, layout, SectionPalette.Native(pages.SectionColor("a/1"), true), black);
+
+            preference = new OfficeThemePreference(0, 1);
+            layout.InvalidateAppearance();
+            strip.Attach(slot, layout);
+            var light = Color.FromArgb(244, 244, 244);
+            Check(strip.Host.Enabled && strip.Host.BackColor.ToArgb() == light.ToArgb(),
+                "The running strip did not return to the light Office theme.");
+            CheckPaint(strip, layout, SectionPalette.Native(pages.SectionColor("a/1"), false), light);
+            preference = new OfficeThemePreference(6, 0); // Use system setting.
+            layout.InvalidateAppearance();
+            strip.Attach(slot, layout);
+            Check(strip.Host.BackColor.ToArgb() == black.ToArgb(), "The system Office theme did not follow Windows dark mode.");
+            preference = new OfficeThemePreference(6, 1);
+            layout.InvalidateAppearance();
+            strip.Attach(slot, layout);
+            Check(strip.Host.BackColor.ToArgb() == light.ToArgb(), "The system Office theme did not follow Windows light mode.");
+            host.CheckHidden();
+        }
     }
 }
