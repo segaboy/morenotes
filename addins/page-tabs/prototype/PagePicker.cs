@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml;
@@ -22,26 +23,6 @@ internal class AnchoredPicker : StripMenuButton
     }
 }
 
-internal sealed class PagePicker : AnchoredPicker
-{
-    internal readonly ToolStripMenuItem QuickNote, KeepCurrent;
-
-    internal PagePicker(IPages pages, Action<SavedPage> open, Action quickNote, Action keepCurrent)
-    {
-        Text = "+";
-        Enabled = pages != null;
-        AccessibleName = "Open a page in a new tab";
-        AccessibleDescription = ToolTipText = "Open a page in a new tab in its notebook group.";
-        AutoToolTip = false;
-        DisplayStyle = ToolStripItemDisplayStyle.None;
-        ShowDropDownArrow = false;
-        Overflow = ToolStripItemOverflow.Never;
-        QuickNote = new ToolStripMenuItem("New Quick Note", null, delegate { quickNote(); });
-        KeepCurrent = new ToolStripMenuItem("Keep current page in a tab", null, delegate { keepCurrent(); });
-        HierarchyPicker.Attach(this, pages, open, null, new ToolStripSeparator(), QuickNote, KeepCurrent);
-    }
-}
-
 internal enum PickerRowKind { Notebook, SectionGroup, Section, Page }
 
 // Keep the native menu item for submenu navigation, keyboard selection and accessibility.
@@ -49,6 +30,10 @@ internal sealed class PickerRow : ToolStripMenuItem
 {
     private readonly PickerRowKind kind;
     private readonly Color storedColor;
+    private Func<bool> isBookmarked;
+    private Action<bool> setBookmark;
+    private bool starHovered;
+    private string rowTip;
     internal int PageDepth { get; private set; }
     internal PickerRow(PickerRowKind kind, string name, string id, Color color, ToolStripDropDown menu, int depth = 0)
         : base(name.Replace("&", "&&"))
@@ -64,6 +49,50 @@ internal sealed class PickerRow : ToolStripMenuItem
             Math.Max(HostChrome.Px(28, dpi), menu.Font.Height + HostChrome.Px(6, dpi)));
     }
 
+    internal void EnableBookmark(Func<bool> read, Action<bool> write)
+    {
+        isBookmarked = read;
+        setBookmark = write;
+        rowTip = ToolTipText;
+        AccessibleDescription = rowTip + ". Ctrl+D toggles the bookmark.";
+    }
+    internal bool Bookmarked { get { return isBookmarked != null && isBookmarked(); } }
+    internal Rectangle BookmarkBounds
+    {
+        get
+        {
+            if (setBookmark == null || Owner == null) return Rectangle.Empty;
+            uint dpi = ((TabRenderer)Owner.Renderer).Dpi;
+            return new Rectangle(HostChrome.Px(3, dpi), 0, HostChrome.Px(22, dpi), Height);
+        }
+    }
+    internal void SetBookmark(bool keep)
+    {
+        if (setBookmark != null) setBookmark(keep);
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        ShowStarHover(BookmarkBounds.Contains(e.Location));
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        ShowStarHover(false);
+        base.OnMouseLeave(e);
+    }
+    private void ShowStarHover(bool hot)
+    {
+        if (hot == starHovered) return;
+        starHovered = hot;
+        RefreshBookmark();
+    }
+    internal void RefreshBookmark()
+    {
+        if (setBookmark == null) return;
+        ToolTipText = starHovered ? (Bookmarked ? "Remove bookmark" : "Add bookmark") : rowTip;
+        Invalidate();
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var palette = (TabRenderer)Owner.Renderer;
@@ -73,8 +102,11 @@ internal sealed class PickerRow : ToolStripMenuItem
         var g = e.Graphics;
         g.Clear(background);
 
-        int left = HostChrome.Px(8, palette.Dpi);
-        int textLeft = HostChrome.Px(kind == PickerRowKind.Page ? 12 + 16 * PageDepth : 36, palette.Dpi);
+        int inset = HostChrome.Px(8, palette.Dpi);
+        int actions = BookmarkBounds.Width;
+        if (actions > 0) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, background, Bookmarked, starHovered);
+        int left = inset + actions;
+        int textLeft = actions + HostChrome.Px(kind == PickerRowKind.Page ? 12 + 16 * PageDepth : 36, palette.Dpi);
         if (kind != PickerRowKind.Page)
         {
             int height = HostChrome.Px(20, palette.Dpi);
@@ -83,7 +115,7 @@ internal sealed class PickerRow : ToolStripMenuItem
             if (palette.HighContrast || (storedColor.IsEmpty && !palette.UsesCustomColors)) color = ink;
             DrawIcon(g, left, height, palette, color, ink, background);
         }
-        int right = Math.Min(Width, Owner.ClientSize.Width - Bounds.Left) - left;
+        int right = Math.Min(Width, Owner.ClientSize.Width - Bounds.Left) - inset;
         int arrow = HasDropDownItems ? HostChrome.Px(10, palette.Dpi) : 0;
         var title = new Rectangle(textLeft, 0, Math.Max(0, right - arrow - textLeft), Height);
         TextRenderer.DrawText(g, AccessibleName, Font, title, ink, TextFormatFlags.NoPrefix |
@@ -149,12 +181,14 @@ internal sealed class HierarchyPicker
     private readonly IPages pages;
     private readonly Action<SavedPage> pickPage;
     private readonly Action<string, string> pickSection;
+    private readonly BookmarkPicker bookmarks;
 
-    private HierarchyPicker(IPages pages, Action<SavedPage> pickPage, Action<string, string> pickSection)
+    internal HierarchyPicker(IPages pages, Action<SavedPage> pickPage, Action<string, string> pickSection, BookmarkPicker bookmarks = null)
     {
         this.pages = pages;
         this.pickPage = pickPage;
         this.pickSection = pickSection;
+        this.bookmarks = bookmarks;
     }
 
     internal static void Attach(ToolStripDropDownItem root, IPages pages, Action<SavedPage> pickPage,
@@ -162,15 +196,21 @@ internal sealed class HierarchyPicker
     {
         root.Enabled = pages != null;
         var picker = new HierarchyPicker(pages, pickPage, pickSection);
-        AttachMenu(root, true, delegate { picker.Populate(root, "", null, null, "", footer.Length); }, footer);
+        picker.AttachRoot(root, null, null, footer);
     }
 
-    private static void AttachMenu(ToolStripDropDownItem parent, bool root, Action populate, params ToolStripItem[] footer)
+    internal void AttachRoot(ToolStripDropDownItem root, BookmarkNotebook notebook, BookmarkLocation section, ToolStripItem[] footer)
+    {
+        string id = section != null ? section.SectionId : notebook != null ? notebook.Id : "";
+        AttachMenu(root, true, delegate { Populate(root, id, notebook, section, "", footer.Length); }, footer);
+    }
+
+    private void AttachMenu(ToolStripDropDownItem parent, bool root, Action populate, params ToolStripItem[] footer)
     {
         // Give the root its own palette. Child menus inherit it and stay owned by their menu item.
-        if (root)
+        if (root || bookmarks != null)
         {
-            var rootMenu = new ToolStripDropDownMenu();
+            var rootMenu = bookmarks == null ? new ToolStripDropDownMenu() : new BookmarkPickerMenu();
             parent.DropDown = rootMenu;
             parent.Disposed += delegate { rootMenu.Dispose(); };
         }
@@ -181,8 +221,8 @@ internal sealed class HierarchyPicker
         if (footer.Length == 0) menu.Items.Add("Loading...");
         parent.DropDownOpening += delegate {
             var palette = (TabRenderer)parent.Owner.Renderer;
-            if (root) menu.Renderer = palette = palette.NotebookMenu;
-            int width = HostChrome.Px(220, palette.Dpi);
+            menu.Renderer = palette = root ? palette.NotebookMenu : palette;
+            int width = HostChrome.Px(bookmarks == null ? 220 : 242, palette.Dpi);
             // The root follows the strip's DPI font. Let child menus inherit it across monitor changes.
             menu.MinimumSize = menu.MaximumSize = new Size(width, 0);
             populate();
@@ -205,13 +245,25 @@ internal sealed class HierarchyPicker
             int count = 0;
             // OneNote returns pages as ordered siblings. pageLevel supplies the parent relationship.
             var ancestors = new string[3];
-            string empty = id.Length == 0 ? "No open notebooks" : section == null ? "No sections" : "No pages";
+            string empty = notebook == null ? "No open notebooks" : section == null || section.IsSectionGroup ? "No sections" : "No pages";
             try
             {
-                foreach (var node in pages.PickerChildren(id))
+                if (notebook != null && String.IsNullOrEmpty(id))
                 {
-                    var item = MakeItem(node, notebook, section, path, menu, ancestors);
-                    if (item != null) menu.Items.Insert(count++, item);
+                    // Legacy/offline references may lack a stable ID. Never browse a broader
+                    // root when the caller asked for one particular notebook or section.
+                    empty = "This bookmark is unavailable in the open notebooks.";
+                }
+                else
+                {
+                    var nodes = pages.PickerChildren(id).ToList();
+                    bool resolveLinks = bookmarks != null && section != null && !section.IsSectionGroup &&
+                        bookmarks.HasUnresolvedPages(section, nodes);
+                    foreach (var node in nodes)
+                    {
+                        var item = MakeItem(node, notebook, section, path, menu, ancestors, resolveLinks);
+                        if (item != null) menu.Items.Insert(count++, item);
+                    }
                 }
             }
             catch (Exception error)
@@ -225,7 +277,7 @@ internal sealed class HierarchyPicker
     }
 
     private ToolStripMenuItem MakeItem(XElement node, BookmarkNotebook notebook, BookmarkLocation section, string path,
-        ToolStripDropDown menu, string[] ancestors)
+        ToolStripDropDown menu, string[] ancestors, bool resolveLinks)
     {
         string id = (string)node.Attribute("ID"), name = (string)node.Attribute("name");
         if (String.IsNullOrEmpty(id)) return null;
@@ -241,23 +293,32 @@ internal sealed class HierarchyPicker
                 color = notebook.Color;
                 break;
             case "SectionGroup":
-                if ((bool?)node.Attribute("isRecycleBin") == true) return null;
+                if ((bool?)node.Attribute("isRecycleBin") == true || notebook == null) return null;
                 kind = PickerRowKind.SectionGroup;
                 break;
             case "Section":
                 if ((bool?)node.Attribute("isDeletedPages") == true || notebook == null) return null;
                 kind = PickerRowKind.Section;
                 color = NotebookPages.ReadSectionColor(node);
-                section = new BookmarkLocation(notebook, name, color);
                 break;
             case "Page":
-                if (section == null || pickPage == null) return null;
+                if (section == null || section.IsSectionGroup || pickPage == null) return null;
                 if (String.IsNullOrWhiteSpace(name)) name = "Untitled";
-                return MakePageRow(id, name, (string)node.Attribute("pageLevel"), section, menu, ancestors);
+                return MakePageRow(id, name, (string)node.Attribute("pageLevel"), section, menu, ancestors, resolveLinks);
             default: return null;
         }
         if (String.IsNullOrWhiteSpace(name)) return null;
         var item = new PickerRow(kind, name, id, color, menu);
+        if (kind == PickerRowKind.Notebook)
+        {
+            if (bookmarks != null) bookmarks.Enable(item, notebook);
+        }
+        else
+        {
+            var groups = section == null ? null : section.AncestorIds.Concat(new[] { section.SectionId }).ToArray();
+            section = new BookmarkLocation(notebook, name, color, id, kind == PickerRowKind.SectionGroup, groups);
+            if (bookmarks != null) bookmarks.Enable(item, section);
+        }
         string location = path.Length == 0 ? name : path + " / " + name;
         if (pickSection != null && kind == PickerRowKind.Section)
             item.Click += delegate { pickSection(id, location); };
@@ -267,7 +328,7 @@ internal sealed class HierarchyPicker
     }
 
     private PickerRow MakePageRow(string id, string name, string pageLevel, BookmarkLocation section,
-        ToolStripDropDown menu, string[] ancestors)
+        ToolStripDropDown menu, string[] ancestors, bool resolveLinks)
     {
         int level;
         int depth = Int32.TryParse(pageLevel, out level) && level >= 1 && level <= ancestors.Length ? level - 1 : 0;
@@ -277,7 +338,11 @@ internal sealed class HierarchyPicker
         var item = new PickerRow(PickerRowKind.Page, name, id, Color.Empty, menu, depth);
         if (depth > 0)
             item.AccessibleDescription = item.ToolTipText = String.Join(" / ", ancestors, 0, depth + 1);
-        item.Click += delegate { pickPage(new SavedPage(id, name + " / " + section.Notebook.Name, pages.LinkFor(id), section)); };
+        string caption = name + " / " + section.Notebook.Name;
+        var fullPage = new Lazy<SavedPage>(() => new SavedPage(id, caption, pages.LinkFor(id), section));
+        if (bookmarks != null)
+            bookmarks.Enable(item, resolveLinks ? fullPage.Value : new SavedPage(id, caption, "", section), () => fullPage.Value);
+        item.Click += delegate { pickPage(fullPage.Value); };
         return item;
     }
 }

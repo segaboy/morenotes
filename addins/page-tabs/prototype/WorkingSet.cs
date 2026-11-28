@@ -92,6 +92,9 @@ internal sealed class WorkingSet
     internal bool GradientGroupColors = true;
     internal readonly List<SavedTab> Tabs = new List<SavedTab>();
     internal readonly List<SavedPage> Bookmarks = new List<SavedPage>();
+    // A page implies its section and notebook. Only independently saved branches need separate records.
+    internal readonly List<BookmarkNotebook> BookmarkedNotebooks = new List<BookmarkNotebook>();
+    internal readonly List<BookmarkLocation> BookmarkedSections = new List<BookmarkLocation>();
     internal readonly List<SavedPage> Floaties = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
@@ -396,7 +399,8 @@ internal sealed class WorkingSet
 
     internal ILookup<string, BookmarkNotebook> KnownNotebooks()
     {
-        return Tabs.Select(t => t.Page.Notebook).Concat(Bookmarks.Select(p => p.Notebook))
+        return Tabs.Select(t => t.Page.Notebook).Concat(Bookmarks.Select(p => p.Notebook)).Concat(BookmarkedNotebooks)
+            .Concat(BookmarkedSections.Select(location => location.Notebook))
             .Where(book => book != null && book.Id.Length != 0).GroupBy(book => book.Id).Select(g => g.First())
             .ToLookup(book => book.Name, StringComparer.OrdinalIgnoreCase);
     }
@@ -444,6 +448,97 @@ internal sealed class WorkingSet
     {
         var matches = known[key.Substring(5)];
         return matches.Count() == 1 ? matches.First().GroupKey : key;
+    }
+
+    internal bool SameBookmarkNotebook(BookmarkNotebook a, BookmarkNotebook b)
+    {
+        if (a == null || b == null) return false;
+        // A caption-only bookmark gets a real notebook ID only from OneNote's
+        // catalog or page location. The current tabs cannot prove the name is unique.
+        if (a.Id.Length != 0 || b.Id.Length != 0) return a.Id == b.Id;
+        return String.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal bool SameBookmarkSection(BookmarkLocation a, BookmarkLocation b)
+    {
+        if (a == null || b == null || a.IsSectionGroup != b.IsSectionGroup) return false;
+        // Name-only records come from older files. The live catalog resolves these before
+        // grouping. Never merge an unresolved entry into an identified same-name sibling.
+        if (a.SectionId.Length != 0 || b.SectionId.Length != 0) return a.SectionId == b.SectionId;
+        return SameBookmarkNotebook(a.Notebook, b.Notebook) && String.Equals(a.SectionName, b.SectionName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool WithinBookmarkSection(BookmarkLocation location, BookmarkLocation branch)
+    {
+        return SameBookmarkSection(location, branch) || (location != null && branch.IsSectionGroup &&
+            branch.SectionId.Length != 0 && location.AncestorIds.Contains(branch.SectionId));
+    }
+
+    internal bool IsBookmarked(SavedPage page) { return Bookmarks.Exists(page.Matches); }
+    internal bool IsBookmarked(BookmarkNotebook book)
+    {
+        return BookmarkedNotebooks.Exists(b => SameBookmarkNotebook(b, book)) ||
+            BookmarkedSections.Exists(s => SameBookmarkNotebook(s.Notebook, book)) ||
+            Bookmarks.Exists(p => SameBookmarkNotebook(p.NotebookForMenu(), book));
+    }
+    internal bool IsBookmarked(BookmarkLocation section)
+    {
+        return BookmarkedSections.Exists(s => WithinBookmarkSection(s, section)) ||
+            Bookmarks.Exists(p => WithinBookmarkSection(p.Location, section));
+    }
+
+    internal bool SetBookmarked(SavedPage page, bool keep)
+    {
+        return keep ? Keep(Bookmarks, page) : Bookmarks.RemoveAll(page.Matches) > 0;
+    }
+    internal bool SetBookmarked(BookmarkNotebook book, bool keep)
+    {
+        if (keep)
+        {
+            if (book.Id.Length == 0 || BookmarkedNotebooks.Exists(b => SameBookmarkNotebook(b, book))) return false;
+            BookmarkedNotebooks.Add(book);
+            return true;
+        }
+        int removed = BookmarkedNotebooks.RemoveAll(b => SameBookmarkNotebook(b, book));
+        removed += BookmarkedSections.RemoveAll(s => SameBookmarkNotebook(s.Notebook, book));
+        removed += Bookmarks.RemoveAll(p => SameBookmarkNotebook(p.NotebookForMenu(), book));
+        return removed > 0;
+    }
+    internal bool SetBookmarked(BookmarkLocation section, bool keep)
+    {
+        if (keep)
+        {
+            if (section.Notebook.Id.Length == 0 || section.SectionId.Length == 0 || section.SectionName == null ||
+                BookmarkedSections.Exists(s => SameBookmarkSection(s, section))) return false;
+            BookmarkedSections.Add(section);
+            return true;
+        }
+        int removed = BookmarkedSections.RemoveAll(s => WithinBookmarkSection(s, section));
+        removed += Bookmarks.RemoveAll(p => WithinBookmarkSection(p.Location, section));
+        return removed > 0;
+    }
+
+    internal bool UpdateBookmarkBranches(IEnumerable<BookmarkNotebook> books, IEnumerable<BookmarkLocation> sections)
+    {
+        if (BookmarkedNotebooks.Count == 0 && BookmarkedSections.Count == 0) return false;
+        bool changed = false;
+        var booksById = books.ToDictionary(b => b.Id, StringComparer.Ordinal);
+        var sectionsById = sections.ToDictionary(s => s.SectionId, StringComparer.Ordinal);
+        for (int i = 0; i < BookmarkedNotebooks.Count; i++)
+        {
+            BookmarkNotebook current;
+            if (!booksById.TryGetValue(BookmarkedNotebooks[i].Id, out current) || current.SameAs(BookmarkedNotebooks[i])) continue;
+            BookmarkedNotebooks[i] = current;
+            changed = true;
+        }
+        for (int i = 0; i < BookmarkedSections.Count; i++)
+        {
+            BookmarkLocation current;
+            if (!sectionsById.TryGetValue(BookmarkedSections[i].SectionId, out current) || current.SameAs(BookmarkedSections[i])) continue;
+            BookmarkedSections[i] = current;
+            changed = true;
+        }
+        return changed;
     }
 
     internal bool UpdateBookmarkOwners(Dictionary<string, BookmarkLocation> owners)
@@ -543,7 +638,7 @@ internal sealed class SessionStore
         catch (DirectoryNotFoundException) { return new WorkingSet(); }
         catch (System.Xml.XmlException ex) { throw new InvalidDataException("Cannot read the saved MoreTabs file: " + path, ex); }
         string version = (string)root.Attribute("version");
-        if (root.Name != "workingSet" || (version != "1" && version != "2" && version != "3" && version != "4") ||
+        if (root.Name != "workingSet" || (version != "1" && version != "2" && version != "3" && version != "4" && version != "5") ||
             String.IsNullOrEmpty((string)root.Attribute("revision")))
             throw new InvalidDataException("Unrecognized MoreTabs file: " + path);
         var state = new WorkingSet { Revision = (string)root.Attribute("revision") };
@@ -619,12 +714,29 @@ internal sealed class SessionStore
             if (String.IsNullOrEmpty(key) || (keys.TryGetValue(key, out previous) && !previous.Matches(page)))
                 throw new InvalidDataException("Invalid saved tab identity.");
             keys[key] = page;
-            string pin = version == "3" || version == "4" ? (string)element.Attribute("pinned") : null;
+            string pin = version != "1" && version != "2" ? (string)element.Attribute("pinned") : null;
             if (pin != null && pin != "true" && pin != "false") throw new InvalidDataException("Invalid saved tab pin.");
             state.Tabs.Add(new SavedTab(key, page, pin == "true"));
         }
-        foreach (var element in Pages(root.Element("bookmarks"))) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
-        if (version == "4")
+        var bookmarks = root.Element("bookmarks");
+        foreach (var element in Pages(bookmarks)) WorkingSet.Keep(state.Bookmarks, ReadPage(element));
+        if (version == "5")
+        {
+            foreach (var element in bookmarks.Elements("notebook"))
+            {
+                var book = BookmarkNotebook.FromXml(element);
+                if (book == null) throw new InvalidDataException("Invalid saved notebook bookmark.");
+                state.SetBookmarked(book, true);
+            }
+            foreach (var element in bookmarks.Elements("location"))
+            {
+                var section = BookmarkLocation.FromXml(element);
+                if (section == null || section.SectionId.Length == 0 || section.SectionName == null)
+                    throw new InvalidDataException("Invalid saved section bookmark.");
+                state.SetBookmarked(section, true);
+            }
+        }
+        if (version == "4" || version == "5")
             foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element, true));
         repaired = state.MergeDuplicateTabs();
         return state;
@@ -665,7 +777,7 @@ internal sealed class SessionStore
             if (changed) state.MergeDuplicateTabs();
             state.ResolveNotebookPins();
             state.Revision = Guid.NewGuid().ToString("N");
-            var root = new XElement("workingSet", new XAttribute("version", "4"), new XAttribute("revision", state.Revision),
+            var root = new XElement("workingSet", new XAttribute("version", "5"), new XAttribute("revision", state.Revision),
                 new XElement("options", new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
                     new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
                     new XAttribute("labelAlignment", state.LabelAlignment),
@@ -691,7 +803,9 @@ internal sealed class SessionStore
                     if (tab.Pinned) xml.SetAttributeValue("pinned", true);
                     return xml;
                 })),
-                new XElement("bookmarks", state.Bookmarks.Select(page => page.ToXml())),
+                new XElement("bookmarks", state.BookmarkedNotebooks.Select(book => book.ToXml()),
+                    state.BookmarkedSections.Select(section => new XElement("location", section.Notebook.ToXml(), section.SectionXml())),
+                    state.Bookmarks.Select(page => page.ToXml())),
                 new XElement("floaties", state.Floaties.Select(page => page.ToXml(true))));
             string temporary = path + "." + state.Revision + ".tmp";
             try

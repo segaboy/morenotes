@@ -26,13 +26,13 @@ internal interface IFloatiePages
     Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save);
 }
 
-internal sealed class NotebookPages : IPages, IFloatiePages
+internal sealed class NotebookPages : IPages, IFloatiePages, IBookmarkCatalog
 {
     internal readonly One.Window Window;
     internal readonly One.Application App;
     private readonly string quickNotesPath;
     private readonly FloatiePaperResolver floatiePaper;
-    private Dictionary<string, BookmarkLocation> sections;
+    private BookmarkCatalog bookmarkCatalog;
     private DateTime nextHierarchyRead;
     internal NotebookPages(One.Application app, One.Window window, string quickNotesPath = null)
     {
@@ -208,24 +208,37 @@ internal sealed class NotebookPages : IPages, IFloatiePages
         if (section == null || section.Name.LocalName != "Section") return Color.Empty;
         return BookmarkNotebook.ReadColor((string)section.Attribute("color"));
     }
+    public BookmarkCatalog ReadBookmarkCatalog(bool refresh = false)
+    {
+        if (refresh || DateTime.UtcNow >= nextHierarchyRead)
+        {
+            // A busy editor or a temporarily unavailable notebook must not erase
+            // the last successfully read locations.
+            try
+            {
+                string xml;
+                App.GetHierarchy("", One.HierarchyScope.hsSections, out xml, One.XMLSchema.xs2013);
+                if (!String.IsNullOrWhiteSpace(xml)) bookmarkCatalog = new BookmarkCatalog(XElement.Parse(xml));
+            }
+            catch (COMException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (System.Xml.XmlException) { }
+            nextHierarchyRead = DateTime.UtcNow.AddSeconds(3);
+        }
+        return bookmarkCatalog;
+    }
     public Dictionary<string, BookmarkLocation> PageLocations(IEnumerable<string> pageIds, bool refresh = false)
     {
         var result = new Dictionary<string, BookmarkLocation>();
-        if (refresh || sections == null || DateTime.UtcNow >= nextHierarchyRead)
-        {
-            string xml;
-            try { App.GetHierarchy("", One.HierarchyScope.hsSections, out xml, One.XMLSchema.xs2013); }
-            catch (COMException) { return result; }
-            sections = BookmarkLocation.IndexSections(XElement.Parse(xml));
-            nextHierarchyRead = DateTime.UtcNow.AddSeconds(3);
-        }
+        var catalog = ReadBookmarkCatalog(refresh);
+        if (catalog == null) return result;
         foreach (string pageId in pageIds.Distinct())
         {
             string section;
             try { App.GetHierarchyParent(pageId, out section); }
             catch (COMException) { continue; } // A closed notebook can still be shown using its saved heading.
-            BookmarkLocation owner;
-            if (section != null && sections.TryGetValue(section, out owner)) result[pageId] = owner;
+            var owner = catalog.SectionForId(section);
+            if (owner != null && !owner.IsSectionGroup) result[pageId] = owner;
         }
         return result;
     }
@@ -238,7 +251,7 @@ internal sealed class NotebookPages : IPages, IFloatiePages
 }
 
 // An actual child of the OneNote frame. Only show it after the host makes room.
-internal sealed class PageStrip : ToolStrip
+internal sealed partial class PageStrip : ToolStrip
 {
     private readonly IntPtr frame;
     private readonly IPages pages;
@@ -261,7 +274,10 @@ internal sealed class PageStrip : ToolStrip
     internal bool DraggingGroup { get { return groupDrag.Dragging; } }
     private NotebookTabLabel dropTarget;
     private readonly ToolStripButton stop;
-    private readonly PagePicker newTab;
+    private readonly BookmarkPicker bookmarkPicker;
+    private readonly ToolStripMenuItem overflowBookmarks = new ToolStripMenuItem("Bookmarks") {
+        Name = "OverflowBookmarks", Overflow = ToolStripItemOverflow.Always, Available = false
+    };
     private readonly FloatieShelf floaties;
     private FloatieViewer floatieViewer;
     private DateTime nextPaperObservation;
@@ -357,8 +373,8 @@ internal sealed class PageStrip : ToolStrip
         AccessibleName = "MoreTabs page tabs";
         if (pages != null) Text = PageMenuCommand.ReceiverName;
         AccessibleDescription = "Ctrl+Alt+F6 focuses the page tabs. Use the arrow keys, Enter to open, Delete to close a tab, or Escape to return.";
-        newTab = new PagePicker(pages, page => Perform(delegate { OpenSaved(page, newTab: true); }),
-            delegate { Perform(delegate { CreateNote(null); }); }, delegate { Perform(AddCurrent); });
+        bookmarkPicker = new BookmarkPicker(pages, () => state, edit => Perform(delegate { ApplyState(this.store.Change(edit)); }),
+            page => Perform(delegate { OpenSaved(page, newTab: true); }));
         floaties = new FloatieShelf(this, pages, notice, page => Perform(delegate {
             ApplyState(this.store.Change(s => WorkingSet.Keep(s.Floaties, page)));
             // Capture already-visible paper as soon as its reference is added.
@@ -374,12 +390,10 @@ internal sealed class PageStrip : ToolStrip
         MoreTabs.DropDownItems.Add("Open tabs");
         MoreTabs.DropDownOpening += delegate { Perform(BuildOverflowMenu); };
         OverflowButton.AccessibleName = OverflowButton.ToolTipText = "More commands";
-        var bookmarkMenu = (PageActionMenu)bookmarks.DropDown;
-        bookmarkMenu.ShowImageMargin = bookmarkMenu.ShowCheckMargin = false;
-        bookmarkMenu.ShowItemToolTips = true;
-        bookmarks.DropDownItems.Add("Bookmark current page");
-        bookmarks.DropDownOpening += delegate { Perform(BuildBookmarksMenu); };
-        toolGroup = new ToolStripItem[] { bookmarks, floaties.Picker, options, back, forward, home, newNote, newTab };
+        ConfigureBookmarksMenu(bookmarks);
+        overflowBookmarks.DropDown = new PageActionMenu();
+        ConfigureBookmarksMenu(overflowBookmarks);
+        toolGroup = new ToolStripItem[] { bookmarks, floaties.Picker, options, back, forward, home, newNote };
         BuildSettings();
         BindTool(back, delegate { NavigateHistory(false); });
         BindTool(forward, delegate { NavigateHistory(true); });
@@ -387,6 +401,7 @@ internal sealed class PageStrip : ToolStrip
         BindTool(newNote, delegate { CreateNote(this.store.Read().NewNoteSectionId); });
         Items.AddRange(toolGroup);
         Items.AddRange(new ToolStripItem[] { bookmarkDivider, MoreTabs });
+        Items.Add(overflowBookmarks);
         Items.Add(floaties.Menu);
         stop = new ToolStripButton("Close prototype") { Overflow = ToolStripItemOverflow.Always };
         stop.Click += delegate { close(); };
@@ -454,7 +469,7 @@ internal sealed class PageStrip : ToolStrip
             var setting = item;
             setting.Click += delegate { Perform(delegate { ChangeOption(setting); }); };
         }
-        foreach (var tool in toolGroup.Where(t => t != options && t != newTab))
+        foreach (var tool in toolGroup.Where(t => t != options))
         {
             var toggle = new ToolStripMenuItem(tool.AccessibleName) { Tag = tool };
             toggle.Click += delegate { Perform(delegate { ChangeOption(toggle); }); };
@@ -614,7 +629,7 @@ internal sealed class PageStrip : ToolStrip
     internal void FocusPageTabs(IntPtr previous)
     {
         var active = buttons.Values.FirstOrDefault(button => button.Checked);
-        FocusTab(active == null ? (ToolStripItem)newTab : VisibleTabControl(active), previous);
+        FocusTab(active == null ? (bookmarks.Available ? (ToolStripItem)bookmarks : options) : VisibleTabControl(active), previous);
     }
     private ToolStripItem VisibleTabControl(PageTabButton tab)
     {
@@ -819,8 +834,8 @@ internal sealed class PageStrip : ToolStrip
             Renderer = appearance;
             floaties.Style(appearance, tabFont);
             foreach (var category in options.DropDownItems.OfType<SettingsCategory>()) category.DropDown.Renderer = appearance;
-            groupMenu.Renderer = bookmarks.DropDown.Renderer = options.DropDown.Renderer = MoreTabs.DropDown.Renderer = OverflowButton.DropDown.Renderer = appearance;
-            newTab.DropDown.Renderer = chooseHome.DropDown.Renderer = chooseSection.DropDown.Renderer = appearance.NotebookMenu;
+            groupMenu.Renderer = bookmarks.DropDown.Renderer = overflowBookmarks.DropDown.Renderer = options.DropDown.Renderer = MoreTabs.DropDown.Renderer = OverflowButton.DropDown.Renderer = appearance;
+            chooseHome.DropDown.Renderer = chooseSection.DropDown.Renderer = appearance.NotebookMenu;
             BackColor = appearance.Surface;
             ForeColor = appearance.Ink;
             Host.Style(appearance);
@@ -844,16 +859,17 @@ internal sealed class PageStrip : ToolStrip
             Font oldRegular = tabFont, oldSelected = selectedTabFont, oldCaption = captionFont;
             // Rebuild bookmark rows before releasing their old scaled fonts.
             bookmarks.HideDropDown();
-            ClearMenu(bookmarks.DropDownItems);
-            bookmarks.DropDownItems.Add("Bookmark current page");
+            overflowBookmarks.HideDropDown();
+            ClearMenu(bookmarks.DropDownItems, 1);
+            ClearMenu(overflowBookmarks.DropDownItems, 1);
             var menuFont = SystemFonts.MenuFont;
             tabFont = new Font(menuFont.FontFamily, menuFont.SizeInPoints * chrome.Dpi / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
             selectedTabFont = new Font(tabFont, FontStyle.Bold);
             captionFont = HostChrome.CaptionFont(chrome.Dpi);
             Font = groupMenu.Font = tabFont;
             floaties.Style(appearance, tabFont);
-            newTab.DropDown.Font = chooseHome.DropDown.Font = chooseSection.DropDown.Font = tabFont;
-            bookmarks.DropDown.Font = MoreTabs.DropDown.Font = tabFont;
+            chooseHome.DropDown.Font = chooseSection.DropDown.Font = tabFont;
+            bookmarks.DropDown.Font = overflowBookmarks.DropDown.Font = MoreTabs.DropDown.Font = tabFont;
             options.DropDown.Font = tabFont;
             foreach (var category in options.DropDownItems.OfType<SettingsCategory>())
             {
@@ -869,7 +885,7 @@ internal sealed class PageStrip : ToolStrip
             }
             var commandPadding = new Padding(HostChrome.Px(5, chrome.Dpi), 0, HostChrome.Px(5, chrome.Dpi), 0);
             foreach (ToolStripItem item in Items)
-                if (!(item is PageTabButton) && !(item is ToolStripSeparator) && !(item is ToolButton) && item != bookmarks && item != options && item != newTab) item.Padding = commandPadding;
+                if (!(item is PageTabButton) && !(item is ToolStripSeparator) && !(item is ToolButton) && item != bookmarks && item != options) item.Padding = commandPadding;
             foreach (var divider in Items.OfType<ToolStripSeparator>()) SizeDivider(divider);
             foreach (var tab in Items.OfType<PageTabButton>()) SizeTab(tab);
             foreach (var label in labels.Values)
@@ -979,6 +995,7 @@ internal sealed class PageStrip : ToolStrip
             if (tool != floaties.Picker && tool.Available != show) tool.Available = show;
         }
         groupTabs.Checked = state.GroupByNotebook;
+        overflowBookmarks.Available = !bookmarks.Available;
         showLabels.Enabled = state.GroupByNotebook;
         showLabels.Checked = WantsCaptionRow;
         gradient.Checked = state.GradientGroupColors;
@@ -1271,7 +1288,8 @@ internal sealed class PageStrip : ToolStrip
         // Edits can arrive from another attached window while either menu is open.
         foreach (var label in labels.Values)
             if (label.ListButton != null && label.ListButton.DropDown.Visible) RefreshOpenGroupMenu(label);
-        if (bookmarks.DropDown.Visible) RefreshOpenBookmarksMenu();
+        if (bookmarks.DropDown.Visible) RefreshOpenBookmarksMenu(bookmarks);
+        if (overflowBookmarks.DropDown.Visible) RefreshOpenBookmarksMenu(overflowBookmarks);
         if (resize && Host.Visible && attachedLayout.StillReserved(Host.StripBounds))
         {
             Rectangle slot = attachedLayout.Reserve(true);
@@ -1588,15 +1606,15 @@ internal sealed class PageStrip : ToolStrip
         var visible = new HashSet<PageTabButton>();
         var margin = TabMargin(appearance.Dpi);
         MoreTabs.Margin = margin;
-        newTab.TabWidth = HostChrome.Px(25, appearance.Dpi);
-        floaties.Picker.TabWidth = newTab.TabWidth;
+        int toolWidth = HostChrome.Px(25, appearance.Dpi);
+        floaties.Picker.TabWidth = toolWidth;
         bool showDividers = !ShowGroupColors;
         int dividerWidth = showDividers ? bookmarkDivider.Width : 0;
         int toolsEndMargin = GroupEndPadding(toolsLabel) + margin.Right;
         // When Bookmarks is hidden, Settings takes its place at the notebook icon's inset.
-        options.TabWidth = bookmarks.Available ? newTab.TabWidth : Math.Max(bookmarks.TabWidth, newTab.TabWidth);
+        options.TabWidth = bookmarks.Available ? toolWidth : Math.Max(bookmarks.TabWidth, toolWidth);
         int commandWidth = Math.Max(OverflowButton.Width, HostChrome.Px(16, appearance.Dpi));
-        int space = DisplayRectangle.Width - options.TabWidth - newTab.TabWidth - toolsEndMargin - commandWidth;
+        int space = DisplayRectangle.Width - options.TabWidth - toolsEndMargin - commandWidth;
         if (bookmarks.Available) space -= bookmarks.TabWidth;
         var groups = tabs.ToLookup(t => t.Group);
         // A visible stack always has both a list target and an expand target. Count the
@@ -1625,8 +1643,16 @@ internal sealed class PageStrip : ToolStrip
             countWidth + margin.Horizontal * 2 + priorityWidth + largestGroup;
         floaties.Picker.Available = ringEnabled && !collapseTools;
         foreach (var tool in tools) tool.Overflow = collapseTools ? ToolStripItemOverflow.Always : ToolStripItemOverflow.Never;
+        if (WantsCaptionRow)
+        {
+            int toolsSpan = options.TabWidth + (bookmarks.Available ? bookmarks.TabWidth : 0) + (collapseTools ? 0 : toolsWidth);
+            int extra = Math.Max(0, toolsLabel.MinimumTabSpan(appearance.Dpi) - toolsSpan);
+            options.TabWidth += extra;
+            space -= extra;
+        }
+        var lastTool = toolGroup.Where(tool => tool.Available && tool.Overflow != ToolStripItemOverflow.Always).OrderBy(tool => Items.IndexOf(tool)).Last();
         foreach (var tool in toolGroup)
-            tool.Margin = new Padding(0, margin.Top, tool == newTab ? toolsEndMargin : 0, margin.Bottom);
+            tool.Margin = new Padding(0, margin.Top, tool == lastTool ? toolsEndMargin : 0, margin.Bottom);
         if (!collapseTools) space -= toolsWidth;
         bool singleActiveFits = tabs.Count == 1 && ((SavedTab)tabs[0].Tag).Key == activeKey &&
             space >= Math.Max(HostChrome.Px(48, appearance.Dpi), captionWidths[tabs[0].Group]) + margin.Horizontal + largestGroup;
@@ -1638,9 +1664,6 @@ internal sealed class PageStrip : ToolStrip
             {
                 // Compact mode shows only the count, with three logical pixels on either side.
                 countWidth = TextRenderer.MeasureText(digits, Font, Size.Empty, TextFormatFlags.NoPadding).Width + 2 * HostChrome.Px(3, appearance.Dpi);
-                int compactPicker = HostChrome.Px(20, appearance.Dpi);
-                space += newTab.TabWidth - compactPicker;
-                newTab.TabWidth = compactPicker;
             }
             space -= countWidth + margin.Horizontal + dividerWidth;
         }
@@ -1937,7 +1960,7 @@ internal sealed class PageStrip : ToolStrip
         }));
         RefreshActive();
     }
-    private bool IsBookmarked(SavedPage page) { return state.Bookmarks.Exists(page.Matches); }
+    private bool IsBookmarked(SavedPage page) { return state.IsBookmarked(page); }
 
     private void SetTabBookmarked(SavedTab tab, bool bookmarked)
     {
@@ -1946,7 +1969,7 @@ internal sealed class PageStrip : ToolStrip
         ApplyState(store.Change(s => {
             var current = s.Tabs.Find(t => t.Key == tab.Key && t.Page.Matches(tab.Page));
             if (current == null) return false;
-            return bookmarked ? WorkingSet.Keep(s.Bookmarks, current.Page) : s.Bookmarks.RemoveAll(current.Page.Matches) > 0;
+            return s.SetBookmarked(current.Page, bookmarked);
         }));
     }
     private void SetNotebookPinned(string key, bool pinned)
@@ -1977,80 +2000,11 @@ internal sealed class PageStrip : ToolStrip
         BookmarkLocation owner;
         if (pages.PageLocations(new[] { page.Id }).TryGetValue(page.Id, out owner))
             page = new SavedPage(page.Id, page.Caption, page.Link, owner);
-        ApplyState(store.Change(s => WorkingSet.Keep(s.Bookmarks, page)));
+        ApplyState(store.Change(s => s.SetBookmarked(page, true)));
     }
     internal void RemoveBookmark(SavedPage page)
     {
-        ApplyState(store.Change(s => s.Bookmarks.RemoveAll(page.Matches) > 0));
-    }
-    private void BuildBookmarksMenu()
-    {
-        ApplyState(store.Read());
-        var owners = state.Bookmarks.Count == 0 ? new Dictionary<string, BookmarkLocation>() :
-            pages.PageLocations(state.Bookmarks.Select(page => page.Id), true);
-        if (state.Bookmarks.Any(p => owners.ContainsKey(p.Id) && !owners[p.Id].SameAs(p.Location)))
-        {
-            // The menu can still use live colors if the optional offline cache cannot be written.
-            try { ApplyState(store.Change(s => s.UpdateBookmarkOwners(owners))); }
-            catch (System.IO.IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        PopulateBookmarks(owners);
-    }
-    private void RefreshOpenBookmarksMenu()
-    {
-        var popup = bookmarks.DropDown;
-        var before = popup.Items.OfType<PageMenuRow>().ToList();
-        int index = before.FindIndex(row => row.Selected);
-        var selected = index < 0 ? null : (SavedPage)before[index].Tag;
-        popup.SuspendLayout();
-        try { PopulateBookmarks(new Dictionary<string, BookmarkLocation>()); }
-        finally { popup.ResumeLayout(true); }
-        bookmarks.AlignOpenMenu();
-        if (selected == null) return;
-        var rows = popup.Items.OfType<PageMenuRow>().ToList();
-        if (rows.Count == 0) popup.Items[0].Select();
-        else (rows.Find(row => selected.Matches((SavedPage)row.Tag)) ?? rows[Math.Min(index, rows.Count - 1)]).Select();
-    }
-    private void PopulateBookmarks(Dictionary<string, BookmarkLocation> owners)
-    {
-        var menu = bookmarks.DropDownItems;
-        ClearMenu(menu);
-        bookmarks.DropDown.MinimumSize = Size.Empty;
-        menu.Add("Bookmark current page", null, delegate { Perform(delegate { SaveBookmark(CaptureCurrent()); }); });
-        if (state.Bookmarks.Count == 0) return;
-        var booksById = owners.Values.Select(o => o.Notebook).Concat(state.Bookmarks.Select(p => p.Notebook).Where(n => n != null))
-            .GroupBy(n => n.Id).ToDictionary(g => g.Key, g => g.First());
-        var known = booksById.Values.ToLookup(n => n.Name, StringComparer.CurrentCultureIgnoreCase);
-        var entries = state.Bookmarks.Select(page => {
-            BookmarkLocation location;
-            if (!owners.TryGetValue(page.Id, out location)) location = page.Location;
-            var book = location != null ? booksById[location.Notebook.Id] : page.NotebookForMenu();
-            if (book.Id.Length == 0 && known[book.Name].Count() == 1) book = known[book.Name].First();
-            return new { Page = page, Book = book, Location = location };
-        }).ToList();
-        var activeTab = state.Tabs.Find(t => t.Key == activeKey);
-        var groups = entries.GroupBy(item => item.Book.GroupKey)
-          .OrderBy(group => group.First().Book.Name, StringComparer.CurrentCultureIgnoreCase);
-        foreach (var group in groups)
-        {
-            var book = group.First().Book;
-            menu.Add(NotebookHeading(book));
-            foreach (var entry in group)
-            {
-                var page = entry.Page;
-                bool current = activeTab != null && page.Matches(activeTab.Page);
-                Color accent = entry.Location == null ? Color.Empty : entry.Location.SectionColor;
-                var font = current ? selectedTabFont : tabFont;
-                var row = new PageMenuRow(page, entry.Location, accent, current, font, captionFont, appearance.Dpi, AtBottom,
-                    () => Perform(delegate { RemoveBookmark(page); }),
-                    () => Perform(delegate { bookmarks.HideDropDown(); OpenSaved(page, pin: true); }))
-                    { Tag = page, Bookmarked = true, Pinned = state.Tabs.Any(tab => tab.Pinned && page.Matches(tab.Page)) };
-                row.Click += delegate { Perform(delegate { OpenSaved(page); }); };
-                menu.Add(row);
-            }
-        }
-        SizePageMenu(bookmarks.DropDown);
+        ApplyState(store.Change(s => s.SetBookmarked(page, false)));
     }
     private void SizePageMenu(ToolStripDropDown menu)
     {
@@ -2413,8 +2367,8 @@ internal sealed class PageStrip : ToolStrip
         try { UpdateTabItems(); }
         finally { ResumeLayout(true); }
     }
-    internal void ClickNewQuickNote() { newTab.QuickNote.PerformClick(); }
-    internal void ClickKeepCurrent() { newTab.KeepCurrent.PerformClick(); }
+    internal void ClickNewQuickNote() { Perform(delegate { CreateNote(null); }); }
+    internal void ClickKeepCurrent() { Perform(AddCurrent); }
     internal void ClickTab(string id)
     {
         var tab = state.Tabs.First(t => t.Page.Id == id);

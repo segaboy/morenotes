@@ -73,6 +73,7 @@ internal static class SavedSessionTests
             ExerciseLegacyTabs(Path.Combine(directory, "legacy.xml"));
             ExerciseDuplicateMigration(Path.Combine(directory, "duplicate-tabs.xml"));
             ExerciseFloatieReferences(Path.Combine(directory, "floaties.xml"));
+            BookmarkTreeTests.Run(Path.Combine(directory, "bookmark-tree.xml"));
             string path = Path.Combine(directory, "race.xml");
             Parallel.For(0, 8, i => new SessionStore(path).Change(s =>
                 WorkingSet.Keep(s.Bookmarks, new SavedPage(i.ToString(), "Duplicate title", ""))));
@@ -140,13 +141,27 @@ internal static class SavedSessionTests
 
     private static void ExerciseLegacyTabs(string path)
     {
-        var sections = BookmarkLocation.IndexSections(System.Xml.Linq.XElement.Parse(
+        var hierarchy = System.Xml.Linq.XElement.Parse(
             "<Notebooks xmlns='urn:test'><Notebook ID='a' name='Shared' nickname='Field book' color='#2468AC'>" +
-            "<SectionGroup><SectionGroup><Section ID='s1' name='Drawings' color='#FFFFFF'/></SectionGroup></SectionGroup></Notebook>" +
-            "<Notebook ID='b' name='Shared' color='automatic'><Section ID='s2'/></Notebook></Notebooks>"));
+            "<SectionGroup ID='g' name='Projects'><SectionGroup ID='h' name='Studio'><Section ID='s1' name='Drawings' color='#FFFFFF'/>" +
+            "<Section ID='s3' name='Weekly'/></SectionGroup><Section ID='s4' name='Weekly'/></SectionGroup>" +
+            "<SectionGroup ID='bin' name='Recycle Bin' isRecycleBin='true'><Section ID='trash' name='Drawings'/></SectionGroup></Notebook>" +
+            "<Notebook ID='b' name='Shared' color='automatic'><Section ID='s2'/></Notebook><Notebook ID='c' name='Shared'/></Notebooks>");
+        var sections = BookmarkLocation.IndexSections(hierarchy);
         Check(sections["s1"].Notebook.Name == "Field book" && sections["s1"].Notebook.Color.ToArgb() == Color.FromArgb(36,104,172).ToArgb() &&
             sections["s1"].SectionName == "Drawings" && sections["s1"].SectionColor.ToArgb() == Color.White.ToArgb() &&
             sections["s2"].Notebook.Id == "b" && sections["s2"].SectionColor.IsEmpty, "Nested section and notebook metadata must stay distinct.");
+        var catalog = new BookmarkCatalog(hierarchy);
+        var book = sections["s1"].Notebook;
+        Check(catalog.FindNotebook(new BookmarkNotebook("a", "Old name", Color.Empty)).Name == "Field book" &&
+            catalog.FindNotebook(new BookmarkNotebook("", "Shared", Color.Empty)) == null &&
+            catalog.FindNotebook(new BookmarkNotebook("closed", "Field book", Color.Empty)) == null &&
+            catalog.FindSection(new BookmarkLocation(book, "Drawings", Color.Empty)).SectionId == "s1" &&
+            catalog.FindSection(new BookmarkLocation(book, "Weekly", Color.Empty)) == null &&
+            catalog.FindSection(new BookmarkLocation(book, "Renamed", Color.Empty, "s3")).AncestorIds.SequenceEqual(new[] { "g", "h" }) &&
+            catalog.FindSection(new BookmarkLocation(book, "Weekly", Color.Empty, "closed")) == null &&
+            catalog.SectionForId("h").IsSectionGroup && catalog.SectionForId("trash") == null,
+            "Scoped bookmarks must retain exact hierarchy IDs, filter recycling, and resolve a legacy name only when unique.");
         File.WriteAllText(path, "<workingSet version='1' revision='old'><tabs><page id='a' caption='First'/>" +
             "<page id='b' caption='Second'/></tabs><bookmarks><page id='a' caption='First'>" +
             "<notebook id='a' name='Field book' color='#2468AC'/></page></bookmarks></workingSet>");
@@ -418,12 +433,10 @@ internal static class SavedSessionTests
                     Check(strip.TabCount == 2 && store.Read().Tabs.Single(t => t.Page.Id == "a2").Pinned,
                         "The native Pin tab command did not save the current page's existing tab.");
                     source.Navigate("b1"); strip.ClickKeepCurrent(); strip.ClickKeepCurrent();
-                    var menu = strip.Items.OfType<BookmarkButton>().Single();
-                    menu.ShowDropDown();
-                    menu.DropDownItems[0].PerformClick();
-                    menu.HideDropDown();
+                    var current = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
+                    PrototypeTests.ClickInlineTarget(current, current.BookmarkBounds);
                     var b = store.Read().Bookmarks.Single();
-                    Check(b.Id == "b1" && b.Link == PageLink, "Bookmark menu did not capture the displayed page.");
+                    Check(b.Id == "b1" && b.Link == PageLink, "The tab's star did not bookmark the displayed page.");
                     store.Change(s => { s.HomePage = b; s.NewNoteSectionId = "section-b"; s.NewNoteSectionName = "B & C / Projects"; return true; });
                     strip.CloseTab(store.Read().Tabs.Single(t => t.Page.Matches(b)));
                     Check(strip.TabCount == 2 && source.Current == "b1", "Closing a tab navigated or changed the wrong tab.");
@@ -477,9 +490,12 @@ internal static class SavedSessionTests
                     Check(offlineRow.SectionName == "Projects" && offlineRow.SectionColor.ToArgb() == Color.Indigo.ToArgb(),
                         "The closed notebook lost its saved section name or color.");
                     PrototypeTests.RightClickMenuItem(offline);
-                    Check(dropdown.DropDown.Visible && !offline.HasDropDownItems, "A notebook heading offered page actions.");
+                    Check(dropdown.DropDown.Visible && offline.HasDropDownItems && !offline.DropDown.Visible &&
+                        !offline.CloseBounds.IsEmpty && offline.DetachBounds.IsEmpty,
+                        "Right-clicking a saved notebook must leave the menu open without opening its picker.");
                     PrototypeTests.RightClickMenuItem(offlineRow);
-                    Check(!offlineRow.HasDropDownItems && source.Current == "untracked" && store.Read().Bookmarks.Count == 1,
+                    Check(offlineRow.HasDropDownItems && !offlineRow.DropDown.Visible &&
+                        source.Current == "untracked" && store.Read().Bookmarks.Count == 1,
                         "Right-clicking a bookmark should leave the reference and editor alone.");
                     if (!dropdown.DropDown.Visible) dropdown.ShowDropDown();
                     offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
@@ -523,7 +539,7 @@ internal static class SavedSessionTests
                     Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0 && !opened.Bookmarked &&
                         opened.Checked && ((SavedTab)opened.Tag).Pinned, "Removing the bookmark must clear its star while keeping the active pinned tab.");
                     dropdown.ShowDropDown();
-                    Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Text == "Bookmark current page",
+                    Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Name == "NewTab",
                         "Removing the last bookmark left a stale row or command in the list.");
                     dropdown.HideDropDown();
                     foreach (var tab in store.Read().Tabs) strip.CloseTab(tab);

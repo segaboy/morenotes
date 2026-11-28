@@ -4,7 +4,47 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-internal enum PageMenuAction { None, Close, Pin, Bookmark, Detach }
+internal enum PageMenuAction { None, Close, Pin, Bookmark, Detach, RemoveSection, Browse, OpenPage }
+
+// A native submenu owned by the row keeps its keyboard path and screen-edge positioning.
+// Only its right-hand button opens it. The rest of a bookmark row has independent actions.
+internal abstract class BookmarkScopeItem : ToolStripMenuItem
+{
+    internal bool HasScopedPicker;
+    internal Rectangle PickerBounds
+    {
+        get
+        {
+            var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
+            if (!HasScopedPicker || palette == null) return Rectangle.Empty;
+            var face = PageMenuRow.FaceBounds(this, palette.Dpi);
+            int width = Math.Min(face.Width, HostChrome.Px(22, palette.Dpi));
+            return new Rectangle(face.Right - width, face.Top, width, face.Height);
+        }
+    }
+    internal void OpenPicker(bool keyboard)
+    {
+        if (!HasScopedPicker || !HasDropDownItems) return;
+        Select();
+        ShowDropDown();
+        if (keyboard && DropDown.Visible)
+        {
+            var first = DropDownItems.Cast<ToolStripItem>().FirstOrDefault(item => item.Available && item.Enabled && item.CanSelect);
+            if (first != null) first.Select();
+        }
+    }
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        // ToolStripMenuItem schedules automatic expansion on hover across the entire row.
+        if (HasScopedPicker) Select();
+        else base.OnMouseEnter(e);
+    }
+    protected override bool ProcessDialogKey(Keys keyData)
+    {
+        if (HasScopedPicker && keyData == Keys.Right) { OpenPicker(true); return true; }
+        return base.ProcessDialogKey(keyData);
+    }
+}
 
 // Handle inline buttons before a normal menu-item release can open a page and dismiss the list.
 internal sealed class PageActionMenu : ToolStripDropDownMenu
@@ -20,7 +60,7 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
         var row = item as PageMenuRow;
         if (row != null) return row.ActionAt(point);
         var header = item as BookmarkHeader;
-        return header != null && header.DetachBounds.Contains(point) ? PageMenuAction.Detach : PageMenuAction.None;
+        return header == null ? PageMenuAction.None : header.ActionAt(point);
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -28,8 +68,7 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
         canceledPress = false;
         pressedItem = GetItemAt(e.Location);
         pressedAction = ActionAt(pressedItem, e.Location);
-        // Only the arrow acts on a heading. Its name and the rest of the band are inert.
-        if (pressedAction == PageMenuAction.None && !(pressedItem is BookmarkHeader)) base.OnMouseDown(e);
+        if (pressedAction == PageMenuAction.None && UsesNativeClick(pressedItem)) base.OnMouseDown(e);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
@@ -47,11 +86,16 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
             {
                 var row = item as PageMenuRow;
                 if (row != null) row.InvokeAction(released);
-                else ((BookmarkHeader)item).Detach();
+                else ((BookmarkHeader)item).InvokeAction(released);
             }
             return;
         }
-        if (!(item is BookmarkHeader)) base.OnMouseUp(e);
+        if (UsesNativeClick(item)) base.OnMouseUp(e);
+    }
+    private static bool UsesNativeClick(ToolStripItem item)
+    {
+        var row = item as BookmarkScopeItem;
+        return !(item is BookmarkHeader) && (row == null || !row.HasScopedPicker);
     }
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
@@ -60,14 +104,35 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
+        var selected = Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected && item.Enabled);
+        var header = selected as BookmarkHeader;
+        var row = selected as PageMenuRow;
+        if (keys == Keys.Right && selected is BookmarkScopeItem && ((BookmarkScopeItem)selected).HasScopedPicker)
+        {
+            ((BookmarkScopeItem)selected).OpenPicker(true);
+            return true;
+        }
         if (keys == Keys.Enter || keys == Keys.Space)
         {
-            var header = Items.OfType<BookmarkHeader>().FirstOrDefault(item => item.Selected && item.Enabled);
-            if (header != null) { header.Detach(); return true; }
+            if (header != null)
+            {
+                if (header.HasScopedPicker) header.OpenPicker(true);
+                else header.Detach();
+                return true;
+            }
+            if (row != null && row.HasScopedPicker)
+            {
+                if (row.HasPage) row.InvokeAction(PageMenuAction.OpenPage);
+                else row.OpenPicker(true);
+                return true;
+            }
         }
+        if (header != null && header.HasScopedPicker && keys == Keys.Delete)
+            return header.InvokeAction(PageMenuAction.Close);
+        if (row != null && row.HasScopedPicker && (keys == (Keys.Shift | Keys.Delete) || !row.HasPage && keys == Keys.Delete))
+            return row.InvokeAction(PageMenuAction.RemoveSection);
         if (keys == Keys.Delete || keys == (Keys.Control | Keys.P) || keys == (Keys.Control | Keys.D))
         {
-            var row = Items.OfType<PageMenuRow>().FirstOrDefault(item => item.Selected && item.Enabled);
             var action = keys == Keys.Delete ? PageMenuAction.Close :
                 keys == (Keys.Control | Keys.P) ? PageMenuAction.Pin : PageMenuAction.Bookmark;
             if (row != null && row.InvokeAction(action)) return true;
@@ -77,7 +142,7 @@ internal sealed class PageActionMenu : ToolStripDropDownMenu
 }
 
 // Both page menus use native menu items for keyboard navigation and accessibility.
-internal sealed class PageMenuRow : ToolStripMenuItem
+internal sealed class PageMenuRow : BookmarkScopeItem
 {
     internal readonly string SectionName;
     internal Color SectionColor { get; private set; }
@@ -87,6 +152,8 @@ internal sealed class PageMenuRow : ToolStripMenuItem
     private readonly uint dpi;
     private readonly bool bottom;
     private readonly Action close, pin, bookmark;
+    private Action removeSection;
+    internal readonly bool HasPage;
     internal bool Pinned, Bookmarked;
     private PageMenuAction hovered;
     private readonly string description;
@@ -95,9 +162,10 @@ internal sealed class PageMenuRow : ToolStripMenuItem
 
     internal PageMenuRow(SavedPage page, BookmarkLocation location, Color accent, bool current, Font font, Font sectionFont, uint dpi, bool bottom,
         Action close, Action pin, Action bookmark = null)
-        : base(page.BookmarkTitle.Replace("&", "&&"))
     {
-        title = page.BookmarkTitle;
+        HasPage = page != null;
+        title = HasPage ? page.BookmarkTitle : "";
+        Text = title.Replace("&", "&&");
         SectionName = location == null || location.SectionName == null ? "Unknown section" : location.SectionName;
         SectionColor = accent;
         this.sectionFont = sectionFont;
@@ -108,8 +176,8 @@ internal sealed class PageMenuRow : ToolStripMenuItem
         this.bookmark = bookmark;
         Checked = current;
         Font = font;
-        AccessibleName = title;
-        description = SectionName + " - " + page.Caption;
+        AccessibleName = HasPage ? title : SectionName;
+        description = HasPage ? SectionName + " - " + page.Caption : SectionName;
         AccessibleDescription = description + (bookmark == null ?
             ". Delete removes the bookmark. Ctrl+P opens it as a pinned tab." :
             ". Delete closes the tab. Ctrl+P toggles its pin. Ctrl+D toggles its bookmark.");
@@ -117,10 +185,31 @@ internal sealed class PageMenuRow : ToolStripMenuItem
     }
 
     private int Px(int value) { return HostChrome.Px(value, dpi); }
-    internal int ActionsWidth { get { return (bookmark == null ? 2 : 3) * Px(22); } }
-    internal Rectangle CloseBounds { get { return ButtonBounds(0); } }
-    internal Rectangle PinBounds { get { return ButtonBounds(1); } }
+    internal void EnableSectionActions(Action remove)
+    {
+        HasScopedPicker = true;
+        removeSection = remove;
+        AutoToolTip = false;
+        AccessibleDescription = HasPage ? description + ". Delete removes this page bookmark. Ctrl+P opens it as a pinned tab." :
+            SectionName + ". Delete removes this section bookmark.";
+        AccessibleDescription += remove == null ? " OneNote has not identified this section." :
+            " Right browses this section. Shift+Delete removes the section and its bookmarks.";
+    }
+
+    internal int ActionsWidth { get { return !HasPage ? 0 : (bookmark == null ? 2 : 3) * Px(22); } }
+    internal Rectangle CloseBounds { get { return close == null ? Rectangle.Empty : ButtonBounds(0); } }
+    internal Rectangle PinBounds { get { return pin == null ? Rectangle.Empty : ButtonBounds(1); } }
     internal Rectangle BookmarkBounds { get { return bookmark == null ? Rectangle.Empty : ButtonBounds(2); } }
+    internal Rectangle SectionCloseBounds
+    {
+        get
+        {
+            if (!HasScopedPicker || Owner == null) return Rectangle.Empty;
+            var face = FaceBounds(this, dpi);
+            int left = Math.Max(face.Left, face.Right - SectionWidth);
+            return new Rectangle(left, face.Top, Math.Max(0, Math.Min(Px(22), PickerBounds.Left - left)), face.Height);
+        }
+    }
     private Rectangle ButtonBounds(int column)
     {
         if (Owner == null) return Rectangle.Empty;
@@ -132,12 +221,23 @@ internal sealed class PageMenuRow : ToolStripMenuItem
         if (CloseBounds.Contains(point)) return PageMenuAction.Close;
         if (PinBounds.Contains(point)) return PageMenuAction.Pin;
         if (BookmarkBounds.Contains(point)) return PageMenuAction.Bookmark;
+        if (PickerBounds.Contains(point)) return PageMenuAction.Browse;
+        if (SectionCloseBounds.Contains(point)) return PageMenuAction.RemoveSection;
+        if (HasScopedPicker && HasPage && FaceBounds(this, dpi).Contains(point)) return PageMenuAction.OpenPage;
         return PageMenuAction.None;
     }
     internal bool InvokeAction(PageMenuAction action)
     {
+        if (action == PageMenuAction.Browse) { OpenPicker(false); return true; }
+        if (action == PageMenuAction.OpenPage && HasPage)
+        {
+            var parent = Owner as ToolStripDropDown;
+            if (parent != null && parent.Visible) parent.Close(ToolStripDropDownCloseReason.ItemClicked);
+            PerformClick();
+            return true;
+        }
         Action callback = action == PageMenuAction.Close ? close : action == PageMenuAction.Pin ? pin :
-            action == PageMenuAction.Bookmark ? bookmark : null;
+            action == PageMenuAction.Bookmark ? bookmark : action == PageMenuAction.RemoveSection ? removeSection : null;
         if (callback == null) return false;
         callback();
         return true;
@@ -161,13 +261,17 @@ internal sealed class PageMenuRow : ToolStripMenuItem
             case PageMenuAction.Close: ToolTipText = bookmark == null ? "Remove bookmark" : "Close tab"; break;
             case PageMenuAction.Pin: ToolTipText = bookmark == null ? "Open as pinned tab" : Pinned ? "Unpin tab" : "Pin tab"; break;
             case PageMenuAction.Bookmark: ToolTipText = Bookmarked ? "Remove bookmark" : "Bookmark tab"; break;
+            case PageMenuAction.Browse: ToolTipText = "Browse " + SectionName; break;
+            case PageMenuAction.RemoveSection: ToolTipText = removeSection == null ? "OneNote has not identified this section." :
+                "Remove " + SectionName + " and its bookmarks"; break;
             default: ToolTipText = description; break;
         }
         Invalidate();
     }
     internal int MeasuredSectionWidth
     {
-        get { return TextRenderer.MeasureText(SectionName, sectionFont, Size.Empty, Measure).Width + 2 * Px(7); }
+        get { return TextRenderer.MeasureText(SectionName, sectionFont, Size.Empty, Measure).Width + 2 * Px(7) +
+            (HasScopedPicker ? 2 * Px(22) : 0); }
     }
     internal static Rectangle FaceBounds(ToolStripItem item, uint dpi)
     {
@@ -189,8 +293,8 @@ internal sealed class PageMenuRow : ToolStripMenuItem
         g.Clear(palette.Surface);
         var face = FaceBounds(this, dpi);
         if (face.Width < 2 || face.Height < 2) return;
-        Color fill = palette.HighContrast ? (Checked || Selected ? SystemColors.Highlight : SystemColors.Window) :
-            palette.PageFill(SectionColor, SectionName, Checked, Selected, Pressed);
+        Color fill = palette.HighContrast ? (HasPage && (Checked || Selected) ? SystemColors.Highlight : SystemColors.Window) :
+            palette.PageFill(SectionColor, SectionName, Checked, HasPage && Selected, HasPage && Pressed);
         Color ink = palette.HighContrast ? (Checked || Selected ? SystemColors.HighlightText : SystemColors.WindowText) : palette.NotebookInk(fill);
         Color sectionFill = palette.SectionFill(SectionColor, SectionName);
         int cellLeft = Math.Max(0, face.Width - SectionWidth);
@@ -205,8 +309,9 @@ internal sealed class PageMenuRow : ToolStripMenuItem
             g.SetClip(shape, CombineMode.Intersect);
             g.FillRectangle(cell, cellLeft, 0, face.Width - cellLeft, face.Height);
             int stripe = Px(3);
-            using (var line = new SolidBrush(palette.HighContrast ? ink : sectionFill))
-                g.FillRectangle(line, 0, bottom ? face.Height - 1 - stripe : 0, cellLeft, stripe);
+            if (HasPage)
+                using (var line = new SolidBrush(palette.HighContrast ? ink : sectionFill))
+                    g.FillRectangle(line, 0, bottom ? face.Height - 1 - stripe : 0, cellLeft, stripe);
             if (Checked)
             {
                 int cy = face.Height / 2;
@@ -217,13 +322,23 @@ internal sealed class PageMenuRow : ToolStripMenuItem
                 using (var border = new Pen(ink, Px(1))) g.DrawPath(border, shape);
         }
         g.Restore(saved);
-        palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
-        palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
+        if (close != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+        if (pin != null) palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
         if (bookmark != null) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, fill, Bookmarked, hovered == PageMenuAction.Bookmark);
         var titleBox = new Rectangle(face.Left + ActionsWidth + Px(22), face.Top, Math.Max(0, cellLeft - ActionsWidth - Px(29)), face.Height);
-        var sectionBox = new Rectangle(face.Left + cellLeft + Px(7), face.Top,
-            Math.Max(0, face.Width - cellLeft - 2 * Px(7)), face.Height);
-        TextRenderer.DrawText(g, title, Font, titleBox, ink, Draw);
-        TextRenderer.DrawText(g, SectionName, sectionFont, sectionBox, palette.NotebookInk(sectionFill), Draw);
+        int sectionLeft = face.Left + cellLeft + Px(7), sectionRight = face.Right - Px(7);
+        var sectionInk = palette.NotebookInk(sectionFill);
+        if (HasScopedPicker)
+        {
+            sectionLeft += Px(22);
+            sectionRight = PickerBounds.Left - Px(7);
+            if (!SectionCloseBounds.IsEmpty)
+                palette.PaintCloseGlyph(g, SectionCloseBounds, removeSection == null ? SystemColors.GrayText : sectionInk,
+                    sectionFill, removeSection != null && hovered == PageMenuAction.RemoveSection);
+            palette.PaintGroupGlyph(g, PickerBounds, GroupGlyph.Expand, sectionInk, sectionFill, hovered == PageMenuAction.Browse);
+        }
+        var sectionBox = new Rectangle(sectionLeft, face.Top, Math.Max(0, sectionRight - sectionLeft), face.Height);
+        if (HasPage) TextRenderer.DrawText(g, title, Font, titleBox, ink, Draw);
+        TextRenderer.DrawText(g, SectionName, sectionFont, sectionBox, sectionInk, Draw);
     }
 }

@@ -44,44 +44,64 @@ internal sealed class BookmarkNotebook
 internal sealed class BookmarkLocation
 {
     internal readonly BookmarkNotebook Notebook;
-    internal readonly string SectionName;
+    internal readonly string SectionName, SectionId;
     internal readonly Color SectionColor;
+    internal readonly bool IsSectionGroup;
+    internal readonly string[] AncestorIds;
+    private static readonly string[] NoAncestors = new string[0];
 
-    internal BookmarkLocation(BookmarkNotebook notebook, string name, Color color)
+    internal BookmarkLocation(BookmarkNotebook notebook, string name, Color color, string sectionId = null,
+        bool isSectionGroup = false, string[] ancestorIds = null)
     {
         Notebook = notebook;
         SectionName = String.IsNullOrWhiteSpace(name) ? null : name;
         SectionColor = color;
+        SectionId = sectionId ?? "";
+        IsSectionGroup = isSectionGroup;
+        AncestorIds = ancestorIds ?? NoAncestors;
     }
     internal bool SameAs(BookmarkLocation other)
     {
         return other != null && Notebook.SameAs(other.Notebook) && SectionName == other.SectionName &&
-            SectionColor.ToArgb() == other.SectionColor.ToArgb();
+            SectionColor.ToArgb() == other.SectionColor.ToArgb() && SectionId == other.SectionId &&
+            IsSectionGroup == other.IsSectionGroup && AncestorIds.SequenceEqual(other.AncestorIds);
     }
     internal XElement SectionXml()
     {
-        return SectionName == null ? null : new XElement("section", new XAttribute("name", SectionName),
-            SectionColor.IsEmpty ? null : new XAttribute("color", "#" + (SectionColor.ToArgb() & 0xffffff).ToString("X6")));
+        return SectionName == null && SectionId.Length == 0 ? null : new XElement("section",
+            SectionName == null ? null : new XAttribute("name", SectionName),
+            SectionId.Length == 0 ? null : new XAttribute("id", SectionId),
+            IsSectionGroup ? new XAttribute("group", true) : null,
+            SectionColor.IsEmpty ? null : new XAttribute("color", "#" + (SectionColor.ToArgb() & 0xffffff).ToString("X6")),
+            AncestorIds.Select(id => new XElement("ancestor", new XAttribute("id", id))));
     }
     internal static BookmarkLocation FromXml(XElement page)
     {
         var notebook = BookmarkNotebook.FromXml(page.Element("notebook"));
         var section = page.Element("section");
         return notebook == null ? null : new BookmarkLocation(notebook, section == null ? null : (string)section.Attribute("name"),
-            section == null ? Color.Empty : BookmarkNotebook.ReadColor((string)section.Attribute("color")));
+            section == null ? Color.Empty : BookmarkNotebook.ReadColor((string)section.Attribute("color")),
+            section == null ? null : (string)section.Attribute("id"), section != null && (bool?)section.Attribute("group") == true,
+            section == null ? null : section.Elements("ancestor").Select(a => (string)a.Attribute("id")).Where(id => !String.IsNullOrEmpty(id)).ToArray());
     }
-    internal static Dictionary<string, BookmarkLocation> IndexSections(XElement hierarchy)
+    internal static Dictionary<string, BookmarkLocation> IndexSections(XElement hierarchy, bool includeGroups = false)
     {
         var sections = new Dictionary<string, BookmarkLocation>();
         foreach (var node in hierarchy.DescendantsAndSelf().Where(n => n.Name.LocalName == "Notebook"))
         {
             var notebook = BookmarkNotebook.FromXml(node);
             if (notebook == null) continue;
-            foreach (var section in node.Descendants().Where(n => n.Name.LocalName == "Section"))
+            foreach (var section in node.Descendants().Where(n => n.Name.LocalName == "Section" || (includeGroups && n.Name.LocalName == "SectionGroup")))
             {
                 string sectionId = (string)section.Attribute("ID");
-                if (!String.IsNullOrEmpty(sectionId)) sections[sectionId] = new BookmarkLocation(notebook,
-                    (string)section.Attribute("name"), BookmarkNotebook.ReadColor((string)section.Attribute("color")));
+                if (String.IsNullOrEmpty(sectionId)) continue;
+                if (section.AncestorsAndSelf().Any(n => (bool?)n.Attribute("isRecycleBin") == true ||
+                    (bool?)n.Attribute("isDeletedPages") == true)) continue;
+                var ancestors = section.Ancestors().Where(n => n.Name.LocalName == "SectionGroup")
+                    .Reverse().Select(n => (string)n.Attribute("ID")).Where(id => !String.IsNullOrEmpty(id)).ToArray();
+                sections[sectionId] = new BookmarkLocation(notebook, (string)section.Attribute("name"),
+                    BookmarkNotebook.ReadColor((string)section.Attribute("color")), sectionId,
+                    section.Name.LocalName == "SectionGroup", ancestors);
             }
         }
         return sections;
@@ -89,12 +109,13 @@ internal sealed class BookmarkLocation
 }
 
 // Notebook headings and page rows share their outer insets and text baseline.
-internal sealed class BookmarkHeader : ToolStripMenuItem
+internal sealed class BookmarkHeader : BookmarkScopeItem
 {
     internal readonly BookmarkNotebook Notebook;
     private readonly Color color;
     private readonly Action detach;
-    private bool detachHovered;
+    private Action remove;
+    private PageMenuAction hovered;
     private const TextFormatFlags Measure = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
     internal BookmarkHeader(string name, Color fill, BookmarkNotebook notebook = null, Action detach = null)
@@ -114,10 +135,44 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
             Click += delegate { detach(); };
         }
     }
-    public override bool CanSelect { get { return detach != null; } }
+    internal void EnableBookmarkActions(Action removeNotebook)
+    {
+        HasScopedPicker = true;
+        remove = removeNotebook;
+        Enabled = true;
+        AccessibleRole = AccessibleRole.MenuItem;
+        AccessibleDescription = "Right browses this notebook. Delete removes this notebook and its bookmarks.";
+        AutoToolTip = false;
+        ToolTipText = AccessibleDescription;
+    }
+    public override bool CanSelect { get { return HasScopedPicker || detach != null; } }
     // Notebook names may contain ampersands. Typing a menu mnemonic must never split a group.
     protected override bool ProcessMnemonic(char charCode) { return false; }
     internal void Detach() { if (detach != null) detach(); }
+    internal Rectangle CloseBounds
+    {
+        get
+        {
+            var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
+            if (remove == null || palette == null) return Rectangle.Empty;
+            var face = PageMenuRow.FaceBounds(this, palette.Dpi);
+            return new Rectangle(face.Left, face.Top, Math.Min(face.Width, HostChrome.Px(22, palette.Dpi)), face.Height);
+        }
+    }
+    internal PageMenuAction ActionAt(Point point)
+    {
+        if (CloseBounds.Contains(point)) return PageMenuAction.Close;
+        if (PickerBounds.Contains(point)) return PageMenuAction.Browse;
+        return DetachBounds.Contains(point) ? PageMenuAction.Detach : PageMenuAction.None;
+    }
+    internal bool InvokeAction(PageMenuAction action)
+    {
+        if (action == PageMenuAction.Browse && HasScopedPicker) OpenPicker(false);
+        else if (action == PageMenuAction.Close && remove != null) remove();
+        else if (action == PageMenuAction.Detach && detach != null) detach();
+        else return false;
+        return true;
+    }
     private int NameWidth { get { return TextRenderer.MeasureText(Text, Font, Size.Empty, Measure).Width; } }
     internal Rectangle DetachBounds
     {
@@ -137,24 +192,27 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        SetDetachHover(DetachBounds.Contains(e.Location));
+        SetHover(ActionAt(e.Location));
     }
     protected override void OnMouseLeave(EventArgs e)
     {
-        SetDetachHover(false);
+        SetHover(PageMenuAction.None);
         base.OnMouseLeave(e);
     }
-    private void SetDetachHover(bool hovered)
+    private void SetHover(PageMenuAction action)
     {
-        if (detachHovered == hovered) return;
-        detachHovered = hovered;
+        if (hovered == action) return;
+        hovered = action;
+        if (HasScopedPicker)
+            ToolTipText = action == PageMenuAction.Browse ? "Browse " + Text : action == PageMenuAction.Close ?
+                "Remove " + Text + " and its bookmarks" : AccessibleDescription;
         Invalidate();
     }
     public override Size GetPreferredSize(Size constrainingSize)
     {
         var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
         if (palette == null) return base.GetPreferredSize(constrainingSize);
-        return new Size(NameWidth + HostChrome.Px(detach == null ? 40 : 66, palette.Dpi),
+        return new Size(NameWidth + HostChrome.Px(HasScopedPicker ? 84 : detach == null ? 40 : 66, palette.Dpi),
             Math.Max(Font.Height + HostChrome.Px(12, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
     }
     protected override void OnPaint(PaintEventArgs e)
@@ -178,7 +236,8 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
         using (var body = new SolidBrush(fill))
             g.FillPath(body, interior);
         g.Restore(saved);
-        int size = HostChrome.Px(14, palette.Dpi), x = face.Left + HostChrome.Px(4, palette.Dpi), y = face.Top + (face.Height - size) / 2;
+        int notebookLeft = face.Left + (HasScopedPicker ? HostChrome.Px(22, palette.Dpi) : 0);
+        int size = HostChrome.Px(14, palette.Dpi), x = notebookLeft + HostChrome.Px(4, palette.Dpi), y = face.Top + (face.Height - size) / 2;
         if (Notebook != null) using (var pen = new Pen(ink, edge))
         {
             g.DrawRectangle(pen, x, y, size * 3 / 4, size - 1);
@@ -186,15 +245,22 @@ internal sealed class BookmarkHeader : ToolStripMenuItem
             for (int i = 1; i <= 3; i++)
                 g.DrawLine(pen, x + size * 3 / 4, y + i * size / 5, x + size - 1, y + i * size / 5);
         }
-        int textLeft = face.Left + HostChrome.Px(22, palette.Dpi);
+        int textLeft = notebookLeft + HostChrome.Px(22, palette.Dpi);
         var button = DetachBounds;
         int textRight = button.IsEmpty ? face.Right - HostChrome.Px(7, palette.Dpi) : button.Left - HostChrome.Px(4, palette.Dpi);
+        if (HasScopedPicker)
+        {
+            textRight = PickerBounds.Left - HostChrome.Px(7, palette.Dpi);
+            if (remove != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+            bool keyboardFocus = Selected && !Bounds.Contains(Owner.PointToClient(Control.MousePosition));
+            palette.PaintGroupGlyph(g, PickerBounds, GroupGlyph.Expand, ink, fill, hovered == PageMenuAction.Browse || keyboardFocus);
+        }
         TextRenderer.DrawText(g, Text, Font, new Rectangle(textLeft, face.Top, Math.Max(0, textRight - textLeft), face.Height), ink,
             Measure | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         if (!button.IsEmpty)
         {
             bool keyboardFocus = Selected && !Bounds.Contains(Owner.PointToClient(Control.MousePosition));
-            palette.PaintGroupGlyph(g, button, GroupGlyph.Separate, ink, fill, detachHovered || keyboardFocus);
+            palette.PaintGroupGlyph(g, button, GroupGlyph.Separate, ink, fill, hovered == PageMenuAction.Detach || keyboardFocus);
         }
     }
 }

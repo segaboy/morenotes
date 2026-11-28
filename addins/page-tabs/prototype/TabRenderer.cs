@@ -26,7 +26,7 @@ internal class StripMenuButton : ToolStripDropDownButton
     }
 }
 
-internal sealed class BookmarkButton : StripMenuButton
+internal sealed class BookmarkButton : AnchoredPicker
 {
     protected override ToolStripDropDown CreateDefaultDropDown() { return new PageActionMenu { OwnerItem = this }; }
     internal BookmarkButton()
@@ -1108,7 +1108,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         }
         PaintTab(e, null);
         if (strip != null && e.Item == strip.MoreTabs) return;
-        if (e.Item is PagePicker) { DrawToolIcon(e, ToolIcon.NewTab); return; }
         if (e.Item is FloatiePicker) { DrawToolIcon(e, ToolIcon.Floatie); return; }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
         float cy = e.Item.Height / 2f;
@@ -1205,20 +1204,28 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
 
     private void DrawToolIcon(ToolStripItemRenderEventArgs e, ToolIcon icon)
     {
-        int size = Math.Min(HostChrome.Px(16, Dpi), Math.Min(e.Item.Width, e.Item.Height));
+        var bounds = new Rectangle(Point.Empty, e.Item.Size);
+        var list = e.Item as GroupListButton;
+        if (list != null) bounds = new Rectangle(list.Width - list.IconWidth, 0, list.IconWidth, list.Height);
+        var strip = e.ToolStrip as PageStrip;
+        if (icon == ToolIcon.Settings && strip != null && e.Item.Bounds.Left == strip.MenuTabBounds.Left)
+        {
+            bounds.X = Math.Max(0, strip.LeadingToolInset - HostChrome.Px(1, Dpi));
+            bounds.Width = Math.Min(HostChrome.Px(16, Dpi), e.Item.Width);
+        }
+        var ink = TextColor(e.Item);
+        PaintToolIcon(e.Graphics, bounds, icon, ink);
+        DrawFocus(e, ink);
+    }
+
+    internal void PaintToolIcon(Graphics g, Rectangle bounds, ToolIcon icon, Color ink)
+    {
+        int size = Math.Min(HostChrome.Px(16, Dpi), Math.Min(bounds.Width, bounds.Height));
         if (size < 1) return;
-        var g = e.Graphics;
         var state = g.Save();
-        Color ink = TextColor(e.Item);
         try
         {
-            int left = (e.Item.Width - size) / 2;
-            var list = e.Item as GroupListButton;
-            if (list != null) left = list.Width - list.IconWidth + (list.IconWidth - size) / 2;
-            var strip = e.ToolStrip as PageStrip;
-            if (icon == ToolIcon.Settings && strip != null && e.Item.Bounds.Left == strip.MenuTabBounds.Left)
-                left = Math.Max(0, strip.LeadingToolInset - HostChrome.Px(1, Dpi));
-            g.TranslateTransform(left, (e.Item.Height - size) / 2);
+            g.TranslateTransform(bounds.Left + (bounds.Width - size) / 2, bounds.Top + (bounds.Height - size) / 2);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
             var grid = new IconGrid(size);
@@ -1277,7 +1284,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             }
         }
         finally { g.Restore(state); }
-        DrawFocus(e, ink);
     }
     private static readonly PointF[] GearOutline = MakeGearOutline();
     private static PointF[] MakeGearOutline()

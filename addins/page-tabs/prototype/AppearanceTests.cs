@@ -766,8 +766,7 @@ internal static class AppearanceTests
                 Check(face.ToArgb() == expected && (!light || image.GetPixel(x, FlatEdgeY(active, !strip.AtBottom, inset)).ToArgb() != expected),
                     theme + " lost its inactive face or the filled selection on " + surface + ".");
             }
-            var picker = strip.Items.OfType<PagePicker>().Single();
-            picker.ShowDropDown();
+            var picker = PrototypeTests.ClickPicker(strip);
             try
             {
                 var book = picker.DropDownItems.OfType<PickerRow>().First();
@@ -775,7 +774,7 @@ internal static class AppearanceTests
                 Check(picker.DropDown.Renderer == palette.NotebookMenu && book.DropDown.Renderer == palette.NotebookMenu,
                     "Nested pickers lost the selected theme.");
             }
-            finally { picker.HideDropDown(); }
+            finally { strip.Items.OfType<BookmarkButton>().Single().HideDropDown(); }
             using (CheckBookmarkMenu(strip, chrome)) { }
         }
         enable.PerformClick();
@@ -791,13 +790,12 @@ internal static class AppearanceTests
 
     internal static void CheckNotebookPicker(PageStrip strip, string longTitle)
     {
-        var picker = strip.Items.OfType<PagePicker>().Single();
         foreach (uint dpi in new uint[] { 96, 144, 192 })
         foreach (var surface in new[] { Color.FromArgb(17, 12, 8), Color.WhiteSmoke, SystemColors.Window })
         {
             var chrome = new HostChrome { Dpi = dpi, Surface = surface, HighContrast = surface.IsSystemColor };
             strip.ApplyAppearance(chrome);
-            picker.ShowDropDown();
+            var picker = PrototypeTests.ClickPicker(strip);
             try
             {
                 var menu = picker.DropDown;
@@ -806,7 +804,7 @@ internal static class AppearanceTests
                 Check(rows.Length == 62 && rows[0].AccessibleName == "Atlas" && rows[1].AccessibleName == "Workshop" &&
                     rows[2].AccessibleName == longTitle && rows[2].ToolTipText == longTitle && menu.ShowItemToolTips &&
                     palette.Surface.ToArgb() == ((TabRenderer)strip.Renderer).NotebookMenu.Surface.ToArgb() &&
-                    menu.Width == HostChrome.Px(220, dpi) && rows[0].Height == HostChrome.Px(28, dpi) &&
+                    menu.Width == HostChrome.Px(242, dpi) && rows[0].Height == HostChrome.Px(28, dpi) &&
                     menu.Height < rows.Sum(row => row.Height) && rows.Last().HasDropDownItems,
                     "Notebook order, compact dimensions, long names or the scrollable list changed at " + dpi + " DPI.");
                 using (var image = new Bitmap(menu.Width, menu.Height))
@@ -820,9 +818,10 @@ internal static class AppearanceTests
                         int y = b.Top + b.Height / 2;
                         Color ink = palette.HighContrast && rows[i].Selected ? SystemColors.HighlightText : palette.Ink;
                         Color bg = rows[i].Selected ? palette.Hover : palette.Surface;
-                        Check(image.GetPixel(b.Left + HostChrome.Px(14, dpi), y).ToArgb() ==
+                        int left = b.Left + rows[i].BookmarkBounds.Width;
+                        Check(image.GetPixel(left + HostChrome.Px(14, dpi), y).ToArgb() ==
                             (palette.HighContrast ? ink : expected[i]).ToArgb() &&
-                            image.GetPixel(b.Left + HostChrome.Px(32, dpi), y).ToArgb() == bg.ToArgb(),
+                            image.GetPixel(left + HostChrome.Px(32, dpi), y).ToArgb() == bg.ToArgb(),
                             "Missing notebook cover or neutral gap before the name at " + dpi + " DPI.");
                     }
                 }
@@ -835,7 +834,7 @@ internal static class AppearanceTests
                 {
                     sections.DrawToBitmap(image, sections.ClientRectangle);
                     var b = section.Bounds;
-                    int x = b.Left + HostChrome.Px(17, dpi), y = b.Top + b.Height / 2;
+                    int x = b.Left + section.BookmarkBounds.Width + HostChrome.Px(17, dpi), y = b.Top + b.Height / 2;
                     Color color = palette.HighContrast ? (section.Selected ? SystemColors.HighlightText : palette.Ink) :
                         palette.DarkSections ? Color.FromArgb(0, 97, 104) : Color.FromArgb(142, 228, 234);
                     Color background = section.Selected ? palette.Hover : palette.Surface;
@@ -844,7 +843,7 @@ internal static class AppearanceTests
                         "The section marker lost its native section color or its notched edge.");
                 }
             }
-            finally { picker.HideDropDown(); }
+            finally { strip.Items.OfType<BookmarkButton>().Single().HideDropDown(); }
         }
         Console.WriteLine("PASS compact notebook picker, native and custom covers, nicknames, long lists and high contrast at 96, 144 and 192 DPI.");
     }
@@ -859,8 +858,8 @@ internal static class AppearanceTests
         {
             star.ShowDropDown();
             var menu = star.DropDown;
-            var labels = menu.Items.Cast<ToolStripItem>().Select(i => i.Text).ToArray();
-            Check(labels.SequenceEqual(new[] { "Bookmark current page", "Atlas", "Maps / Summer", "Workshop", "Design notes", "Parts list" }),
+            var labels = menu.Items.Cast<ToolStripItem>().Skip(1).Select(i => i.Text).ToArray();
+            Check(menu.Items[0].Name == "NewTab" && labels.SequenceEqual(new[] { "Atlas", "Maps / Summer", "Workshop", "Design notes", "Parts list" }),
                 "Bookmark group order, page order or titles were incorrect: " + String.Join(" | ", labels));
             var image = new Bitmap(menu.Width, menu.Height);
             try
@@ -901,7 +900,7 @@ internal static class AppearanceTests
                 pin.Width >= HostChrome.Px(12, palette.Dpi) && (row.Tag is string ?
                 pin.Right <= bookmark.Left && bookmark.Width >= HostChrome.Px(12, palette.Dpi) : bookmark.IsEmpty),
                 "A menu row lost its X, pin or context-specific bookmark control at " + palette.Dpi + " DPI.");
-            foreach (var glyph in new[] {close, pin, bookmark}.Where(g => !g.IsEmpty))
+            foreach (var glyph in new[] {close, pin, bookmark, row.SectionCloseBounds, row.PickerBounds}.Where(g => !g.IsEmpty))
             {
                 int center = row.Bounds.Left + glyph.Left + glyph.Width / 2, radius = HostChrome.Px(5, palette.Dpi);
                 var pixels = from x in Enumerable.Range(center - radius, 2 * radius + 1)
@@ -913,7 +912,7 @@ internal static class AppearanceTests
                 image.GetPixel(cell + 2 * edge, y).ToArgb() == color.ToArgb() &&
                 image.GetPixel(face.Right - 3 * edge, y).ToArgb() == color.ToArgb(),
                 "Each page needs its full section color across the shared right column.");
-            int textLeft = cell + HostChrome.Px(7, palette.Dpi);
+            int textLeft = cell + row.SectionCloseBounds.Width + HostChrome.Px(7, palette.Dpi);
             bool startsAtInset = Enumerable.Range(textLeft, HostChrome.Px(5, palette.Dpi)).Any(x =>
                 Enumerable.Range(y - face.Height / 4, face.Height / 2).Any(py => image.GetPixel(x, py).ToArgb() != color.ToArgb()));
             Check(startsAtInset, "Section text must begin at the shared left inset, including short names beside a long one.");
@@ -923,15 +922,19 @@ internal static class AppearanceTests
             var face = PageMenuRow.FaceBounds(header, palette.Dpi);
             face.Offset(header.Bounds.Location);
             int y = face.Top + face.Height / 2;
-            Color fill = header.Notebook == null ? image.GetPixel(face.Right - 5 * edge, y) :
+            int fillX = (header.PickerBounds.IsEmpty ? face.Right : header.Bounds.Left + header.PickerBounds.Left) - 5 * edge;
+            Color fill = header.Notebook == null ? image.GetPixel(fillX, y) :
                 palette.NotebookFill(palette.NotebookCover(header.Notebook.Color, header.Notebook.GroupKey));
             Color border = palette.HighContrast ? palette.NotebookInk(fill) : palette.GroupButtonFill(fill);
-            Check(!header.CanSelect && header.DetachBounds.IsEmpty && header.AccessibleName == header.Text && face.Left == first.Left && face.Right == first.Right &&
+            Check(header.CanSelect == !header.PickerBounds.IsEmpty && header.DetachBounds.IsEmpty && header.AccessibleName == header.Text &&
+                rows.All(r => r.PickerBounds.IsEmpty == header.PickerBounds.IsEmpty &&
+                    (r.PickerBounds.IsEmpty || r.Bounds.Left + r.PickerBounds.Left == header.Bounds.Left + header.PickerBounds.Left)) &&
+                face.Left == first.Left && face.Right == first.Right &&
                 image.GetPixel(face.Left, face.Top).ToArgb() == palette.Surface.ToArgb() &&
                 image.GetPixel(face.Right - 1, face.Top).ToArgb() == palette.Surface.ToArgb() &&
                 image.GetPixel(face.Left, y).ToArgb() == border.ToArgb() &&
-                image.GetPixel(face.Right - 5 * edge, y).ToArgb() == fill.ToArgb(),
-                "The notebook header must have matching insets, rounded top corners and a shaded border at " + palette.Dpi + " DPI.");
+                image.GetPixel(fillX, y).ToArgb() == fill.ToArgb(),
+                "The notebook header must have aligned controls, matching insets, rounded top corners and a shaded border at " + palette.Dpi + " DPI.");
         }
     }
 
@@ -946,11 +949,10 @@ internal static class AppearanceTests
         var groups = items.OfType<PageTabButton>().Select(t => t.Group).Distinct().ToArray();
         Check(!strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Any(label =>
             label.Pinned && label.Visible && !groups.Contains(label)), "An empty Pinned shelf occupied strip space.");
-        var picker = strip.Items.OfType<PagePicker>().Single();
-        Check(picker.Available && picker.Placement == ToolStripItemPlacement.Main && strip.MenuTabBounds.Contains(picker.Bounds) &&
-            items.OfType<PageTabButton>().All(t => t.Bounds.Left >= picker.Bounds.Right) &&
+        Check(!strip.Items.Cast<ToolStripItem>().Any(i => i.Name == "NewTab" || i.Text == "+") &&
+            items.OfType<PageTabButton>().All(t => t.Bounds.Left >= strip.MenuTabBounds.Right) &&
             (!expectedGroups.HasValue || groups.Length == expectedGroups.Value),
-            "The Tools new-tab button must precede every visible tab group.");
+            "The Tools group must precede every visible tab without an extra new-tab button.");
         if (PrototypeTests.Option(strip, "Appearance", "Enable themes").Checked && strip.WantsCaptionRow && !((TabRenderer)strip.Renderer).HighContrast)
         {
             Check(!strip.Items.OfType<ToolStripSeparator>().Any(s => s.Available), "Colored bands must replace every strip divider.");
@@ -1153,7 +1155,7 @@ internal static class AppearanceTests
         {
             strip.DrawToBitmap(bitmap, strip.ClientRectangle);
             // The Tools buttons have no text or image fallback. Check their actual painted centers.
-            foreach (var command in strip.Items.Cast<ToolStripItem>().Where(i => i == gear || i == ring || i is ToolButton || i is PagePicker))
+            foreach (var command in strip.Items.Cast<ToolStripItem>().Where(i => i == gear || i == ring || i is ToolButton))
             {
                 int size = HostChrome.Px(16, chrome.Dpi);
                 int x0 = command.Bounds.Left + (command.Width - size) / 2;
@@ -1174,14 +1176,8 @@ internal static class AppearanceTests
             }
             Rectangle b = active.Bounds;
             int edge = HostChrome.Px(1, chrome.Dpi);
-            var picker = strip.Items.OfType<PagePicker>().Single();
-            int center = picker.Bounds.Left + picker.Width / 2;
-            Color pickerFill = picker.Pressed ? palette.Active : picker.Selected ? palette.Hover : palette.Tab;
-            Check(picker.Bounds == new Rectangle(strip.MenuTabBounds.Right - picker.Width, star.Bounds.Top, picker.Width, star.Height) &&
-                picker.Bounds.Left == strip.Items.OfType<ToolButton>().Last().Bounds.Right &&
-                bitmap.GetPixel(picker.Bounds.Left, FlatEdgeY(picker, !bottom, 2 * edge)).ToArgb() == pickerFill.ToArgb() &&
-                bitmap.GetPixel(center, picker.Bounds.Top + picker.Height / 2).ToArgb() != pickerFill.ToArgb(),
-                "The new-tab plus must be centered inside the rightmost Tools button and join the adjacent command.");
+            Check(strip.Items.OfType<ToolButton>().Last().Bounds.Right == strip.MenuTabBounds.Right,
+                "The Tools group must end at the last command after moving + to Bookmarks.");
             var band = strip.Host.Captions;
             var tools = band.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools" && l.Notebook == null);
             int toolsPad = 2 * edge;

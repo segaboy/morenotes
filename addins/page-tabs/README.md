@@ -51,7 +51,26 @@ MoreTabs follows the background OneNote displays. In horizontal view it samples 
 
 ![MoreTabs docked at the bottom, with notebook captions above the tabs](appearance-bottom.png)
 
-The first rounded tab is labeled **Tools**. It holds Bookmarks, Add Floatie (the life ring), Settings, Back, Forward, Home, New note, and **New tab (+)**. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+The first rounded tab is labeled **Tools**. It holds Bookmarks (the star), Add Floatie (the life ring), Settings, Back, Forward, Home, and New note. Open **Bookmarks** to find the **+** page picker. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+
+### Bookmarks
+
+Click the star in **Tools** to open **Bookmarks**. If you’ve hidden the star, choose **Bookmarks** from **More commands** at the right end of the strip. The **New tab (+)** button at the top of Bookmarks browses all open notebooks. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section’s pages and subpages. Click a page name to open or activate its tab.
+
+Click the star beside a notebook, section group, section, or page to toggle its bookmark while you browse. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
+
+Bookmarking a page also marks its section and notebook. Bookmarking a section marks its notebook. If you remove the last bookmark beneath a section or notebook, the parent disappears unless you starred it directly. A notebook starred on its own appears as a heading. A section starred on its own shows its colored label beside a blank page area.
+
+| Control | What it does |
+| --- | --- |
+| **X** before a notebook name | Removes that notebook and all its section and page bookmarks. |
+| **X** inside a colored section label | Removes the section bookmark and every page bookmark in that section. |
+| **X** before a page name | Removes just that page bookmark. |
+| **Pin** before a page name | Opens the page in **Pinned** and activates it, reusing its tab if it already has one. |
+
+Removing a bookmark leaves the OneNote content and any open tabs in place. Notebook headings appear alphabetically. The section labels share a column and their picker icons line up with the notebook pickers. MoreTabs remembers notebook and section names and colors for offline display. For an older bookmark whose section OneNote still needs to identify, the section X is dimmed. You can still remove the individual page bookmark.
+
+![Bookmarks with New tab at the top, a Morning route page in Route plans, an Equipment section with a blank page area, and an Open Studio notebook with no entries. The picker arrows share the right edge.](bookmarks.png)
 
 ### Floaties
 
@@ -81,7 +100,7 @@ Click the gear in **Tools**. Each category shows a summary of your current setti
 | --- | --- |
 | **Appearance** | Choose a theme and control whether colors blend across a combined notebook group. |
 | **Tab layout** | Group tabs by notebook and show or hide the group labels. |
-| **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. Settings and New tab stay visible in Tools. |
+| **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. The Settings gear stays visible in Tools. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
 
 ![The MoreTabs gear menu showing all four categories and their current settings, with Appearance open to the themes and gradient option](media/settings-menu.png)
@@ -140,7 +159,7 @@ The Tools buttons share the outline of an inactive page tab. With **Notebook Col
 
 Click the outlined pushpin at the left of a notebook group to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
-Choose a page with **New tab (+)** in **Tools** and MoreTabs opens it in a new, active tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a Workshop page goes straight into that combined group. The same rules apply whichever tab was active before you opened the picker. With notebook grouping off, the new tab joins the unpinned tabs.
+Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing tab or opens a new tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a new Workshop page tab goes straight into that combined group. With notebook grouping off, a new tab joins the unpinned tabs.
 
 Right-click the group name or the exposed band beside its tabs and choose **Apply effect**. This works for individual notebooks, combined groups, and **Pinned**. The check mark shows the current effect. Choose **None** to turn it off for that group. When labels are hidden, collapsed and combined groups also offer **Apply effect** in their tab list.
 
@@ -178,12 +197,6 @@ To take one notebook out of a combined group, click the small tab with an outwar
 
 Drag another notebook onto a combined group to add it. The pin moves the entire group together. If either group was already pinned, the combination keeps its place among pinned groups. Individually pinned page tabs stay in **Pinned**. Separating a pinned combination keeps its notebooks pinned.
 
-The bookmarks menu lists notebooks alphabetically, with each notebook's icon and name on a band in its color. Within each notebook, pages appear in the order they were bookmarked. Click a page name to open its tab. Each entry starts with **X** and **Pin**. The X removes that bookmark and leaves its page and any open tab in place. The pin opens the page in **Pinned** or moves its existing tab there and activates it. The widest section name sets the width of the colored right-hand column across the menu. If a name exceeds the available screen width, the cell shows an ellipsis and the tooltip gives the full name.
-
-MoreTabs refreshes notebook and section names and colors when the menu opens and remembers them for offline use. Existing bookmarks gain their section labels automatically when OneNote can locate them. A bookmark whose section has never been resolved shows “Unknown section” in a theme color.
-
-![Bookmarks under two notebook headings, with section-color labels and aligned page titles](bookmarks.png)
-
 Every open page tab has a full-width stripe in its section's theme color. The stripe is three pixels high at 100% scaling and keeps the same thickness when selected. The selected tab has a muted section-color fill and a contrasting title. Pinned and regular tabs both follow this rule. MoreTabs reads native section colors for restored tabs without opening their pages and refreshes them when sections are recolored. Windows high contrast uses the system palette. Naming or renaming the displayed page updates its tab title.
 
 The stored section RGB and the painted section tab can differ. MoreTabs maps the 16 standard section colors to the Fluent light and dark palettes from desktop OneNote build `16.0.20715.20004`. It checks the selected section's band along the bottom of native navigation to identify the palette when visible. On that build at 96 DPI, a section stored as `#91BAAE` painted a `#006168` band in dark mode.
@@ -196,7 +209,7 @@ Each OneNote page can have one open tab, pinned or unpinned. Following the page 
 
 Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop PowerShell. On first use, the strip starts with the displayed page. Subsequent runs restore the saved tab order, including an intentionally empty row. If an older session has several tabs for one page, MoreTabs keeps the first saved position and preserves the pin if any copy was pinned. OneNote chooses its opening page. A matching tab highlights automatically.
 
-- Click **New tab (+)** in **Tools** to see open notebooks in OneNote order, each with a colored notebook icon and its display name. Hover over a shortened name to read it in full. Choose a notebook, browse its section groups and sections, then select a page to open or focus its tab. Press **Esc** to back out. The Home page and New note location pickers use the same notebook list.
+- Open **Bookmarks** and click **New tab (+)** to choose a page from any open notebook. Click the page name to open or focus its tab. The Home page and New note location pickers also start with the open notebooks.
 - Section groups have a folder icon. Each section has a notched marker in the same section color used on its MoreTabs tab. Windows high contrast uses system colors. **New note location** ends at the section you select.
 - In **+** and **Home page**, subpages stay directly below their parent in OneNote order, with one indent per level. Click any page, including a parent, or highlight it and press **Enter**. Hover over a subpage to see its parent path when two pages have the same title.
 - The **+** menu also offers **New Quick Note** to create a page in your configured Quick Notes section and **Keep current page in a tab** to keep the page on screen.
@@ -204,7 +217,7 @@ Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop P
 - In OneNote's page list, right-click a page title and open **MoreTabs** just above **Rename**. Choose **Open in new tab** to create an unpinned tab or activate the page’s existing tab. Choose **Pin tab** to open or select the page under **Pinned**. When you right-click page text or the page-list background, both actions apply to the current page.
 - To check which page the menu acts on, start on page A and right-click page B. Choose **MoreTabs → Pin tab**. B should be active under **Pinned**, and clicking the original tab should take you back to A. Choosing **MoreTabs → Open in new tab** for B should return to its pinned tab.
 - Click the **pin** at the left of a page tab to move it into **Pinned**. On the first tab in an expanded group, the collapse arrow comes first, followed by the pin and the bookmark star. On a collapsed group's visible tab, the pin comes first. A pinned tab shows a filled pin. Click it again to return the tab to its saved order among regular tabs.
-- Click the **star** just to the right of the pin to bookmark the page. A filled star means the page is already bookmarked, including when you reopen its tab. Click the filled star to remove the bookmark. With a page tab or a tab-list row focused, **Ctrl+P** toggles its pin and **Ctrl+D** toggles its bookmark. To bookmark the current OneNote page through Tools, open **Bookmarks** and choose **Bookmark current page**.
+- Click the **star** just to the right of the pin to bookmark the page. A filled star means the page is already bookmarked, including when you reopen its tab. Click the filled star to remove the bookmark. With a page tab or a tab-list row focused, **Ctrl+P** toggles its pin and **Ctrl+D** toggles its bookmark.
 - Leave the prototype running when closing OneNote. When OneNote reopens, MoreTabs restores the tabs, checks the tab row's visibility and position, and reconnects the page menu. To switch to an updated prototype, exit the running MoreTabs instance once and start the updated `Run-MoreTabs.cmd`. After a Windows restart, launch MoreTabs again.
 
 Tabs, bookmarks and Floaties share one user-local file at `%LOCALAPPDATA%\MoreNotes\MoreTabs\working-set.xml`. Each edit saves the reference ID, caption and OneNote desktop hyperlink when available. Floatie contents are read into memory when opened. File updates merge under a short write lock and replace the prior version atomically. Separate attached windows use the same saved working set. The saved file contains notebook metadata and belongs outside public diagnostics.
@@ -269,7 +282,7 @@ Prove same-window navigation and the requested placement on Windows desktop. Use
 | Test | Acceptance criteria |
 | --- | --- |
 | Placement | With the Quick Access Toolbar below the ribbon and horizontal section tabs active, the new strip occupies its own row directly between the toolbar and native notebook/section row. Both native rows and the editor remain fully visible and clickable. Capture before and after views of test content. |
-| New tab and navigation | Open **New tab (+)** in **Tools** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
+| New tab and navigation | Open **Bookmarks → New tab (+)** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
 | Native navigation | Use the page list, section navigation or Back to visit a page with no open tab. The active tab follows it. Visit a page that already has a tab and verify it becomes active, retains its pin state and leaves the previous tab pointing to its original page. |
 | Layout | Resize and maximize/restore the window. Collapse/expand the ribbon. Check at 100% and 150% scaling and across monitors with different scaling when available. Verify alignment, click targets, native controls and page content each time. Record unavailable configurations as untested. |
 | Keyboard focus | Navigate and activate tabs with the keyboard, return focus to the page, and type into a test page. Repeat after using native navigation. No stolen keystrokes, unexpected window activation or focus trap. |

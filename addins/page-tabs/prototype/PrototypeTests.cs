@@ -67,7 +67,7 @@ internal static class PrototypeTests
     {
         if (!condition) throw new InvalidOperationException(failure);
     }
-    internal sealed class TestPages : IPages, IFloatiePages
+    internal sealed class TestPages : IPages, IFloatiePages, IBookmarkCatalog
     {
         internal int NotesCreated;
         internal bool LocationUnavailable, FailNextNavigation, DelayNextNavigation;
@@ -92,19 +92,42 @@ internal static class PrototypeTests
         {
             return FloatiePaper == null ? declared : FloatiePaper(page, lastModified, declared, save);
         }
-        public IEnumerable<XElement> PickerChildren(string parentId)
+        private XElement PickerTree()
         {
-            PickerReads.Add(parentId);
-            if (PickerUnavailable) throw new System.Runtime.InteropServices.COMException("Fixture section unavailable");
-            var tree = XElement.Parse("<Notebooks><Notebook ID='a' name='Atlas' color='#8AA8E4'><Section ID='as' name='Projects' color='#91BAAE'>" +
+            var tree = XElement.Parse("<Notebooks><Notebook ID='a' name='Atlas' color='#8AA8E4'><Section ID='as' name='Route plans' color='#91BAAE'>" +
                 "<Page ID='a/1' name='Dashboard'/></Section></Notebook><Notebook ID='b' name='B' nickname='Workshop'>" +
                 "<SectionGroup ID='bin' name='Recycle Bin' isRecycleBin='true'/><SectionGroup ID='g' name='Plans &amp; specs'>" +
-                "<Section ID='bs' name='Projects' color='#F6B078'><Page ID='b/1' name='Dashboard'/>" +
+                "<Section ID='bs' name='Sketches' color='#F6B078'><Page ID='b/1' name='Dashboard'/>" +
                 "<Page ID='b/child' name='Notes' pageLevel='2'/><Page ID='b/grand' name='Details' pageLevel='3'/>" +
                 "<Page ID='b/sibling' name='Details' pageLevel='2'/><Page ID='b/next' name='Next' pageLevel='invalid'/>" +
                 "<Page ID='b/jump' name='Notes' pageLevel='3'/></Section>" +
                 "<Section ID='empty' name='Archive'/></SectionGroup></Notebook></Notebooks>");
-            return parentId == "" ? tree.Elements().Concat(ExtraNotebooks) : tree.Descendants().Single(x => (string)x.Attribute("ID") == parentId).Elements();
+            var workshop = tree.Elements().Last();
+            workshop.SetAttributeValue("nickname", BookB.Name);
+            var group = workshop.Elements().Last();
+            group.Add(new XElement("Section", new XAttribute("ID", "parts"), new XAttribute("name", LongSectionName),
+                new XAttribute("color", "#B7C997"), new XElement("Page", new XAttribute("ID", "b/parts"), new XAttribute("name", "Parts"))));
+            tree.Add(ExtraNotebooks);
+            return tree;
+        }
+        public IEnumerable<XElement> PickerChildren(string parentId)
+        {
+            PickerReads.Add(parentId);
+            if (PickerUnavailable) throw new System.Runtime.InteropServices.COMException("Fixture section unavailable");
+            var tree = PickerTree();
+            if (parentId == "") return tree.Elements();
+            var parent = tree.Descendants().FirstOrDefault(x => (string)x.Attribute("ID") == parentId);
+            return parent == null ? Enumerable.Empty<XElement>() : parent.Elements();
+        }
+        public BookmarkCatalog ReadBookmarkCatalog(bool refresh = false)
+        {
+            if (PickerUnavailable) return null;
+            var tree = PickerTree();
+            // The compact-picker fixture omits the Workshop cover. The metadata
+            // source supplies it, as it already does for its pages.
+            tree.Elements().Single(x => (string)x.Attribute("ID") == "b")
+                .SetAttributeValue("color", "#" + (BookB.Color.ToArgb() & 0xffffff).ToString("X6"));
+            return new BookmarkCatalog(tree);
         }
         internal Color BookBColor = Color.FromArgb(246,176,120);
         internal BookmarkNotebook BookB = new BookmarkNotebook("b", "Workshop", Color.FromArgb(232, 209, 153));
@@ -114,10 +137,25 @@ internal static class PrototypeTests
             var a = new BookmarkNotebook("a", "Atlas", Color.FromArgb(138, 168, 228));
             var b = BookB;
             var personal = new BookmarkNotebook("personal", "Personal", Color.Coral);
-            return ids.Distinct().ToDictionary(id => id, id => id.StartsWith("personal/") ? new BookmarkLocation(personal, "Quick Notes", SectionColor(id)) :
-                id.StartsWith("a/") ? new BookmarkLocation(a, "Route plans", SectionColor(id)) :
-                id == "b/parts" ? new BookmarkLocation(b, LongSectionName, Color.FromArgb(183, 201, 151)) :
-                new BookmarkLocation(b, "Sketches", id == "b/design" ? Color.FromArgb(171, 156, 183) : SectionColor(id)));
+            var ancestors = new[] { "g" };
+            var owners = ids.Distinct().ToDictionary(id => id, id => id.StartsWith("personal/") ?
+                new BookmarkLocation(personal, "Quick Notes", SectionColor(id), "personal/quick") :
+                id.StartsWith("a/") ? new BookmarkLocation(a, "Route plans", SectionColor(id), "as") :
+                id == "b/parts" ? new BookmarkLocation(b, LongSectionName, Color.FromArgb(183, 201, 151), "parts", false, ancestors) :
+                new BookmarkLocation(b, "Sketches", id == "b/design" ? Color.FromArgb(171, 156, 183) : SectionColor(id), "bs", false, ancestors));
+            if (ExtraNotebooks.Length != 0)
+            {
+                var catalog = ReadBookmarkCatalog();
+                if (catalog != null)
+                    foreach (var page in ExtraNotebooks.SelectMany(n => n.Descendants("Page")))
+                    {
+                        string id = (string)page.Attribute("ID");
+                        var section = page.Ancestors("Section").FirstOrDefault();
+                        if (id != null && owners.ContainsKey(id) && section != null)
+                            owners[id] = catalog.SectionForId((string)section.Attribute("ID"));
+                    }
+            }
+            return owners;
         }
         internal readonly Dictionary<string, string> Renamed = new Dictionary<string, string>();
         public string Caption(string id)
@@ -155,6 +193,7 @@ internal static class PrototypeTests
         CheckLiveResize(false);
         CheckLiveResize(true);
         CheckPagePicker();
+        BookmarkPickerTests.Run();
         FloatieTests.Run();
         StickyNotesTests.Run();
         using (var frame = new Form { Text = "MoreTabs layout test", ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
@@ -504,13 +543,15 @@ internal static class PrototypeTests
         Application.DoEvents();
     }
 
-    private static PagePicker ClickPicker(PageStrip strip)
+    internal static ToolStripMenuItem ClickPicker(PageStrip strip)
     {
-        var picker = strip.Items.OfType<PagePicker>().Single();
-        Check(picker.Placement == ToolStripItemPlacement.Main && strip.MenuTabBounds.Contains(picker.Bounds),
-            "The single new-tab button must be visible inside Tools.");
-        LeftClickItem(picker);
-        Check(picker.DropDown.Visible, "Left-clicking the + glyph did not display the page picker.");
+        var bookmarks = strip.Items.OfType<BookmarkButton>().Single();
+        if (!bookmarks.DropDown.Visible) LeftClickItem(bookmarks, false);
+        var picker = bookmarks.DropDownItems[0] as ToolStripMenuItem;
+        Check(picker != null && picker.Name == "NewTab" && bookmarks.DropDown.Visible,
+            "The bookmarks menu must start with the new-tab picker.");
+        LeftClickItem(picker, false);
+        Check(picker.DropDown.Visible, "Left-clicking + in Bookmarks did not display the page picker.");
         return picker;
     }
     internal static void LeftClickItem(ToolStripItem item, bool processEvents = true, Point? point = null)
@@ -632,24 +673,24 @@ internal static class PrototypeTests
 
     private static void CheckToolsPickerLocation(PageStrip strip)
     {
-        var picker = strip.Items.OfType<PagePicker>().Single();
+        var button = strip.Items.OfType<BookmarkButton>().Single();
         var origin = strip.Host.Location;
-        var at = strip.PointToScreen(picker.Bounds.Location);
+        var at = strip.PointToScreen(button.Bounds.Location);
         var work = Screen.PrimaryScreen.WorkingArea;
         try
         {
             // The host stays clipped by its offscreen frame. Put the popup anchor away from screen edges.
             strip.Host.Location = new Point(origin.X + work.Left + work.Width / 3 - at.X,
                 origin.Y + work.Top + work.Height / 2 - at.Y);
-            ClickPicker(strip);
-            var bounds = strip.RectangleToScreen(picker.Bounds);
+            var picker = ClickPicker(strip);
+            var bounds = strip.RectangleToScreen(button.Bounds);
             var band = strip.Host.RectangleToScreen(strip.Host.DisplayRectangle);
-            var menu = picker.DropDown;
-            Check(menu.Left == bounds.Left && (strip.AtBottom ? menu.Bottom == band.Top : menu.Top == band.Bottom),
-                "The Tools picker opened away from its button or on the wrong side of the strip. Dock bottom=" +
-                strip.AtBottom + ", menu " + menu.Bounds + ", button " + bounds + ".");
+            var menu = button.DropDown;
+            Check(menu.Left == bounds.Left && (strip.AtBottom ? menu.Bottom == band.Top : menu.Top == band.Bottom) &&
+                picker.DropDown.Visible && work.Contains(picker.DropDown.Bounds),
+                "Bookmarks or its nested picker opened away from its button or outside the desktop at this dock edge.");
         }
-        finally { picker.HideDropDown(); strip.Host.Location = origin; }
+        finally { button.HideDropDown(); strip.Host.Location = origin; }
     }
 
     internal static void CheckCloseNotebookGroups(SessionStore store)
@@ -1108,7 +1149,7 @@ internal static class PrototypeTests
                 ClickPicker(strip).HideDropDown();
                 var before = store.Read();
                 Check(before.GroupFor("id:personal") == null && before.CombinedGroups.Single().Key == restored.GroupKey &&
-                    strip.ActiveTabKey == outside && pages.Current == outside, "Canceling the Tools picker changed the active group.");
+                    strip.ActiveTabKey == outside && pages.Current == outside, "Canceling the bookmark picker changed the active group.");
                 string previous = strip.ActiveTabKey;
                 pages.FailNextNavigation = true;
                 PickWorkshopPage(ClickPicker(strip), "b/grand");
@@ -1483,15 +1524,15 @@ internal static class PrototypeTests
             strip.Attach(new Rectangle(0, 0, 840, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed("slot12");
             var tabs = strip.Items.OfType<PageTabButton>().ToArray();
-            var plus = strip.Items.OfType<PagePicker>().Single();
+            var bookmarks = strip.Items.OfType<BookmarkButton>().Single();
             foreach (int width in new[] {840, 430, 670, 840})
             {
                 strip.Host.Width = width;
                 var hidden = tabs.Where(t => !t.Available).ToArray();
                 var more = strip.MoreTabs;
-                Check(more.Available && more.Text == hidden.Length + " more" && strip.MenuTabBounds.Contains(plus.Bounds) &&
+                Check(more.Available && more.Text == hidden.Length + " more" && strip.MenuTabBounds.Contains(bookmarks.Bounds) &&
                     more.Bounds.Right <= strip.Host.MoveButton.Left && tabs.Where(t => t.Available).All(t =>
-                        t.Bounds.Left >= plus.Bounds.Right && t.Bounds.Right <= more.Bounds.Left),
+                        t.Bounds.Left >= strip.MenuTabBounds.Right && t.Bounds.Right <= more.Bounds.Left),
                     "The overflow count, button order or space reserved for tabs was wrong at width " + width + ".");
                 Check(tabs.Single(t => t.Checked).Available && (!hidden.Any(t => ((SavedTab)t.Tag).Pinned) ||
                     tabs.Where(t => t.Available && !t.Checked).All(t => ((SavedTab)t.Tag).Pinned)),
@@ -1604,13 +1645,18 @@ internal static class PrototypeTests
             strip.Attach(new Rectangle(0, 0, 700, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed();
             var original = strip.Items.OfType<PageTabButton>().Single();
-            var picker = strip.Items.OfType<PagePicker>().Single();
+            var bookmarks = strip.Items.OfType<BookmarkButton>().Single();
             strip.FocusPageTabs(IntPtr.Zero);
-            PressStripKey(strip, Keys.Left);
-            Check(picker.Selected, "Moving left from the first page tab must reach Tools New tab.");
+            for (int i = 0; i < strip.Items.Count && !bookmarks.Selected; i++) PressStripKey(strip, Keys.Left);
+            Check(bookmarks.Selected, "The Bookmarks button must be reachable from the page tabs with the keyboard.");
             PressStripKey(strip, Keys.Enter);
+            var picker = (ToolStripMenuItem)bookmarks.DropDownItems[0];
+            Check(bookmarks.DropDown.Visible && picker.Name == "NewTab", "Enter did not reveal the bookmarks picker command.");
+            picker.Select();
+            var right = Message.Create(bookmarks.DropDown.Handle, 0x0100, (IntPtr)Keys.Right, IntPtr.Zero);
+            bookmarks.DropDown.PreProcessMessage(ref right);
             Check(picker.DropDown.Visible && source.PickerReads.SequenceEqual(new[] { "" }) && PickerItem(picker, "b").Text == "Workshop",
-                "Opening Tools New tab with Enter should list the open notebooks by their displayed names.");
+                "Opening the bookmark picker with the keyboard should list each notebook by its displayed name.");
             var book = ExpandPickerItem(picker, "b");
             Check(book.DropDownItems.Count == 1, "The recycle bin appeared in the picker.");
             var group = ExpandPickerItem(book, "g");
@@ -1623,7 +1669,7 @@ internal static class PrototypeTests
             Check(!section.DropDownItems[0].Enabled, "An unavailable section was selectable.");
             source.PickerUnavailable = false;
             section.HideDropDown();
-            picker.HideDropDown();
+            bookmarks.HideDropDown();
             Check(strip.TabCount == 1 && original.Checked && source.Current == "a/1" && source.NotesCreated == 0,
                 "Browsing or canceling the picker changed the working set.");
             AppearanceTests.TogglePin(strip, original, true);
@@ -1644,7 +1690,7 @@ internal static class PrototypeTests
                 section = ExpandPickerItem(ExpandPickerItem(ExpandPickerItem(picker, "b"), "g"), "bs");
                 var rows = section.DropDownItems.OfType<PickerRow>().ToArray();
                 Check(rows.Select(row => row.PageDepth).SequenceEqual(new[] { 0, 1, 2, 1, 0, 1 }) &&
-                    rows.All(row => !row.HasDropDownItems) && rows[2].AccessibleDescription == "Dashboard / Notes / Details" &&
+                    rows.All(row => !row.HasDropDownItems) && rows[2].AccessibleDescription.StartsWith("Dashboard / Notes / Details", StringComparison.Ordinal) &&
                     rows[3].ToolTipText == "Dashboard / Details" && rows[5].ToolTipText == "Next / Notes",
                     "Page nesting, accessible ancestry, or selection of a parent with subpages was lost.");
                 string targetId = expected == 2 ? "b/1" : "b/grand";
@@ -1663,7 +1709,7 @@ internal static class PrototypeTests
                 Check(store.Read().CombinedGroups.Count == 0 && selected.Group.Notebook.Id == "b" && original.Group != selected.Group &&
                     (workshop == null || workshop == selected.Group) && strip.Items.OfType<PageTabButton>().Count(t => t.Group == selected.Group) == expected - 1 &&
                     ((SavedTab)selected.Tag).Key == strip.ActiveTabKey && selected.Available,
-                    "Tools New tab must create or reuse the picked notebook's own group and activate the new page. Expected " + expected +
+                    "New tab must create or reuse the picked notebook's own group and activate the new page. Expected " + expected +
                     ", active " + selected.Group.GroupKey + ", source " + original.Group.GroupKey + ", previous " +
                     (workshop == null ? "(new)" : workshop.GroupKey) + ", members " + strip.Items.OfType<PageTabButton>().Count(t => t.Group == selected.Group) +
                     ", combinations " + store.Read().CombinedGroups.Count + ", visible " + selected.Available + ".");
@@ -1672,12 +1718,12 @@ internal static class PrototypeTests
             source.DuringNavigation = null;
             strip.ClickTab("a/1");
             Check(source.Current == "a/1", "The original picker tab did not return to its page.");
-            LeftClickItem(ClickPicker(strip).KeepCurrent);
+            LeftClickItem(ClickPicker(strip).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "Keep current page in a tab"));
             Check(strip.TabCount == 3 && source.Current == "a/1" && source.NotesCreated == 0,
                 "Keeping the current page from the picker changed its existing tab.");
-            LeftClickItem(ClickPicker(strip).QuickNote);
+            LeftClickItem(ClickPicker(strip).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "New Quick Note"));
             Check(strip.TabCount == 4 && source.NotesCreated == 1 && strip.HasTabFocus(source.Current),
-                "Selecting New Quick Note from Tools New tab did not create and focus exactly one new note.");
+                "Selecting New Quick Note from the bookmark picker did not create and focus exactly one new note.");
             Console.WriteLine("PASS picker navigation, both levels of subpages, duplicate titles, selecting parents and opening a subpage with Enter.");
             CheckTools(strip, source);
             CheckToolVisibility(strip);
@@ -1710,10 +1756,10 @@ internal static class PrototypeTests
                 strip.MenuTabBounds == Rectangle.Union(visible.First().Bounds, visible.Last().Bounds) &&
                 gear.Placement == ToolStripItemPlacement.Main, "Hiding " + toggle.Text + " left an incorrect Tools outline or checkmark.");
         }
-        var picker = strip.Items.OfType<PagePicker>().Single();
-        Check(strip.MenuTabBounds == Rectangle.Union(gear.Bounds, picker.Bounds) && strip.MenuTabBounds.Width < fullWidth &&
-            picker.Bounds.Left == gear.Bounds.Right && strip.ActiveTabKey == key,
-            "Settings and New tab must remain adjacent when every optional tool is hidden.");
+        var bookmarks = strip.Items.OfType<BookmarkButton>().Single();
+        Check(strip.MenuTabBounds.Contains(gear.Bounds) && strip.MenuTabBounds.Width < fullWidth &&
+            !bookmarks.Available && strip.ActiveTabKey == key,
+            "Settings must remain visible when every optional tool is hidden.");
         var caption = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
         int textWidth = TextRenderer.MeasureText(caption.Text, caption.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
         Check(caption.Visible && caption.Width - caption.Padding.Horizontal >= textWidth,
@@ -1725,14 +1771,19 @@ internal static class PrototypeTests
         LeftClickItem(toggles.Single(i => i.Text == "Back"));
         strip.OverflowButton.ShowDropDown();
         var overflow = strip.Items.OfType<ToolButton>().Where(t => t.Available && t.GetCurrentParent() == strip.OverflowButton.DropDown).ToArray();
-        Check(overflow.Length == 1 && overflow[0].Name == "Back" && picker.Placement == ToolStripItemPlacement.Main &&
-            strip.MenuTabBounds.Contains(picker.Bounds), "The Tools overflow lost the fixed new-tab button or exposed a hidden tool.");
+        Check(overflow.All(t => t.Name == "Back") && !bookmarks.Available && gear.Placement == ToolStripItemPlacement.Main,
+            "The Tools overflow lost Settings or exposed a hidden tool.");
+        var overflowBookmarks = strip.Items.OfType<ToolStripMenuItem>().Single(i => i.Name == "OverflowBookmarks");
+        Check(overflowBookmarks.Available && overflowBookmarks.GetCurrentParent() == strip.OverflowButton.DropDown,
+            "Hiding Bookmarks must place the alternate entry in the native overflow menu.");
+        overflowBookmarks.ShowDropDown();
+        Check(overflowBookmarks.DropDownItems[0].Name == "NewTab", "The hidden Bookmarks toolbar button must keep the picker available in overflow.");
         strip.OverflowButton.HideDropDown();
         strip.Host.Width = width;
         foreach (var toggle in toggles.Where(i => !i.Checked)) toggle.PerformClick();
         Check(toggles.All(i => i.Checked) && strip.MenuTabBounds.Width == fullWidth && strip.ActiveTabKey == key,
             "Restoring the tools lost a button or changed the active tab.");
-        Console.WriteLine("PASS individual Tools checkboxes, fixed Settings and New tab, overflow and recovery.");
+        Console.WriteLine("PASS individual Tools checkboxes, permanent Settings, bookmarks overflow and recovery.");
     }
 
     private static void CheckTools(PageStrip strip, TestPages source)
@@ -1784,7 +1835,7 @@ internal static class PrototypeTests
             group.DropDown.Width == sectionPicker.DropDown.Width && target.Height == group.Height,
             "The new note destination picker must show the shared section row and stop at that section.");
         LeftClickItem(target);
-        Check(source.NotesCreated == notes + 1 && sectionPicker.Text.Contains("Workshop / Plans && specs / Projects"),
+        Check(source.NotesCreated == notes + 1 && sectionPicker.Text.Contains("Workshop / Plans && specs / Sketches"),
             "Choosing a section must only change the destination setting.");
         LeftClickItem(note);
         Check(source.LastNoteSection == "bs" && source.NotesCreated == notes + 2 && strip.TabCount == count + 2 &&
@@ -1794,7 +1845,7 @@ internal static class PrototypeTests
         source.LocationUnavailable = false;
         Check(source.NotesCreated == notes + 2 && strip.TabCount == count + 2,
             "An unavailable chosen section must not create a page or tab elsewhere.");
-        LeftClickItem(ClickPicker(strip).QuickNote);
+        LeftClickItem(ClickPicker(strip).DropDownItems.Cast<ToolStripItem>().Single(i => i.Text == "New Quick Note"));
         Check(source.LastNoteSection == null && source.NotesCreated == notes + 3, "The explicit Quick Note command lost its destination.");
         LeftClickItem(gear);
         destinations.ShowDropDown();
