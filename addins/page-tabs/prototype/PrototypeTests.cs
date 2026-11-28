@@ -83,10 +83,17 @@ internal static class PrototypeTests
         internal string FloatieXml;
         internal Func<SavedPage, string, Color, Action<Color, string>, Color> FloatiePaper;
         internal readonly List<string> FloatieReads = new List<string>();
-        public string ReadFloatie(SavedPage page)
+        internal Action<SavedPage, string> FloatiePublisher;
+        internal int FloatieBinaryReads;
+        public string ReadFloatie(SavedPage page, bool includeBinary = true)
         {
-            FloatieReads.Add(page.Id);
+            if (includeBinary) FloatieBinaryReads++;
+            else FloatieReads.Add(page.Id);
             return FloatieXml;
+        }
+        public void PublishFloatie(SavedPage page, string path)
+        {
+            if (FloatiePublisher != null) FloatiePublisher(page, path);
         }
         public Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save)
         {
@@ -1038,6 +1045,9 @@ internal static class PrototypeTests
             var blend = combined.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Blend combined group colors");
             Check(blend.Enabled && blend.Checked == !reopen, "The gradient default or saved preference was lost.");
             bool initialBlend = blend.Checked;
+            var angleChoice = combined.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Angle gradient");
+            Check(angleChoice.Enabled == initialBlend && angleChoice.Checked == !reopen, "A combined group lost its independent angle setting.");
+            if (angleChoice.Enabled) angleChoice.PerformClick();
             combined.ContextMenuStrip.Close();
             CheckBandColors(combined, initialBlend);
             CheckCombinedDropColors(strip, combined, label("Personal"));
@@ -2452,7 +2462,10 @@ internal static class PrototypeTests
                         Check(paper.HasValue && paper.Value.ToArgb() == Color.FromArgb(0x35, 0xC7, 0x5B).ToArgb() &&
                             source.Current == pages[0], "The inactive fixture page lost its authored paper or changed the editor.");
                     }
-                    Console.WriteLine("PASS live OneNote Floatie read from an inactive disposable page without navigation.");
+                    using (var rendered = FloatieXpsExport.Open(path => source.PublishFloatie(reference, path), Color.White, Color.Black))
+                        Check(rendered != null && rendered.Page.ContentSize.Width > 0 && rendered.Page.ContentSize.Height > 0 &&
+                            source.Current == pages[0], "OneNote did not publish the inactive fixture page as a viewable fixed layout.");
+                    Console.WriteLine("PASS live OneNote Floatie XML and fixed-layout exports from an inactive disposable page without navigation.");
                 }
                 Check(source.Window.CurrentNotebookId == books[i == 2 ? 1 : 0], "Notebook mismatch.");
                 Check(layout.StillReserved(slot), "OneNote reclaimed the strip when navigating to a test page.");

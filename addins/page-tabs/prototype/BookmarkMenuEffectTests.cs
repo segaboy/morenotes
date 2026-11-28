@@ -42,7 +42,7 @@ internal static class BookmarkMenuEffectTests
             "Choosing an effect must return directly to the open bookmarks menu.");
     }
 
-    private static Bitmap Snapshot(ToolStripDropDown menu)
+    private static Bitmap Snapshot(Control menu)
     {
         Check(menu.Visible, "Cannot sample a closed bookmarks menu.");
         var bitmap = new Bitmap(menu.Width, menu.Height);
@@ -143,7 +143,7 @@ internal static class BookmarkMenuEffectTests
             "The group context menu must put Patterns immediately above Effects.");
         patterns.ShowDropDown();
         var choices = patterns.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
-        Check(choices.Length == 11 && choices.Single(i => i.Checked).Text == "None",
+        Check(choices.Length == 12 && !choices.Single(i => i.Text == "Loop pattern").Enabled && choices.Single(i => i.Checked).Text == "None",
             "A new group must offer ten patterns and have None checked.");
         PrototypeTests.LeftClickItem(choices.Single(i => i.Text == GroupPatternArt.DisplayName(GroupPattern.Checks)), false);
     }
@@ -185,6 +185,8 @@ internal static class BookmarkMenuEffectTests
         store.Change(s => {
             foreach (string id in ids)
                 s.Tabs.Add(new SavedTab(id, new SavedPage(id, id, "", locations[id]), id.EndsWith("/pinned", StringComparison.Ordinal)));
+            s.SetBookmarked(locations["a/1"].Notebook, true);
+            s.SetBookmarked(locations["b/1"].Notebook, true);
             s.SetGroupCollapsed(WorkingSet.PinnedGroupKey, true, "a/pinned");
             return s.Combine(locations["a/1"].Notebook.GroupKey, locations["b/1"].Notebook.GroupKey, "a/1");
         });
@@ -208,10 +210,43 @@ internal static class BookmarkMenuEffectTests
                         "Applying an effect to the combined group also decorated Pinned.");
                 ApplyToTabList(pinned, plainPinned);
             }
+            var effects = PrototypeTests.OpenGroupEffects(combined);
+            effects.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "None").PerformClick();
+            combined.ContextMenuStrip.Close();
+            var bookmarks = strip.Items.OfType<BookmarkButton>().Single();
+            frame.Activate();
+            Application.DoEvents();
+            var header = Reopen(bookmarks);
+            PrototypeTests.RightClickMenuItem(header);
+            var menu = (PageActionMenu)bookmarks.DropDown;
+            var patterns = menu.BookmarkContextMenu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Patterns");
+            patterns.ShowDropDown();
+            Check(patterns.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Checks").Checked,
+                "The group pattern did not reach the member's bookmark heading.");
+            PrototypeTests.LeftClickItem(patterns.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Loop pattern"), false);
+            var saved = store.Read();
+            Check(combined.PatternAnimated && combined.Books.All(saved.BookmarkPatternAnimatedFor) && !pinned.PatternAnimated,
+                "Toggling one heading should update its open combined group and both notebook headings.");
+            bookmarks.HideDropDown();
+            strip.ApplyAppearance(new HostChrome { Dpi = 96, Surface = Color.LightGray, AllowAnimation = true });
+            Check(WaitForMotion(combined, Rectangle.Inflate(combined.ClientRectangle, -6, -2), 900),
+                "The shared pattern must loop on the strip even when its effect is None.");
+            Reopen(bookmarks);
+            foreach (var member in bookmarks.DropDownItems.OfType<BookmarkHeader>())
+                Check(WaitForMotion(menu, Rectangle.Inflate(MenuFace(member, 96), -10, -4), 900),
+                    "The linked notebook heading must also animate without a bookmark effect.");
+            bookmarks.HideDropDown();
+            PrototypeTests.OpenGroupEffects(combined);
+            var stripPatterns = combined.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Patterns");
+            stripPatterns.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Loop pattern").PerformClick();
+            combined.ContextMenuStrip.Close();
+            Check(!combined.PatternAnimated && !combined.Books.Any(store.Read().BookmarkPatternAnimatedFor) &&
+                !WaitForMotion(combined, Rectangle.Inflate(combined.ClientRectangle, -6, -2), 240),
+                "Stopping the group loop must restore a stationary pattern on the strip and clear the linked loop choices.");
         }
     }
 
-    private static bool WaitForMotion(ToolStripDropDown menu, Rectangle area, int timeout)
+    private static bool WaitForMotion(Control menu, Rectangle area, int timeout)
     {
         using (var initial = Snapshot(menu))
         {
@@ -266,7 +301,8 @@ internal static class BookmarkMenuEffectTests
                 frame.Show();
                 strip.Attach(new Rectangle(0, 0, frame.ClientSize.Width, HostChrome.StripHeight(96)));
                 strip.RestoreOrSeed("active");
-                strip.ApplyAppearance(new HostChrome { Dpi = 96, Surface = Color.LightGray, AllowAnimation = false });
+                var chrome = new HostChrome { Dpi = 96, Surface = Color.LightGray, AllowAnimation = false };
+                strip.ApplyAppearance(chrome);
                 frame.Activate();
                 Application.DoEvents();
                 var button = strip.Items.OfType<BookmarkButton>().Single();
@@ -303,8 +339,27 @@ internal static class BookmarkMenuEffectTests
                             "The bookmark page pattern drew over its section stripe.");
                     }
                 }
+                var localHit = new Point(row.PageFace.Right - 3, row.PageFace.Top + row.PageFace.Height / 2);
+                PrototypeTests.RightClickMenuItem(row, localHit);
+                var patternMenu = menu.BookmarkContextMenu.Items.OfType<ToolStripMenuItem>().Single();
+                patternMenu.ShowDropDown();
+                var loop = patternMenu.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Loop pattern");
+                Check(loop.Enabled && !loop.Checked, "A new page pattern should start still.");
+                PrototypeTests.LeftClickItem(loop, false);
+                Check(menu.Visible && row.BookmarkPatternAnimated && tab.BookmarkPatternAnimated, "Enabling a page loop did not update both views.");
+                // Finish pending native menu activation before measuring successive frames.
+                button.HideDropDown();
+                frame.Activate();
+                Application.DoEvents();
+                Reopen(button);
+                var sample = Rectangle.Inflate(face, -6, -4);
+                Check(!WaitForMotion(menu, sample, 200), "Reduced motion must keep the page bookmark still.");
+                chrome.AllowAnimation = true;
+                strip.ApplyAppearance(chrome);
+                Check(WaitForMotion(menu, sample, 900), "A looped page bookmark never moved against its still heading.");
                 button.HideDropDown();
                 CheckTabPattern(strip, tab);
+                Check(WaitForMotion(strip, Rectangle.Inflate(tab.Bounds, -5, -5), 900), "The open page tab failed to animate its bookmark pattern.");
                 strip.OpenSaved(page, pin: true);
                 Check(tab.Pinned && tab.Checked && tab.BookmarkPattern == GroupPattern.Checks, "Pinning or activating the bookmark lost its pattern.");
                 CheckTabPattern(strip, tab);
@@ -343,7 +398,7 @@ internal static class BookmarkMenuEffectTests
         Check(state.BookmarkEffectFor(atlas) == GroupEffect.Snowfall && state.BookmarkEffectFor(legacy) == GroupEffect.None &&
             state.BookmarkEffectFor(other) == GroupEffect.None && state.EffectFor(atlas.GroupKey) == GroupEffect.None &&
             state.BookmarkPatternFor(atlas) == GroupPattern.Waves && state.BookmarkPatternFor(legacy) == GroupPattern.None &&
-            state.BookmarkPatternFor(other) == GroupPattern.None && state.PatternFor(atlas.GroupKey) == GroupPattern.None,
+            state.BookmarkPatternFor(other) == GroupPattern.None && state.PatternFor(atlas.GroupKey) == GroupPattern.Waves,
             "Resolving a legacy notebook did not move its bookmark effect to the resolved identity.");
     }
 
@@ -407,8 +462,8 @@ internal static class BookmarkMenuEffectTests
                 Check(saved.BookmarkEffectFor(book) == GroupEffect.RoboCopVisor && saved.BookmarkEffectFor(neighbor) == GroupEffect.Snowfall &&
                     saved.EffectFor(book.GroupKey) == GroupEffect.FallingLeaves && pages.Current == "a/1" &&
                     saved.BookmarkPatternFor(book) == GroupPattern.Checks && saved.BookmarkPatternFor(neighbor) == GroupPattern.None &&
-                    saved.PatternFor(book.GroupKey) == GroupPattern.None,
-                    "The bookmark effect failed to round-trip independently of its tab group and neighboring bookmark notebook.");
+                    saved.PatternFor(book.GroupKey) == GroupPattern.Checks,
+                    "The heading must share its notebook's pattern and preserve its independent effect after reopening.");
                 var inside = Rectangle.Inflate(MenuFace(header, chrome.Dpi), -30, -4);
                 Check(!WaitForMotion(button.DropDown, inside, 200), "Reduced motion must keep bookmark art still.");
                 chrome.AllowAnimation = true;

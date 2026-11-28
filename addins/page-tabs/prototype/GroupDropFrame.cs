@@ -41,8 +41,8 @@ internal sealed class GroupDropFrame
                     Color cover = palette.NotebookCover(book.Color, book.GroupKey);
                     return cover.IsEmpty ? palette.ActiveMarker : cover;
                 }).ToArray();
-            using (var color = FrameBrush(primary, bands, size.Width, false, palette))
-            using (var keyline = FrameBrush(primary, bands, size.Width, true, palette))
+            using (var color = FrameBrush(primary, bands, size, false, palette))
+            using (var keyline = FrameBrush(primary, bands, size, true, palette))
             {
                 Stroke(graphics, size, edge, 0, color);
                 Stroke(graphics, size, trim, edge, keyline);
@@ -51,22 +51,13 @@ internal sealed class GroupDropFrame
         finally { graphics.Restore(state); }
     }
 
-    private Brush FrameBrush(Color primary, Color[] bands, int width, bool keyline, TabRenderer palette)
+    private Brush FrameBrush(Color primary, Color[] bands, Size size, bool keyline, TabRenderer palette)
     {
         // The inner hairline keeps the source color legible even over an identical band.
         int alpha = keyline && !palette.HighContrast ? Opacity * 2 / 3 : Opacity;
         Func<Color, Color> color = c => Color.FromArgb(alpha, keyline ? palette.NotebookInk(c) : c);
         if (bands == null || bands.Length < 2 || source.Width <= 0) return new SolidBrush(color(primary));
-        // Sample one row of the incoming band's own segment geometry, including the user's blend setting.
-        using (var stripe = new Bitmap(width, 1))
-        {
-            using (var g = Graphics.FromImage(stripe))
-            {
-                g.CompositingMode = CompositingMode.SourceCopy;
-                source.PaintSegments(g, 0, 1, bands.Select(color).ToArray(), width);
-            }
-            return new TextureBrush(stripe, WrapMode.Tile);
-        }
+        return source.BandBrush(bands.Select(color).ToArray(), size, Point.Empty);
     }
 
     private void Stroke(Graphics graphics, Size size, int width, int inset, Brush brush)

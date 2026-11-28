@@ -13,6 +13,8 @@ using WpfButton = System.Windows.Controls.Button;
 internal sealed class FloatieViewer : Form
 {
     internal readonly ScrollViewer Viewport;
+    private readonly Wpf.FrameworkElement documentView;
+    private FloatieXpsExport native;
     internal readonly WpfButton OpenTabButton;
     internal Rectangle CalloutBody { get; private set; }
     internal Rectangle PageBounds { get { return host.Bounds; } }
@@ -29,22 +31,14 @@ internal sealed class FloatieViewer : Form
     private uint shapeDpi;
 
     internal FloatieViewer(string pageXml, string fallbackTitle, TabRenderer palette,
-        BookmarkLocation sourceLocation = null, Action openInTab = null, Func<string, Color, Color> readPaper = null)
+        BookmarkLocation sourceLocation = null, Action openInTab = null, Func<string, Color, Color> readPaper = null,
+        Action<string> publishLayout = null, Func<string> readBinary = null)
     {
-        var page = new FloatieContent(pageXml, fallbackTitle, palette, readPaper: readPaper);
-        page.Body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
-        documentSize = page.Body.DesiredSize;
+        var page = new FloatieContent(pageXml, fallbackTitle, palette, readPaper: readPaper, readBinary: readBinary);
         dpi = palette.Dpi;
         paper = page.Background;
         outline = palette.HighContrast ? palette.Ink : Color.FromArgb(140, palette.Ink);
-        Viewport = new ScrollViewer {
-            Content = page.Body, Background = FloatieContent.Brush(page.Background),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            CanContentScroll = false, Focusable = true
-        };
-        new FloatieSelection(Viewport, page.Body);
-        var content = new Grid { Background = Viewport.Background };
+        var content = new Grid { Background = FloatieContent.Brush(paper) };
         // The paper is a visible rounded surface beside the pill. Its padding and radius
         // are independent so both keep the shared tab profile at every monitor scale.
         double pageRadius = TabRenderer.CornerRadius(96);
@@ -65,8 +59,6 @@ internal sealed class FloatieViewer : Form
             headerSize = OpenTabButton.DesiredSize;
             content.Children.Add(OpenTabButton);
         }
-        Grid.SetRow(Viewport, 1);
-        content.Children.Add(Viewport);
         content.PreviewKeyDown += delegate(object sender, System.Windows.Input.KeyEventArgs args) {
             if (args.Key == Key.Escape) { args.Handled = true; Close(); }
         };
@@ -82,6 +74,30 @@ internal sealed class FloatieViewer : Form
         pageFrame.Children.Add(content);
         host = new ElementHost { Child = pageFrame, BackColor = BackColor, AccessibleName = page.Title };
         Controls.Add(host);
+        try
+        {
+            native = FloatieXpsExport.Open(publishLayout, paper, page.Foreground);
+            if (native != null)
+            {
+                documentView = native.Page.View;
+                documentSize = native.Page.ContentSize;
+            }
+            else
+            {
+                var body = page.Body;
+                body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
+                documentSize = body.DesiredSize;
+                Viewport = new ScrollViewer {
+                    Background = content.Background, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, CanContentScroll = false, Focusable = true
+                };
+                new FloatieSelection(Viewport, body);
+                documentView = Viewport;
+            }
+            Grid.SetRow(documentView, 1);
+            content.Children.Add(documentView);
+        }
+        catch { Dispose(); throw; }
     }
 
     internal bool ShowAnchored(IntPtr frame, Rectangle hostClientScreen, Rectangle iconScreen, bool atBottom)
@@ -91,7 +107,7 @@ internal sealed class FloatieViewer : Form
         // The HWND now identifies its monitor and WPF's effective DPI.
         Reanchor(hostClientScreen, iconScreen, atBottom);
         if (IsDisposed) return false;
-        Viewport.Focus();
+        documentView.Focus();
         return true;
     }
 
@@ -102,7 +118,7 @@ internal sealed class FloatieViewer : Form
 
     private bool Place(Rectangle owner, Rectangle icon, bool atBottom)
     {
-        var source = Wpf.PresentationSource.FromVisual(Viewport);
+        var source = Wpf.PresentationSource.FromVisual(documentView);
         double scale = source == null || source.CompositionTarget == null ? dpi / 96.0 :
             source.CompositionTarget.TransformToDevice.M11;
         uint screenDpi = (uint)Math.Round(96 * scale);
@@ -203,6 +219,10 @@ internal sealed class FloatieViewer : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing && silhouette != null) { silhouette.Dispose(); silhouette = null; }
-        base.Dispose(disposing);
+        try { base.Dispose(disposing); }
+        finally
+        {
+            if (disposing && native != null) { native.Dispose(); native = null; }
+        }
     }
 }

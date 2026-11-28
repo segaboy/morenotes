@@ -1059,7 +1059,7 @@ internal static class AppearanceTests
             using (var g = Graphics.FromImage(background))
             {
                 g.Clear(group.BackColor);
-                group.PaintBand(g, group.Height, 0);
+                group.PaintBand(g, group.Height, group.Parent.Dock == DockStyle.Top ? 0 : group.Height - group.EffectBounds.Height);
             }
             int previousRight = group.Padding.Left;
             for (int i = 0; i < group.Books.Length; i++)

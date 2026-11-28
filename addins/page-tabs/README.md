@@ -59,9 +59,9 @@ Click the star beside a notebook, section group, section, or page to toggle its 
 
 Bookmarking a page saves its section and notebook too. When you remove the last page bookmark in a section, the section stays and a shrug appears beside its colored label. A section you bookmark on its own starts with a blank page area. Remove the last section and the notebook stays as a rounded pill. When the notebook has bookmarks, its first row sits flush against the heading, and the last row completes the rounded outline.
 
-Right-click a notebook heading and choose **Patterns** or **Effects**. The pattern and animation share one canvas across the heading and its section labels, with the pattern behind the animation. MoreTabs remembers these choices separately from the notebook's tab group. Choose **None** in either menu to clear that layer. Turning off Windows animations gives you a still frame, and high contrast hides the artwork.
+Right-click a notebook heading and choose **Patterns** or **Effects**. The artwork spans the heading and its section labels, with the pattern behind the effect. The heading shares its pattern and **Loop pattern** setting with the notebook's tab group. If you set the pattern before opening a tab from that notebook, its first tab group picks up the saved choice. In a combined group, a change from any member heading or from the strip updates every member's bookmarked heading. Each heading keeps its own **Effects** choice.
 
-To give a single bookmarked page a pattern, right-click the page title area and choose **Patterns**. The pattern also appears on that page's open tab, including when you reopen it. Its shade follows the tab face as it changes from inactive to active, leaving the section stripe and title legible.
+To give a single bookmarked page a pattern, right-click the page title area and choose **Patterns**. Select **Loop pattern** in the same submenu to animate it. The page bookmark and its tab share these choices, including when you reopen the tab. The pattern shade follows the active or inactive tab color.
 
 | Control | What it does |
 | --- | --- |
@@ -82,9 +82,11 @@ The frame, inset paper and top-right button use the same corner radius as the ta
 
 The first time you open a Floatie, its source page can stay closed in the editor. If the page XML omits the paper color or reports white, MoreTabs can ask OneNote for a temporary native copy of that page and read its paper setting before showing the viewer. Automatic paper follows the Office canvas. MoreTabs saves a confirmed custom color with the Floatie for later opens. If the native copy is unavailable, it can also use OneNote’s web archive or the source page’s visible canvas. Temporary copies are deleted after reading.
 
-![An earlier build of the pink Floatie viewer showing the Studio notebook, Weekly plan page and Schedule section.](media/floatie-viewer.png)
+![MoreTabs displaying a synthetic Trail plan XPS in a Floatie. The page includes its title and date, blue headings and three indented tasks with hollow circles.](media/native-floatie.png)
 
-The viewer displays text, tables, embedded images, supported handwriting and file attachment names. Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all page text. To copy an embedded image, right-click it and choose **Copy image**.
+When you open a OneNote Floatie, MoreTabs asks OneNote to publish that page to a temporary XPS document. OneNote lays out the title, date, headings, task tags, pictures and ink. The Floatie trims unused sheet margins, keeps the page's paper color and removes the temporary file when you close it. The export uses OneNote's print layout. Long pages can have print breaks, and the editor's current zoom and interactive controls belong to the main window. [OneNote desktop Publish method](https://learn.microsoft.com/en-us/office/client-developer/onenote/application-interface-onenote#publish-method)
+
+Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all selectable page text. To copy an embedded image, right-click it and choose **Copy image**. If OneNote cannot supply a readable XPS export, MoreTabs uses its XML viewer for text, tables, embedded images, supported handwriting and file attachment names. An object OneNote prints as artwork appears that way in the native preview.
 
 Press **Esc** or click outside the viewer to dismiss it. To change its icon, right-click the Floatie and choose **Change icon…**. Click a suggested emoji to apply it immediately. For another emoji, paste it or press **Windows + period** in the entry field, then choose **Use emoji**. The new icon appears in the Tools label. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden.
 
@@ -173,9 +175,13 @@ Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing ta
 
 Right-click the group name or its exposed band to open **Patterns** and **Effects**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. Each menu marks the current choice. Choose **None** to clear that layer. When labels are hidden, a collapsed group's tab list also offers these commands.
 
-**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. The motifs repeat diagonally across the group, with staggered rows for shapes such as paw prints. A faint tint of each notebook color carries the pattern behind the labels and effects. On a combined band, the tint follows the same color transition as the background.
+**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. The paw prints tilt along staggered diagonal trails. A faint tint of each notebook color carries the pattern behind the labels and effects. On a combined band, the tint follows the same color transition as the background.
 
-![Waves blend from the green Garden studio band into the purple Workshop band. The active Floor plan tab has its own gold check pattern, shown in light and dark appearances.](media/patterned-group.png)
+After selecting a pattern, turn on **Patterns → Loop pattern** to make it travel continuously toward the upper right. Clear the check to keep the pattern still. Windows' animation setting also controls motion. High contrast hides decorative artwork.
+
+![Angled paw prints cross the green Garden studio and purple Workshop bands. The active Floor plan tab has its own gold check pattern, shown in light and dark appearances.](media/patterned-group.png)
+
+[See the paw prints loop across the two notebook colors while the page tab's checks stay still.](media/patterned-group-motion.gif)
 
 **Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.
 
@@ -185,7 +191,7 @@ Right-click the group name or its exposed band to open **Patterns** and **Effect
 
 ![Translucent flames moving behind the two Open Studio tabs beside a Workshop group with its normal colors](media/group-flames.gif)
 
-Patterns and effects start off and are saved per group. The artwork shows behind the group name and in the gaps around tabs. Page tabs, the collapsed tab-list button, and the group toolbox have opaque faces above it. When you combine groups, the destination keeps its pattern and effect. For either layer it has left off, it takes the dragged group's choice. Separating the notebooks restores their individual choices. Turning off Windows animation leaves a still frame. High contrast hides patterns and effects.
+Patterns and effects start off. The artwork shows behind the group name and in the gaps around tabs. Page tabs, the collapsed tab-list button, and the group toolbox have opaque faces above it. When you combine groups, the destination keeps each layer it already has and inherits any missing layer from the dragged group. If you separate the notebooks immediately, each returns to its own appearance. If you change the pattern or its loop setting while the notebooks are combined, each member keeps that change after separation.
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 
@@ -207,7 +213,7 @@ Up to two previews sit between the visible page and the list icon, tucked behind
 
 To combine notebook groups, drag one notebook's **label**. The standard pointer changes to the move cursor when the drag starts. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it.
 
-By default, neighboring notebook colors blend over a 16-pixel seam at 100% scaling, with eight pixels on each side. Adding tabs or widening the window keeps that distance fixed. To switch one group's band and pattern to solid color segments, right-click its colored area and clear **Blend combined group colors**. Existing groups keep the blend setting from earlier versions.
+With **Blend combined group colors** on, the color transition spans 16 pixels at 100% scaling and keeps its width when tabs are added. By default its bottom is to the left of its top. Right-click the group's colored area and clear **Angle gradient** for a vertical seam, or clear **Blend combined group colors** for solid color segments. The pattern follows the same seam. Each combined group remembers both choices.
 
 A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 

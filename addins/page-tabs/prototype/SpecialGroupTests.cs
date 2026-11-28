@@ -34,34 +34,66 @@ internal static class SpecialGroupTests
             File.WriteAllText(path, "<workingSet version='5' revision='legacy'><options gradientGroupColors='false'>" +
                 "<combinedGroup key='group:left'><book key='id:a'/><book key='id:b'/></combinedGroup>" +
                 "<combinedGroup key='group:right'><book key='id:c'/><book key='id:d'/></combinedGroup>" +
+                "<groupPattern key='id:a' name='Checks'/><groupPattern key='bookmark:id:a' name='Stars'/>" +
+                "<groupPattern key='bookmark:id:b' name='PawPrints'/><groupPattern key='bookmark:id:e' name='Stars'/>" +
                 "</options><tabs/><bookmarks/><floaties/></workingSet>");
             var store = new SessionStore(path);
+            var member = new BookmarkNotebook("b", "Guide", Color.Blue);
+            var unopened = new BookmarkNotebook("e", "Sketches", Color.Green);
+            var page = new SavedPage("p", "Page", "", new BookmarkLocation(member, "Planning", Color.Blue, "section"));
+            var migrated = store.Read();
+            Check(migrated.PatternFor("group:left") == GroupPattern.Checks && migrated.BookmarkPatternFor(member) == GroupPattern.Checks &&
+                migrated.BookmarkPatternFor(unopened) == GroupPattern.Stars && !migrated.PatternAnimatedFor("id:a"),
+                "Legacy notebook and bookmark styles did not converge while keeping the strip's existing preference.");
+            Check(migrated.Separate("group:left") && migrated.PatternFor("id:a") == GroupPattern.Checks &&
+                migrated.BookmarkPatternFor(member) == GroupPattern.PawPrints,
+                "Separating an unedited combination should restore each member's original pattern.");
             store.Change(s => {
                 Check(!s.GradientFor("group:left") && !s.GradientFor("group:right"), "Existing groups lost the old gradient setting.");
+                Check(s.GradientAngledFor("group:left") && s.SetGroupGradientAngled("group:left", false) &&
+                    !s.SetGroupGradientAngled("group:left", false), "The angle must be independent from the blend toggle.");
                 Check(s.SetGroupGradient("group:left", true) && !s.SetGroupGradient("group:left", true),
                     "The combined group's blend choice could not be changed independently.");
+                s.SetBookmarked(unopened, true);
+                s.SetBookmarkPattern(unopened, GroupPattern.Diamonds);
+                s.SetBookmarked(page, true);
+                Check(s.SetBookmarkPattern(member, GroupPattern.Chevrons) &&
+                    s.PatternFor("group:left") == GroupPattern.Chevrons && s.PatternFor("id:a") == GroupPattern.Chevrons,
+                    "A bookmark heading did not update the combined strip and its other member.");
                 s.SetGroupPattern("group:left", GroupPattern.Waves);
+                s.SetBookmarkPatternAnimated(member, true);
                 s.SetGroupEffect("group:left", GroupEffect.Snowfall);
-                s.SetGroupPattern("name:ATLAS", GroupPattern.Diamonds);
-                foreach (string id in new[] { "a", "c" })
+                s.SetBookmarkPattern(page, GroupPattern.DiagonalLines);
+                s.SetBookmarkPatternAnimated(page, true);
+                s.SetGroupPattern("name:STUDIO", GroupPattern.Crosshatch);
+                foreach (var book in new[] { new BookmarkNotebook("a", "Atlas", Color.Empty),
+                    new BookmarkNotebook("c", "Workshop", Color.Empty), new BookmarkNotebook("z", "Studio", Color.Empty) })
                 {
-                    var book = new BookmarkNotebook(id, id == "a" ? "Atlas" : "Workshop", Color.Empty);
-                    s.Tabs.Add(new SavedTab(id, new SavedPage(id, id, "", new BookmarkLocation(book, null, Color.Empty))));
+                    var tab = new SavedPage(book.Id, book.Name, "", new BookmarkLocation(book, null, Color.Empty));
+                    s.Tabs.Add(new SavedTab(book.Id, tab));
                 }
                 return true;
             });
             var saved = new SessionStore(path).Read();
-            Check(saved.GradientFor("group:left") && !saved.GradientFor("group:right") &&
+            Check(saved.GradientFor("group:left") && !saved.GradientAngledFor("group:left") && saved.GradientAngledFor("group:right") &&
+                !saved.GradientFor("group:right") && saved.PatternAnimatedFor("group:left") && saved.BookmarkPatternAnimatedFor(member) &&
+                saved.BookmarkPatternFor(member) == GroupPattern.Waves && saved.PatternFor(unopened.GroupKey) == GroupPattern.Diamonds &&
+                saved.PatternFor("id:z") == GroupPattern.Crosshatch && saved.PatternFor("name:STUDIO") == GroupPattern.None &&
                 saved.EffectFor("group:left") == GroupEffect.Snowfall && saved.PatternFor("group:left") == GroupPattern.Waves &&
-                saved.PatternFor("id:a") == GroupPattern.Diamonds && saved.PatternFor("name:ATLAS") == GroupPattern.None,
+                saved.Bookmarks.Single().BookmarkPattern == GroupPattern.DiagonalLines && saved.Bookmarks.Single().BookmarkPatternAnimated,
                 "Reloading mixed group-specific choices lost a pattern, gradient, effect or notebook identity.");
             Check(saved.Combine("group:left", "group:right", "a"), "Could not combine two decorated groups.");
             string key = saved.CombinedGroups.Single().Key;
-            Check(saved.GradientFor(key) && saved.PatternFor(key) == GroupPattern.Waves && saved.EffectFor(key) == GroupEffect.Snowfall &&
+            Check(saved.GradientFor(key) && !saved.GradientAngledFor(key) && saved.PatternFor(key) == GroupPattern.Waves &&
+                saved.PatternAnimatedFor("id:c") && saved.EffectFor(key) == GroupEffect.Snowfall &&
                 saved.PatternFor("group:left") == GroupPattern.None && !saved.SetGroupPattern("group:left", GroupPattern.Stars) &&
                 !saved.SetGroupGradient("group:left", false), "Joining groups lost the incoming styles or accepted a stale command.");
-            Check(saved.Separate(key) && saved.PatternFor(key) == GroupPattern.None && saved.PatternFor("id:a") == GroupPattern.Diamonds,
-                "Separating groups must remove the combination's pattern and preserve individual notebook choices.");
+            Check(saved.Separate(key) && saved.PatternFor(key) == GroupPattern.None && saved.PatternFor("id:a") == GroupPattern.Waves &&
+                saved.BookmarkPatternAnimatedFor(member) && saved.PatternFor("id:c") == GroupPattern.None,
+                "Members explicitly styled together must keep their choice after separation; untouched members restore their own.");
+            Check(saved.SetBookmarkPatternAnimated(page, false) && saved.Bookmarks.Single().BookmarkPattern == GroupPattern.DiagonalLines &&
+                saved.SetBookmarkPattern(member, GroupPattern.None) && !saved.BookmarkPatternAnimatedFor(member) &&
+                !saved.SetGroupPatternAnimated(member.GroupKey, true), "Clearing a shared pattern left its motion active.");
         }
         finally { File.Delete(path); File.Delete(path + ".lock"); }
     }
@@ -104,7 +136,8 @@ internal static class SpecialGroupTests
                 var commands = tools.ContextMenuStrip.Items;
                 var patterns = Command(commands, "Patterns");
                 Check(commands.IndexOf(patterns) + 1 == commands.IndexOf(effect) &&
-                    patterns.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).SequenceEqual(
+                    !Command(patterns.DropDownItems, "Loop pattern").Enabled &&
+                    patterns.DropDownItems.OfType<ToolStripMenuItem>().Where(i => i.Text != "Loop pattern").Select(i => i.Text).SequenceEqual(
                         Enum.GetValues(typeof(GroupPattern)).Cast<GroupPattern>().Select(GroupPatternArt.DisplayName)) &&
                     patterns.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Checked).Text == "None",
                     "Group patterns must appear above Effects with all ten choices and the current selection.");

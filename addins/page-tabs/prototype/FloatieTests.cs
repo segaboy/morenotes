@@ -22,6 +22,7 @@ internal static class FloatieTests
         NativePaperTests.Run();
         FloatiePaperExportTests.Run();
         FloatieOneStoreTests.Run();
+        FloatieFixedDocumentTests.Run();
         CheckPaperResolver();
         CheckAnchorLimits();
         CheckPageColors();
@@ -38,6 +39,34 @@ internal static class FloatieTests
             File.Delete(path + ".lock");
         }
         Console.WriteLine("PASS Floaties: saved references, custom and automatic paper, inset callouts at both docks, scrolling, copying and opening a new active tab from the bookmark button.");
+    }
+
+    private static void CheckNativeExport(PrototypeTests.TestPages pages, FloatiePageButton icon, PageStrip strip, bool bottom)
+    {
+        string existingPage = pages.Current, activeTab = strip.ActiveTabKey;
+        string exportPath = null;
+        int binaryReads = pages.FloatieBinaryReads;
+        pages.FloatiePublisher = (page, path) => {
+            Check(page.Matches((SavedPage)icon.Tag) && !File.Exists(path), "The wrong page or a reused file was passed to Publish.");
+            exportPath = path;
+            if (bottom) File.WriteAllText(path, "incomplete export");
+            else FloatieFixedDocumentTests.WriteSample(path);
+        };
+        try
+        {
+            Click(icon);
+            using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
+            {
+                Check((viewer.Viewport == null) == !bottom && viewer.OpenTabButton != null &&
+                    pages.FloatieBinaryReads == binaryReads + (bottom ? 1 : 0),
+                    "The Floatie must prefer the native layout and only read embedded XML objects after export failure.");
+                Check(viewer.Visible && !viewer.Bounds.IntersectsWith(icon.RectangleToScreen(icon.ClientRectangle)) &&
+                    strip.ActiveTabKey == activeTab && pages.Current == existingPage, "Opening a native preview moved or covered its source.");
+                viewer.Close();
+            }
+            Check(exportPath != null && !File.Exists(exportPath), "The Floatie retained its temporary export after closing.");
+        }
+        finally { pages.FloatiePublisher = null; }
     }
 
     private static void CheckPaperResolver()
@@ -332,6 +361,7 @@ internal static class FloatieTests
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&
                     strip.ActiveTabKey == active && source.NotesCreated == 0 &&
                     !File.ReadAllText(path).Contains("fixture-only reference"), "Viewing a Floatie changed pages or saved page content.");
+                CheckNativeExport(source, icons[1], strip, bottom);
                 CheckPaperAcrossRestart(path, strip, source, icons[1], bottom);
                 if (!bottom)
                 {

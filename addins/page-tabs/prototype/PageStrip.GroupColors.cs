@@ -19,8 +19,13 @@ internal sealed partial class PageStrip
             items.Add(new ToolStripMenuItem("Blend combined group colors", null, delegate {
                 Perform(delegate { ApplyState(store.Change(s => s.SetGroupGradient(key, !enabled))); });
             }) { Checked = enabled });
+            bool angled = state.GradientAngledFor(key);
+            items.Add(new ToolStripMenuItem("Angle gradient", null, delegate {
+                Perform(delegate { ApplyState(store.Change(s => s.SetGroupGradientAngled(key, !angled))); });
+            }) { Checked = angled, Enabled = enabled });
         }
-        items.Add(PatternMenu(state.PatternFor(key), (s, pattern) => s.SetGroupPattern(key, pattern)));
+        items.Add(PatternMenu(state.PatternFor(key), (s, pattern) => s.SetGroupPattern(key, pattern),
+            state.PatternAnimatedFor(key), (s, loop) => s.SetGroupPatternAnimated(key, loop)));
         items.Add(EffectMenu(state.EffectFor(key), (s, effect) => s.SetGroupEffect(key, effect)));
     }
 

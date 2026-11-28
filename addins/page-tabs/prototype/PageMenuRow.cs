@@ -246,6 +246,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
     private readonly bool showShrug;
     internal bool Pinned, Bookmarked;
     internal GroupPattern BookmarkPattern;
+    internal bool BookmarkPatternAnimated;
     internal Func<ToolStripMenuItem> CreatePatternMenu;
     internal Rectangle PageFace
     {
@@ -422,7 +423,9 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             if (BookmarkPattern != GroupPattern.None && !palette.HighContrast)
             {
                 g.SetClip(shape, CombineMode.Intersect);
-                GroupPatternArt.Paint(g, pageFace, pageFace.Location, dpi, BookmarkPattern, fill);
+                var menu = Owner as PageActionMenu;
+                int frame = menu == null ? 0 : menu.PatternFrame(BookmarkPatternAnimated);
+                GroupPatternArt.Paint(g, pageFace, pageFace.Location, dpi, BookmarkPattern, fill, frame);
             }
             g.Restore(layer);
             g.SetClip(shape, CombineMode.Intersect);

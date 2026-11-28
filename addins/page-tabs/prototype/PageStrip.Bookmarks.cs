@@ -10,8 +10,10 @@ internal sealed partial class PageStrip
     private void ConfigureBookmarksMenu(ToolStripDropDownItem button)
     {
         var menu = (PageActionMenu)button.DropDown;
-        menu.ConfigureBookmarkStyles(book => state.BookmarkEffectFor(book), book => state.BookmarkPatternFor(book), (items, book) => {
-            items.Add(PatternMenu(state.BookmarkPatternFor(book), (s, pattern) => s.SetBookmarkPattern(book, pattern), true));
+        menu.ConfigureBookmarkStyles(book => state.BookmarkEffectFor(book), book => state.BookmarkPatternFor(book),
+            book => state.BookmarkPatternAnimatedFor(book), (items, book) => {
+            items.Add(PatternMenu(state.BookmarkPatternFor(book), (s, pattern) => s.SetBookmarkPattern(book, pattern),
+                state.BookmarkPatternAnimatedFor(book), (s, loop) => s.SetBookmarkPatternAnimated(book, loop), true));
             items.Add(EffectMenu(state.BookmarkEffectFor(book), (s, effect) => s.SetBookmarkEffect(book, effect), true));
         }, () => allowAnimation && !highContrast);
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
@@ -164,6 +166,7 @@ internal sealed partial class PageStrip
                     row = CreateBookmarkRow(button, page, page.Location, book, current);
                 row.Pinned = state.Tabs.Any(tab => tab.Pinned && page.Matches(tab.Page));
                 row.BookmarkPattern = page.BookmarkPattern;
+                row.BookmarkPatternAnimated = page.BookmarkPatternAnimated;
                 desired.Add(row);
             }
             foreach (var section in state.BookmarkedSections.Where(s => state.SameBookmarkNotebook(s.Notebook, book)))
@@ -223,7 +226,8 @@ internal sealed partial class PageStrip
         row.EnableSectionActions(removeSection);
         if (page != null)
         {
-            row.CreatePatternMenu = () => PatternMenu(row.BookmarkPattern, (s, pattern) => s.SetBookmarkPattern(page, pattern), true);
+            row.CreatePatternMenu = () => PatternMenu(row.BookmarkPattern, (s, pattern) => s.SetBookmarkPattern(page, pattern),
+                row.BookmarkPatternAnimated, (s, loop) => s.SetBookmarkPatternAnimated(page, loop), true);
             row.Click += delegate { Perform(delegate { button.HideDropDown(); OpenSaved(page); }); };
         }
         // An unknown section is still a scoped picker. Do not broaden it to the whole notebook.

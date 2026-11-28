@@ -22,7 +22,8 @@ using GdiSystemColors = System.Drawing.SystemColors;
 // no web engine, XAML loader, external image source or attachment activation.
 internal sealed class FloatieContent
 {
-    internal readonly FrameworkElement Body;
+    private readonly Lazy<FrameworkElement> body;
+    internal FrameworkElement Body { get { return body.Value; } }
     internal readonly string Title;
     internal readonly GdiColor Background, Foreground;
     private readonly TabRenderer palette;
@@ -30,7 +31,7 @@ internal sealed class FloatieContent
     private const double PointsToDip = 96.0 / 72;
 
     internal FloatieContent(string xml, string fallbackTitle, TabRenderer palette, bool? darkCanvas = null,
-        Func<string, GdiColor, GdiColor> readPaper = null)
+        Func<string, GdiColor, GdiColor> readPaper = null, Func<string> readBinary = null)
     {
         this.palette = palette;
         var page = ParseXml(xml);
@@ -68,7 +69,13 @@ internal sealed class FloatieContent
             caption = title.Text;
         }
         Title = caption;
+        // An available fixed-layout export supplies its own glyphs, images and ink.
+        // Fetch and decode binary XML only when the fallback is actually displayed.
+        body = new Lazy<FrameworkElement>(() => BuildBody(readBinary == null ? page : ParseXml(readBinary()), title));
+    }
 
+    private FrameworkElement BuildBody(XElement page, TextBlock title)
+    {
         var body = new StackPanel { Margin = new Thickness(10, 8, 10, 8), Background = Brush(Background) };
         TextElement.SetForeground(body, Brush(Foreground));
         TextElement.SetFontFamily(body, new FontFamily("Segoe UI"));
@@ -96,7 +103,7 @@ internal sealed class FloatieContent
         if (objects.Count > 0) title.Margin = new Thickness(0, 0, 0, 6);
         body.Children.Add(positioned);
         body.Children.Add(sequential);
-        Body = body;
+        return body;
     }
 
     internal static GdiColor ReadPaperColor(string value)

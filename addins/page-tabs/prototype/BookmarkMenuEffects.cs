@@ -7,31 +7,35 @@ internal sealed partial class PageActionMenu
 {
     private Func<BookmarkNotebook, GroupEffect> readBookmarkEffect;
     private Func<BookmarkNotebook, GroupPattern> readBookmarkPattern;
+    private Func<BookmarkNotebook, bool> bookmarkPatternAnimated;
     private Action<ToolStripItemCollection, BookmarkNotebook> createBookmarkCommands;
     private Func<GroupEffect> readTabGroupEffect;
     private Func<GroupPattern> readTabGroupPattern;
+    private Func<bool> tabPatternAnimated;
     private BookmarkHeader firstTabHeader;
     private BookmarkScopeItem lastTabItem;
     private Func<bool> motionAllowed;
     private readonly Dictionary<GroupEffect, GroupAnimation> animations = new Dictionary<GroupEffect, GroupAnimation>();
     private Timer effectClock;
-    private int effectFrame;
+    private int effectFrame, patternFrame;
     internal ContextMenuStrip BookmarkContextMenu { get; private set; }
 
-    internal void ConfigureBookmarkStyles(Func<BookmarkNotebook, GroupEffect> read, Func<BookmarkNotebook, GroupPattern> pattern,
+    internal void ConfigureBookmarkStyles(Func<BookmarkNotebook, GroupEffect> read, Func<BookmarkNotebook, GroupPattern> pattern, Func<BookmarkNotebook, bool> animated,
         Action<ToolStripItemCollection, BookmarkNotebook> createMenu, Func<bool> motionAllowed)
     {
         readBookmarkEffect = read;
         readBookmarkPattern = pattern;
+        bookmarkPatternAnimated = animated;
         createBookmarkCommands = createMenu;
         this.motionAllowed = motionAllowed;
         BookmarkContextMenu = new ContextMenuStrip { ShowImageMargin = false };
     }
 
-    internal void ConfigureTabGroupStyles(Func<GroupEffect> read, Func<GroupPattern> pattern, Func<bool> motionAllowed)
+    internal void ConfigureTabGroupStyles(Func<GroupEffect> read, Func<GroupPattern> pattern, Func<bool> animated, Func<bool> motionAllowed)
     {
         readTabGroupEffect = read;
         readTabGroupPattern = pattern;
+        tabPatternAnimated = animated;
         this.motionAllowed = motionAllowed;
     }
 
@@ -95,7 +99,11 @@ internal sealed partial class PageActionMenu
         var origin = new Point(header.Bounds.Left + first.Left, header.Bounds.Top + first.Top);
         int height = last.Bounds.Top + PageMenuRow.FaceBounds(last, dpi).Bottom - origin.Y;
         origin.Offset(-item.Bounds.Left, -item.Bounds.Top);
-        if (pattern != GroupPattern.None) GroupPatternArt.Paint(g, area, origin, dpi, pattern, fill);
+        if (pattern != GroupPattern.None)
+        {
+            int frame = PatternFrame(tabList ? tabPatternAnimated() : bookmarkPatternAnimated(header.Notebook));
+            GroupPatternArt.Paint(g, area, origin, dpi, pattern, fill, frame);
+        }
         if (kind == GroupEffect.None) return;
         GroupAnimation artwork;
         if (!animations.TryGetValue(kind, out artwork))
@@ -103,15 +111,26 @@ internal sealed partial class PageActionMenu
         bool moving = motionAllowed();
         artwork.Frame = moving ? effectFrame : 0;
         artwork.Paint(g, area, origin, height, dpi, true);
-        if (moving && Visible)
+        if (moving) StartClock();
+    }
+
+    internal int PatternFrame(bool animated)
+    {
+        if (!animated || motionAllowed == null || !motionAllowed()) return 0;
+        StartClock();
+        return patternFrame;
+    }
+
+    private void StartClock()
+    {
+        if (!Visible) return;
+        if (effectClock == null)
         {
-            if (effectClock == null)
-            {
-                effectClock = new Timer { Interval = 80 };
-                effectClock.Tick += AdvanceEffects;
-            }
-            effectClock.Start();
+            effectClock = new Timer { Interval = GroupPatternArt.FrameMilliseconds };
+            effectClock.Tick += AdvanceEffects;
         }
+        if (!effectClock.Enabled) patternFrame = GroupPatternArt.CurrentFrame;
+        effectClock.Start();
     }
 
     private void AdvanceEffects(object sender, EventArgs e)
@@ -121,9 +140,11 @@ internal sealed partial class PageActionMenu
         if (Visible)
         {
             effectFrame = moving ? (effectFrame + 1) % GroupAnimation.FrameCount : 0;
+            patternFrame = moving ? GroupPatternArt.CurrentFrame : 0;
             BookmarkHeader previous = null;
             bool tabList = readTabGroupEffect != null;
-            bool animated = tabList && readTabGroupEffect() != GroupEffect.None;
+            bool animated = tabList && (readTabGroupEffect() != GroupEffect.None ||
+                readTabGroupPattern() != GroupPattern.None && tabPatternAnimated());
             foreach (ToolStripItem item in DisplayedItems)
             {
                 var scope = item as BookmarkScopeItem;
@@ -131,9 +152,11 @@ internal sealed partial class PageActionMenu
                 if (!tabList && previous != scope.GroupHeader)
                 {
                     previous = scope.GroupHeader;
-                    animated = readBookmarkEffect(previous.Notebook) != GroupEffect.None;
+                    animated = readBookmarkEffect(previous.Notebook) != GroupEffect.None ||
+                        readBookmarkPattern(previous.Notebook) != GroupPattern.None && bookmarkPatternAnimated(previous.Notebook);
                 }
-                if (!animated) continue;
+                var row = item as PageMenuRow;
+                if (!animated && (row == null || !row.BookmarkPatternAnimated || row.BookmarkPattern == GroupPattern.None)) continue;
                 any = true;
                 Invalidate(item.Bounds);
             }
@@ -144,7 +167,7 @@ internal sealed partial class PageActionMenu
     protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
     {
         if (effectClock != null) effectClock.Stop();
-        effectFrame = 0;
+        effectFrame = patternFrame = 0;
         contextItemPressed = null;
         if (BookmarkContextMenu != null)
         {

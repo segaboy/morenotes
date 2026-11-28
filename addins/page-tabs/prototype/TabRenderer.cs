@@ -192,6 +192,7 @@ internal sealed class PageTabButton : ToolStripButton
     internal bool ShowCollapseArrow;
     internal bool Bookmarked { get; private set; }
     internal GroupPattern BookmarkPattern { get; private set; }
+    internal bool BookmarkPatternAnimated { get; private set; }
     internal bool Pinned { get { var tab = Tag as SavedTab; return tab != null && tab.Pinned; } }
     private int FittedActionWidth
     {
@@ -212,13 +213,14 @@ internal sealed class PageTabButton : ToolStripButton
     internal Rectangle PinBounds { get { return new Rectangle(CollapseBounds.Right, 0, FittedActionWidth, Height); } }
     internal Rectangle BookmarkBounds { get { return new Rectangle(PinBounds.Right, 0, FittedActionWidth, Height); } }
     internal TabAction HoverAction { get; private set; }
-    internal void SetPage(SavedTab tab, bool bookmarked, GroupPattern pattern)
+    internal void SetPage(SavedTab tab, bool bookmarked, GroupPattern pattern, bool animatePattern)
     {
-        bool patternChanged = BookmarkPattern != pattern;
+        bool patternChanged = BookmarkPattern != pattern || BookmarkPatternAnimated != animatePattern;
         bool changed = Pinned != tab.Pinned || Bookmarked != bookmarked || patternChanged;
         Tag = tab;
         Bookmarked = bookmarked;
         BookmarkPattern = pattern;
+        BookmarkPatternAnimated = animatePattern && pattern != GroupPattern.None;
         DescribeActions();
         UpdateTip();
         if (changed) Invalidate();
@@ -381,7 +383,7 @@ internal sealed class NotebookTabLabel : Label
     internal string GroupKey;
     internal BookmarkNotebook[] Books = new BookmarkNotebook[0];
     internal Color[] BandColors, BandInks;
-    internal bool Gradient;
+    internal bool Gradient, AngledGradient;
     internal GroupListButton ListButton;
     internal bool DropReady;
     internal GroupDropFrame DropFrame;
@@ -414,6 +416,8 @@ internal sealed class NotebookTabLabel : Label
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
     internal GroupPattern Pattern;
+    internal bool PatternAnimated;
+    internal int PatternFrame { get { return PatternAnimated && Palette != null ? Palette.PatternFrame : 0; } }
     internal GroupAnimation Animation;
     // The group rectangle in strip coordinates includes the separate caption window.
     internal Rectangle EffectBounds { get; set; }
@@ -444,7 +448,7 @@ internal sealed class NotebookTabLabel : Label
         if (disposing && Buttons != null) Buttons.Dispose();
         base.Dispose(disposing);
     }
-    internal void PaintBand(Graphics graphics, int height, int patternTop)
+    internal void PaintBand(Graphics graphics, int height, int canvasTop)
     {
         if (GroupFill.IsEmpty && Animation == null && Pattern == GroupPattern.None) return;
         var saved = graphics.Save();
@@ -455,38 +459,26 @@ internal sealed class NotebookTabLabel : Label
             if (!GroupFill.IsEmpty)
                 using (var brush = new SolidBrush(GroupFill)) graphics.FillPath(brush, shape);
             graphics.SetClip(shape, CombineMode.Intersect);
-            PaintSegments(graphics, 0, height);
-            PaintPattern(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
-            if (Animation != null)
-                PaintEffect(graphics, new Rectangle(0, 0, Width, height), new Point(0, patternTop));
+            var area = new Rectangle(0, 0, Width, height);
+            var origin = new Point(0, canvasTop);
+            PaintSegments(graphics, 0, height, canvasTop: canvasTop);
+            PaintPattern(graphics, area, origin);
+            if (Animation != null) PaintEffect(graphics, area, origin);
         }
         graphics.Restore(saved);
     }
     internal void PaintPattern(Graphics graphics, Rectangle area, Point origin, int alpha = 255)
     {
         if (Pattern == GroupPattern.None || Palette == null || Palette.HighContrast) return;
-        if (BandColors == null || Width < 1)
+        if (BandColors == null || BandColors.Length == 0 || Width < 1)
         {
             Color face = Color.FromArgb(alpha, GroupFill.IsEmpty ? Palette.Surface : GroupFill);
-            GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, face);
+            GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, face, PatternFrame);
             return;
         }
-        // Sample the same color seams as the backing, using the pattern shade of
-        // each cover. One strip of ink colors the full field without restarting a motif.
-        using (var row = new Bitmap(Width, 1))
-        {
-            using (var g = Graphics.FromImage(row))
-            {
-                g.CompositingMode = CompositingMode.SourceCopy;
-                g.Clear(Color.FromArgb(alpha, GroupPatternArt.Shade(GroupFill)));
-                PaintSegments(g, 0, 1, BandColors.Select(c => Color.FromArgb(alpha, GroupPatternArt.Shade(c))).ToArray());
-            }
-            using (var ink = new TextureBrush(row, WrapMode.Tile))
-            {
-                ink.TranslateTransform(origin.X, 0);
-                GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, ink);
-            }
-        }
+        var shades = BandColors.Select(c => Color.FromArgb(alpha, GroupPatternArt.Shade(c))).ToArray();
+        using (var ink = BandBrush(shades, new Size(Width, EffectBounds.Height), origin))
+            GroupPatternArt.Paint(graphics, area, origin, Dpi, Pattern, ink, PatternFrame);
     }
     internal void PaintEffect(Graphics graphics, Rectangle area, Point origin)
     {
@@ -644,38 +636,71 @@ internal sealed class NotebookTabLabel : Label
         else if (m.Msg == cancel || m.Msg == captureChanged) pressedBook = null;
         base.WndProc(ref m);
     }
-    internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null, int outputWidth = 0)
+    internal void PaintSegments(Graphics graphics, int y, int height, Color[] colors = null, int canvasTop = 0)
     {
         colors = colors ?? BandColors;
-        if (colors == null || Width <= 0) return;
+        if (colors == null || colors.Length == 0 || Width <= 0) return;
+        using (var brush = BandBrush(colors, new Size(Width, EffectBounds.Height), new Point(0, canvasTop)))
+        {
+            var offset = graphics.PixelOffsetMode;
+            graphics.PixelOffsetMode = PixelOffsetMode.Half;
+            graphics.FillRectangle(brush, 0, y, Width, height);
+            graphics.PixelOffsetMode = offset;
+        }
+    }
+
+    // The fill, motif ink and drag frame all sample the same band boundaries.
+    // Shear this stationary texture around the group's midline, so its top
+    // leans right even when the caption moves above the tabs in the bottom dock.
+    internal TextureBrush BandBrush(Color[] colors, Size canvas, Point origin)
+    {
+        float slope = Gradient && AngledGradient ? .5f : 0;
+        int margin = (int)Math.Ceiling(canvas.Height * slope / 2f) + 1;
+        using (var row = new Bitmap(canvas.Width + 2 * margin, 1))
+        {
+            using (var g = Graphics.FromImage(row))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.TranslateTransform(margin, 0);
+                PaintColorRow(g, colors, canvas.Width, margin);
+            }
+            var brush = new TextureBrush(row, WrapMode.Tile);
+            using (var transform = new Matrix(1, 0, -slope, 1,
+                origin.X - margin + canvas.Height * slope / 2f, origin.Y))
+                brush.Transform = transform;
+            return brush;
+        }
+    }
+
+    private void PaintColorRow(Graphics graphics, Color[] colors, int outputWidth, int margin)
+    {
         int previous = -1, previousWidth = 0, end = 0;
         for (int i = 0; i < Books.Length; i++)
         {
             int start = end;
-            end = Boundary(i + 1);
-            if (outputWidth > 0) end = (int)Math.Round(end * (double)outputWidth / Width);
+            end = (int)Math.Round(Boundary(i + 1) * (double)outputWidth / Width);
             int width = end - start;
             if (width <= 0) continue;
-            using (var fill = new SolidBrush(colors[i])) graphics.FillRectangle(fill, start, y, width, height);
+            int left = previous < 0 ? -margin : start;
+            using (var fill = new SolidBrush(colors[i])) graphics.FillRectangle(fill, left, 0, end - left, 1);
             // Eight logical pixels on either side of the seam at every group width.
             // Very short bands can yield half their width to each neighboring seam.
             int radius = Gradient && previous >= 0 ?
                 Math.Min(HostChrome.Px(8, Dpi), Math.Min(previousWidth, width) / 2) : 0;
             if (radius > 0)
             {
-                var area = new Rectangle(start - radius, y, 2 * radius, height);
+                var area = new Rectangle(start - radius, 0, 2 * radius, 1);
                 using (var blend = new LinearGradientBrush(area, colors[previous], colors[i], LinearGradientMode.Horizontal) { WrapMode = WrapMode.TileFlipX })
-                {
-                    // Sample pixel centers consistently in the strip, the rounded caption and the ink texture.
-                    var offset = graphics.PixelOffsetMode;
-                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
                     graphics.FillRectangle(blend, area);
-                    graphics.PixelOffsetMode = offset;
-                }
             }
             previous = i;
             previousWidth = width;
         }
+        // Extend the outer colors past the crop so a slant cannot wrap the
+        // last notebook's color into the left edge or vice versa.
+        using (var right = new SolidBrush(colors[Math.Max(0, previous)]))
+            graphics.FillRectangle(right, end, 0, outputWidth + margin - end, 1);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -718,6 +743,7 @@ internal sealed class NotebookTabLabel : Label
 
 internal sealed class TabRenderer : ToolStripProfessionalRenderer
 {
+    internal int PatternFrame;
     internal readonly Color Surface, Ink, MutedInk, Tab, Active, Hover, ActiveMarker, ToolsBand, PinnedBand;
     private readonly bool contrast;
     private readonly bool dark;
@@ -1113,8 +1139,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     PaintListTab(e.Graphics, list, w, bottom);
             }
             Color face = Background(e.Item);
-            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty,
-                page == null ? GroupPattern.None : page.BookmarkPattern);
+            PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty, page);
             if (page != null)
             {
                 PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
@@ -1138,7 +1163,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         }
         finally { e.Graphics.Restore(state); }
     }
-    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase, GroupPattern pattern)
+    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase, PageTabButton page)
     {
         int radius = CornerRadius(Dpi);
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1156,10 +1181,11 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 using (var body = TabOutline(width - 2 * edge, height - 2 * edge, radius - edge, bottom, roundLeft))
                 {
                     g.FillPath(fill, body);
-                    if (pattern != GroupPattern.None)
+                    if (page != null && page.BookmarkPattern != GroupPattern.None)
                     {
                         g.SetClip(body, CombineMode.Intersect);
-                        GroupPatternArt.Paint(g, new Rectangle(0, 0, width - 2 * edge, height - 2 * edge), Point.Empty, Dpi, pattern, face);
+                        GroupPatternArt.Paint(g, new Rectangle(0, 0, width - 2 * edge, height - 2 * edge), Point.Empty, Dpi,
+                            page.BookmarkPattern, face, page.BookmarkPatternAnimated ? PatternFrame : 0);
                     }
                 }
                 g.Restore(saved);
@@ -1182,7 +1208,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             Color face = page == null ? Background(list) : PageFill(page.GroupSectionColor, page.SectionName, false, false, false);
             var saved = g.Save();
             g.TranslateTransform(seam + i * list.IconWidth - overlap, 0);
-            PaintTabFace(g, width, list.Height, bottom, false, face, face, page == null ? GroupPattern.None : page.BookmarkPattern);
+            PaintTabFace(g, width, list.Height, bottom, false, face, face, page);
             if (page != null)
                 PaintStripe(g, width, list.Height, bottom, contrast ? Ink : SectionFill(page.GroupSectionColor, page.SectionName));
             g.Restore(saved);

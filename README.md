@@ -32,7 +32,7 @@ Click the **M** in **Tools** to open **Bookmarks**, then choose **New tab (+)** 
 
 Click the star on a page tab to bookmark it. In the Bookmarks menu, notebooks appear in alphabetical order, and each colored section label shows where a page lives. Bookmarks stay available after you close their tabs.
 
-Right-click a bookmarked page title and choose **Patterns** to give the bookmark and its tab a matching pattern. Right-click a notebook heading to apply a pattern or an animated effect across its bookmark labels. On the strip, the same controls sit in each group's right-click menu.
+Right-click a bookmarked page title and choose **Patterns** to give the bookmark and its tab a matching pattern. A notebook heading shares its pattern with its tab group and the bookmarked headings of any notebooks combined with it. Choose **Loop pattern** to set the pattern in motion.
 
 ![The Field guide bookmark group contains the Morning route page and the Equipment section. Open Studio is bookmarked on its own.](addins/page-tabs/bookmarks.png)
 

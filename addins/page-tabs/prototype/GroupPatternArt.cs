@@ -6,6 +6,12 @@ internal enum GroupPattern { None, PolkaDots, PawPrints, DiagonalLines, Pinstrip
 
 internal static class GroupPatternArt
 {
+    internal const int FrameCount = 48;
+    internal const int FrameMilliseconds = 80;
+    private static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    // A newly opened bookmark menu joins the moving strip at the same point in the loop.
+    internal static int CurrentFrame { get { return (int)(clock.ElapsedMilliseconds / FrameMilliseconds % FrameCount); } }
+    private const int TileSize = 20;
     private const int TintPercent = 7;
     internal static string DisplayName(GroupPattern pattern)
     {
@@ -31,15 +37,15 @@ internal static class GroupPatternArt
             (face.G * keep + tint) / 100, (face.B * keep + tint) / 100);
     }
 
-    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Color face)
+    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Color face, int frame = 0)
     {
         if (pattern == GroupPattern.None || face.IsEmpty) return;
-        using (var ink = new SolidBrush(Shade(face))) Paint(g, area, origin, dpi, pattern, ink);
+        using (var ink = new SolidBrush(Shade(face))) Paint(g, area, origin, dpi, pattern, ink, frame);
     }
 
     // Only tile the damaged rectangle. All positions are measured from the same
     // origin, including when WinForms paints a slice in another child window.
-    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Brush ink)
+    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Brush ink, int frame = 0)
     {
         // A rounded GDI+ clip can report its top/left one pixel inside the
         // antialias fringe. Include that fringe when choosing which tiles to draw.
@@ -47,11 +53,16 @@ internal static class GroupPatternArt
         dirty.Inflate(1, 1);
         var clip = Rectangle.Intersect(area, dirty);
         if (pattern == GroupPattern.None || clip.Width <= 0 || clip.Height <= 0) return;
-        int period = Math.Max(1, HostChrome.Px(16, dpi));
-        // Paws, diamonds and stars step down a quarter tile along the strip, so
-        // the diagonal repeat is visible even in a one-line caption. Waves use
-        // the same offsets to join their inclined ends. Continuous chevrons
-        // keep their original arm angle and offset their peaks on alternate rows.
+        int period = Math.Max(1, HostChrome.Px(TileSize, dpi));
+        // Four columns by two rows is a repeat of every motif, including the
+        // staggered ones. Move the geometry up and right through the stationary
+        // ink; this also carries the 45-degree stripes visibly across the band.
+        int phaseFrame = frame % FrameCount;
+        if (phaseFrame < 0) phaseFrame += FrameCount;
+        origin.Offset((4 * period * phaseFrame + FrameCount / 2) / FrameCount,
+            -(2 * period * phaseFrame + FrameCount / 2) / FrameCount);
+        // Place individual symbols along rising trails. Waves and chevrons
+        // instead line up their ends so the continuous strokes meet.
         bool trails = pattern == GroupPattern.PawPrints || pattern == GroupPattern.Diamonds ||
             pattern == GroupPattern.Stars || pattern == GroupPattern.Waves;
         bool byRow = !trails;
@@ -72,7 +83,7 @@ internal static class GroupPatternArt
                 for (int lane = firstLane; laneOrigin + lane * period < laneEnd; lane++)
                 {
                     int across = laneOrigin + lane * period;
-                    float phase = trails ? (lane & 3) * (period / 4f) :
+                    float phase = trails ? ColumnPhase(pattern, lane, period) :
                         pattern == GroupPattern.Chevrons ? (lane & 1) * (period / 2f) : 0;
                     float start = alongOrigin + phase + period * (float)Math.Floor((alongStart - alongOrigin - phase) / period);
                     using (var stamp = (GraphicsPath)motif.Clone())
@@ -90,6 +101,15 @@ internal static class GroupPatternArt
             }
         }
         finally { g.Restore(saved); }
+    }
+
+    private static float ColumnPhase(GroupPattern pattern, int column, int period)
+    {
+        int step = column & 3;
+        if (pattern == GroupPattern.Waves) return step * (period / 4f);
+        // Each track rises two tiles in four strides, with the two middle
+        // impressions slightly staggered to keep the trail from looking ruled.
+        return -step * (period / 2f) + (step == 1 || step == 2 ? period / 10f : 0);
     }
 
     private static GraphicsPath Tile(GroupPattern pattern)
@@ -112,6 +132,8 @@ internal static class GroupPatternArt
                 tile.AddBezier(12.5f, 11, 14, 16, 9, 13, 8, 13);
                 tile.AddBezier(8, 13, 7, 13, 2, 16, 3.5f, 11);
                 tile.CloseFigure();
+                // Point the toes along the trail's two-right, one-up direction.
+                Tilt(tile, 63);
                 break;
             case GroupPattern.DiagonalLines:
             case GroupPattern.Crosshatch:
@@ -139,6 +161,7 @@ internal static class GroupPatternArt
                 break;
             case GroupPattern.Diamonds:
                 tile.AddPolygon(new[] { new Point(8, 2), new Point(12, 8), new Point(8, 14), new Point(4, 8) });
+                Tilt(tile, 32);
                 break;
             case GroupPattern.Waves:
                 tile.AddBezier(0, 8, 3, 2, 5, 2, 8, 8);
@@ -164,9 +187,19 @@ internal static class GroupPatternArt
                     tips[i] = new PointF(8 + (float)Math.Cos(angle) * radius, 8 + (float)Math.Sin(angle) * radius);
                 }
                 tile.AddPolygon(tips);
+                Tilt(tile, 24);
                 break;
         }
         return tile;
+    }
+
+    private static void Tilt(GraphicsPath tile, float degrees)
+    {
+        using (var rotation = new Matrix())
+        {
+            rotation.RotateAt(degrees, new PointF(8, 8));
+            tile.Transform(rotation);
+        }
     }
 
     private static void AddDiagonal(GraphicsPath tile)

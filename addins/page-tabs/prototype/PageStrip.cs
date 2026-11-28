@@ -22,7 +22,8 @@ internal interface IPages
 
 internal interface IFloatiePages
 {
-    string ReadFloatie(SavedPage page);
+    string ReadFloatie(SavedPage page, bool includeBinary = true);
+    void PublishFloatie(SavedPage page, string path);
     Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save);
 }
 
@@ -160,11 +161,15 @@ internal sealed class NotebookPages : IPages, IFloatiePages, IBookmarkCatalog
     }
     public void Navigate(string id) { Window.NavigateTo(id, null); }
     public void NavigateLink(string link) { Window.NavigateToUrl(link); }
-    public string ReadFloatie(SavedPage page)
+    public string ReadFloatie(SavedPage page, bool includeBinary = true)
     {
         string xml;
-        App.GetPageContent(page.Id, out xml, One.PageInfo.piBinaryData, One.XMLSchema.xs2013);
+        App.GetPageContent(page.Id, out xml, includeBinary ? One.PageInfo.piBinaryData : One.PageInfo.piBasic, One.XMLSchema.xs2013);
         return xml;
+    }
+    public void PublishFloatie(SavedPage page, string path)
+    {
+        App.Publish(page.Id, path, One.PublishFormat.pfXPS);
     }
     public Color ReadFloatiePaper(SavedPage page, string lastModified, Color declared, Action<Color, string> save)
     {
@@ -330,7 +335,7 @@ internal sealed partial class PageStrip : ToolStrip
     private readonly ContextMenuStrip groupMenu = new ContextMenuStrip();
     private readonly Dictionary<GroupEffect, GroupAnimation> animations = Enum.GetValues(typeof(GroupEffect)).Cast<GroupEffect>()
         .Where(effect => effect != GroupEffect.None).ToDictionary(effect => effect, effect => new GroupAnimation(effect));
-    private readonly Timer effectTimer = new Timer { Interval = 80 };
+    private readonly Timer effectTimer = new Timer { Interval = GroupPatternArt.FrameMilliseconds };
     private readonly List<NotebookTabLabel> animatedGroups = new List<NotebookTabLabel>();
     private readonly List<NotebookTabLabel> displayedGroups = new List<NotebookTabLabel>();
     private bool allowAnimation;
@@ -391,6 +396,7 @@ internal sealed partial class PageStrip : ToolStrip
         overflowMenu.ShowItemToolTips = true;
         MoreTabs.DropDownItems.Add("Open tabs");
         MoreTabs.DropDownOpening += delegate { Perform(BuildOverflowMenu); };
+        overflowMenu.VisibleChanged += delegate { UpdateEffectTimer(); };
         OverflowButton.AccessibleName = OverflowButton.ToolTipText = "More commands";
         ConfigureBookmarksMenu(bookmarks);
         overflowBookmarks.DropDown = new PageActionMenu();
@@ -429,11 +435,13 @@ internal sealed partial class PageStrip : ToolStrip
         effectTimer.Tick += delegate {
             if (NativeLayout.IsIconic(frame)) return;
             foreach (var animation in animations.Values) animation.Frame = (animation.Frame + 1) % GroupAnimation.FrameCount;
+            appearance.PatternFrame = GroupPatternArt.CurrentFrame;
             foreach (var group in animatedGroups)
             {
                 Invalidate(new Rectangle(group.EffectBounds.Left, 0, group.EffectBounds.Width, Height));
-                if (group.Visible) group.Invalidate();
+                if (group.Visible && (group.Animation != null || group.PatternAnimated)) group.Invalidate();
             }
+            if (MoreTabs.DropDown.Visible) MoreTabs.DropDown.Invalidate();
         };
         VisibleChanged += delegate { UpdateEffectTimer(); };
         groupDrag = new GroupDrag(GroupAt, (target, source) =>
@@ -909,6 +917,10 @@ internal sealed partial class PageStrip : ToolStrip
         }
         if (motionChanged || paletteChanged)
         {
+            if (!allowAnimation || highContrast) appearance.PatternFrame = 0;
+            UpdateEffectTimer();
+            Host.Invalidate(true);
+            if (MoreTabs.DropDown.Visible) MoreTabs.DropDown.Invalidate();
             if (bookmarks.DropDown.Visible) bookmarks.DropDown.Invalidate();
             if (overflowBookmarks.DropDown.Visible) overflowBookmarks.DropDown.Invalidate();
             foreach (var label in labels.Values)
@@ -950,10 +962,12 @@ internal sealed partial class PageStrip : ToolStrip
         GroupAnimation effect;
         animations.TryGetValue(highContrast || state == null ? GroupEffect.None : state.EffectFor(label.GroupKey), out effect);
         var pattern = highContrast || state == null ? GroupPattern.None : state.PatternFor(label.GroupKey);
-        if (label.Animation != effect || label.Pattern != pattern)
+        bool loop = pattern != GroupPattern.None && state.PatternAnimatedFor(label.GroupKey);
+        if (label.Animation != effect || label.Pattern != pattern || label.PatternAnimated != loop)
         {
             label.Animation = effect;
             label.Pattern = pattern;
+            label.PatternAnimated = loop;
             label.Invalidate(true);
             Invalidate();
         }
@@ -977,6 +991,7 @@ internal sealed partial class PageStrip : ToolStrip
             }).ToArray();
             label.BandInks = label.BandColors == null ? null : label.BandColors.Select(appearance.NotebookInk).ToArray();
             label.Gradient = state.GradientFor(label.GroupKey);
+            label.AngledGradient = state.GradientAngledFor(label.GroupKey);
             label.Invalidate(true);
             Invalidate();
         }
@@ -1342,7 +1357,8 @@ internal sealed partial class PageStrip : ToolStrip
             if (appearance.UsesCustomColors && button.SectionName != (page.Location == null ? null : page.Location.SectionName))
                 button.Invalidate();
             var bookmark = state.Bookmarks.Find(page.Matches);
-            button.SetPage(slot, bookmark != null, bookmark == null ? GroupPattern.None : bookmark.BookmarkPattern);
+            button.SetPage(slot, bookmark != null, bookmark == null ? GroupPattern.None : bookmark.BookmarkPattern,
+                bookmark != null && bookmark.BookmarkPatternAnimated);
         }
         int position = Items.IndexOf(bookmarkDivider) + 1;
         var used = new HashSet<string>();
@@ -1392,7 +1408,7 @@ internal sealed partial class PageStrip : ToolStrip
                     {
                         label.ListButton = new GroupListButton { Tag = label };
                         ((PageActionMenu)label.ListButton.DropDown).ConfigureTabGroupStyles(
-                            () => state.EffectFor(label.GroupKey), () => state.PatternFor(label.GroupKey),
+                            () => state.EffectFor(label.GroupKey), () => state.PatternFor(label.GroupKey), () => state.PatternAnimatedFor(label.GroupKey),
                             () => allowAnimation && !highContrast);
                         label.ListButton.DropDownOpening += delegate { Perform(delegate { BuildGroupMenu(label); }); };
                         label.ListButton.DropDownClosed += delegate { FinishSingleTabMenu(label); };
@@ -1521,16 +1537,16 @@ internal sealed partial class PageStrip : ToolStrip
             {
                 if (!label.GroupFill.IsEmpty)
                     using (var fill = new SolidBrush(label.GroupFill)) e.Graphics.FillRectangle(fill, band);
-                label.PaintSegments(e.Graphics, 0, Height);
+                label.PaintSegments(e.Graphics, 0, Height, canvasTop: bounds.Top);
                 label.PaintPattern(e.Graphics, band, new Point(0, bounds.Top));
             }
             else if (!highContrast)
-                GroupPatternArt.Paint(e.Graphics, band, new Point(0, bounds.Top), label.Dpi, label.Pattern, appearance.Surface);
+                GroupPatternArt.Paint(e.Graphics, band, new Point(0, bounds.Top), label.Dpi, label.Pattern, appearance.Surface, label.PatternFrame);
             e.Graphics.Restore(saved);
         }
         // Keep effects on the background, including the gaps between tabs when captions are hidden.
         foreach (var group in animatedGroups)
-            group.PaintEffect(e.Graphics, group.EffectBounds, group.EffectBounds.Location);
+            if (group.Animation != null) group.PaintEffect(e.Graphics, group.EffectBounds, group.EffectBounds.Location);
     }
     private void ShowDropFrame(NotebookTabLabel target, NotebookTabLabel source, int opacity)
     {
@@ -1566,7 +1582,7 @@ internal sealed partial class PageStrip : ToolStrip
         toolsLabel.EffectBounds = new Rectangle(toolsLabel.Left, AtBottom ? -toolsCaptionHeight : 0,
             toolsLabel.Width, Height + toolsCaptionHeight);
         toolsLabel.Dpi = appearance.Dpi;
-        if (toolsLabel.Animation != null) animatedGroups.Add(toolsLabel);
+        if (toolsLabel.Animation != null || toolsLabel.PatternAnimated) animatedGroups.Add(toolsLabel);
         foreach (var label in labels.Values)
         {
             var tabs = visible[label];
@@ -1583,7 +1599,9 @@ internal sealed partial class PageStrip : ToolStrip
             int right = lastItemRight + pad;
             label.EffectBounds = new Rectangle(left, AtBottom ? -captionHeight : 0, right - left, Height + captionHeight);
             label.Dpi = appearance.Dpi;
-            if (label.Animation != null) animatedGroups.Add(label);
+            if (label.Animation != null || label.PatternAnimated || tabs.Any(t => t.BookmarkPatternAnimated) ||
+                (label.ListButton != null && label.ListButton.Available && label.ListButton.Previews.Any(t => t.BookmarkPatternAnimated)))
+                animatedGroups.Add(label);
             if (!WantsCaptionRow) { label.Hide(); continue; }
             label.Align(firstItemLeft, lastItemRight, captionHeight, appearance.Dpi, pad, buttonSpace);
             if (label.AlignMemberBands(tabs)) Invalidate(label.EffectBounds);
@@ -1605,7 +1623,8 @@ internal sealed partial class PageStrip : ToolStrip
     private void UpdateEffectTimer()
     {
         if (!Disposing && !IsDisposed && effectTimer != null)
-            effectTimer.Enabled = allowAnimation && Visible && animatedGroups.Count != 0;
+            effectTimer.Enabled = allowAnimation && !highContrast && Visible &&
+                (animatedGroups.Count != 0 || MoreTabs.DropDown.Visible && MoreTabs.DropDownItems.OfType<PageTabButton>().Any(t => t.BookmarkPatternAnimated));
     }
     private int GroupEndPadding(NotebookTabLabel label)
     {
@@ -1786,7 +1805,7 @@ internal sealed partial class PageStrip : ToolStrip
                         MoreTabs.HideDropDown();
                         break;
                     }
-                    row.SetPage(saved, source.Bookmarked, source.BookmarkPattern);
+                    row.SetPage(saved, source.Bookmarked, source.BookmarkPattern, source.BookmarkPatternAnimated);
                 }
             }
         }
@@ -1879,7 +1898,8 @@ internal sealed partial class PageStrip : ToolStrip
             () => Perform(delegate { EditListedTab(label, tab, () => CloseTab(tab)); }),
             () => Perform(delegate { EditListedTab(label, tab, () => SetTabPinned(tab, !tab.Pinned)); }),
             () => Perform(delegate { EditListedTab(label, tab, () => SetTabBookmarked(tab, !bookmarked)); }))
-            { Tag = tab.Key, Pinned = tab.Pinned, Bookmarked = bookmarked, BookmarkPattern = button.BookmarkPattern };
+            { Tag = tab.Key, Pinned = tab.Pinned, Bookmarked = bookmarked, BookmarkPattern = button.BookmarkPattern,
+                BookmarkPatternAnimated = button.BookmarkPatternAnimated };
         row.Click += delegate { Perform(delegate {
             ApplyState(store.Read());
             var selected = state.Tabs.Find(t => t.Key == tab.Key);
@@ -1951,7 +1971,7 @@ internal sealed partial class PageStrip : ToolStrip
                     AccessibleName = saved.Page.Caption, ToolTipText = saved.Page.Caption,
                     DisplayStyle = ToolStripItemDisplayStyle.Text, Padding = source.Padding, Margin = Padding.Empty
                 };
-                row.SetPage(saved, source.Bookmarked, source.BookmarkPattern);
+                row.SetPage(saved, source.Bookmarked, source.BookmarkPattern, source.BookmarkPatternAnimated);
                 row.Click += delegate {
                     MoreTabs.HideDropDown();
                     Perform(delegate {
@@ -1976,9 +1996,15 @@ internal sealed partial class PageStrip : ToolStrip
             popup.MaximumSize = new Size(popup.MinimumSize.Width + popup.Padding.Horizontal, 0);
         }
     }
-    private ToolStripMenuItem PatternMenu(GroupPattern selected, Func<WorkingSet, GroupPattern, bool> apply, bool bookmark = false)
+    private ToolStripMenuItem PatternMenu(GroupPattern selected, Func<WorkingSet, GroupPattern, bool> apply,
+        bool loop, Func<WorkingSet, bool, bool> setLoop, bool bookmark = false)
     {
-        return StyleMenu("Patterns", selected, GroupPatternArt.DisplayName, apply, bookmark);
+        var menu = StyleMenu("Patterns", selected, GroupPatternArt.DisplayName, apply, bookmark);
+        menu.DropDownItems.Add(new ToolStripSeparator());
+        menu.DropDownItems.Add(new ToolStripMenuItem("Loop pattern", null, delegate {
+            Perform(delegate { ApplyState(store.Change(s => setLoop(s, !loop))); });
+        }) { Checked = loop, Enabled = selected != GroupPattern.None });
+        return menu;
     }
     private ToolStripMenuItem EffectMenu(GroupEffect selected, Func<WorkingSet, GroupEffect, bool> apply, bool bookmark = false)
     {
@@ -2119,6 +2145,8 @@ internal sealed partial class PageStrip : ToolStrip
             BookmarkLocation sourceLocation = null;
             Action openInTab = null;
             Func<string, Color, Color> readPaper = null;
+            Action<string> publishLayout = null;
+            Func<string> readBinary = null;
             if (CloudStickyNotes.IsNote(page)) xml = await CloudStickyNotes.ReadAsync(page, read.Token);
             else if (StickyNotes.IsSticky(page)) xml = await StickyNotes.RunAsync(() => StickyNotes.Read(page), read.Token);
             else
@@ -2129,8 +2157,10 @@ internal sealed partial class PageStrip : ToolStrip
                 // or in another OneNote window, ahead of the normal shelf refresh.
                 var reference = store.Read().Floaties.Find(page.Matches) ?? page;
                 page = ResolveOpenedReference(reference);
-                xml = source.ReadFloatie(page);
+                xml = source.ReadFloatie(page, false);
                 var paperPage = page;
+                publishLayout = path => { read.Token.ThrowIfCancellationRequested(); source.PublishFloatie(paperPage, path); };
+                readBinary = () => { read.Token.ThrowIfCancellationRequested(); return source.ReadFloatie(paperPage); };
                 readPaper = (revision, declared) => source.ReadFloatiePaper(paperPage, revision, declared,
                     (color, stamp) => SaveFloatiePaper(reference, color, stamp));
                 BookmarkLocation owner;
@@ -2141,7 +2171,7 @@ internal sealed partial class PageStrip : ToolStrip
             }
             // Both Windows COM and a cloud sign-in may dispatch host/strip events while reading.
             if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) return;
-            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceLocation, openInTab, readPaper);
+            var viewer = new FloatieViewer(xml, page.BookmarkTitle, appearance, sourceLocation, openInTab, readPaper, publishLayout, readBinary);
             // The desktop color lookup, like GetPageContent, can pump a COM or strip event.
             if (read.IsCancellationRequested || IsDisposed || !Host.Visible || !Host.Enabled) { viewer.Dispose(); return; }
             floatieViewer = viewer;
@@ -2153,10 +2183,15 @@ internal sealed partial class PageStrip : ToolStrip
                 }
                 if (viewer == floatieViewer) { floatieViewer = null; floatingPage = null; floatieAnchor = null; }
             };
-            if (!viewer.ShowAnchored(frame, NativeLayout.ClientScreenBounds(frame), anchor(), AtBottom))
+            bool shown = false;
+            try { shown = viewer.ShowAnchored(frame, NativeLayout.ClientScreenBounds(frame), anchor(), AtBottom); }
+            finally
             {
-                floatieViewer = null;
-                viewer.Dispose();
+                if (!shown)
+                {
+                    if (floatieViewer == viewer) floatieViewer = null;
+                    viewer.Dispose();
+                }
             }
         }
         catch (OperationCanceledException) { }
