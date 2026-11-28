@@ -9,6 +9,22 @@ internal sealed partial class NativeLayout
     private readonly NativeNotebookCollapse notebookCollapse = new NativeNotebookCollapse();
     private bool wantNativeTabs = true;
     internal bool SectionTabsUnavailable { get; private set; }
+    internal IntPtr SectionHeaderWindow;
+    internal Rectangle HiddenSectionHeaderBounds
+    {
+        get
+        {
+            if (hiddenTabs == null) return Rectangle.Empty;
+            var area = hiddenTabs.Header;
+            area.Offset(DocumentBounds.Location);
+            return area;
+        }
+    }
+
+    internal bool SectionTabWindowDisplaced(IntPtr window)
+    {
+        return hiddenTabs != null && hiddenTabs.Displaced(window);
+    }
 
     private IntPtr NativeTabChildAt(Point point) { return ChildWindowFromPointEx(Document, point, 7); }
 
@@ -48,6 +64,16 @@ internal sealed partial class NativeLayout
         var client = new Rectangle(Point.Empty, body.Size);
         bool recognized = VerticalTabs ? PlanVerticalTabs(plan, client, NavigationHeader, workspace) :
             PlanHorizontalTabs(plan, client, landmark, workspace);
+        bool collapsed = false;
+        if (VerticalTabs && !recognized)
+        {
+            bool editorAtLeft = NavigationHeader == IntPtr.Zero && plan.Original(workspace).Left <= HostChrome.Px(8, Dpi);
+            collapsed = editorAtLeft || notebookCollapse.TryCollapse(Document);
+            bool confirmed = editorAtLeft || notebookCollapse.ConfirmedCollapsed;
+            if (NavigationHeader == IntPtr.Zero || notebookCollapse.ConfirmedCollapsed)
+                recognized = PlanCollapsedVerticalTabs(plan, client, workspace, confirmed);
+            collapsed |= recognized;
+        }
         if (recognized && plan.Apply())
         {
             hiddenTabs = plan;
@@ -55,36 +81,38 @@ internal sealed partial class NativeLayout
             ReleaseTabGeometry();
             SelectLandmark(body);
         }
-        bool editorAtLeft = NavigationHeader == IntPtr.Zero && plan.Original(workspace).Left <= HostChrome.Px(8, Dpi);
-        SectionTabsUnavailable = !(VerticalTabs && (editorAtLeft || notebookCollapse.TryCollapse(Document)));
+        SectionTabsUnavailable = !collapsed;
     }
 
     private bool KeepHiddenLandmark(Rectangle body)
     {
         try
         {
-            if (!hiddenTabs.Matches()) return false;
-            var editor = Rectangle.Intersect(body, Bounds(hiddenTabs.Workspace, Frame));
-            if (editor.Width < HostChrome.Px(48, Dpi) || editor.Height < HostChrome.Px(48, Dpi) ||
-                !TryUseLandmark(hiddenTabs.Workspace, editor, true, Dpi)) return false;
-            // The editor now receives input in the hidden row in either orientation.
+            if (!hiddenTabs.Maintain()) return false;
+            if (IsWindowVisible(hiddenTabs.Workspace))
+            {
+                var editor = Rectangle.Intersect(body, Bounds(hiddenTabs.Workspace, Frame));
+                if (editor.Width < HostChrome.Px(48, Dpi) || editor.Height < HostChrome.Px(48, Dpi)) return false;
+            }
+            // A transient Office hover control can sit over a previously verified
+            // editor. Its presence doesn't change which navigation HWNDs we own.
             VerticalTabs = hiddenTabs.Vertical;
+            landmark = hiddenTabs.Workspace;
             return true;
         }
         catch (Win32Exception) { return false; }
     }
 
-    private void ReleaseTabGeometry()
+    private void ReleaseTabGeometry(bool hostChanged = false)
     {
         if (hiddenTabs == null) return;
         var plan = hiddenTabs;
         hiddenTabs = null;
-        plan.Restore();
+        plan.Restore(hostChanged);
     }
 
-    // Keep only the bounds MoreTabs owns. A OneNote relayout, tab orientation
-    // change or replacement child invalidates the plan. Restore surviving moves
-    // only while they still match what we applied.
+    // Only the verified editor, page list and section controls participate.
+    // Office can add hover helpers or replay its original bounds at any time.
     private sealed class NativeTabLayout
     {
         private sealed class Child
@@ -92,10 +120,12 @@ internal sealed partial class NativeLayout
             internal string Class;
             internal Rectangle Before, After;
             internal bool Changed;
+            internal NativeTabClip Clip;
         }
         private readonly IntPtr document;
         internal readonly IntPtr Workspace;
         internal readonly bool Vertical;
+        internal Rectangle Header;
         private readonly Dictionary<IntPtr, Child> children = new Dictionary<IntPtr, Child>();
         private readonly List<IntPtr> moves = new List<IntPtr>();
 
@@ -117,49 +147,69 @@ internal sealed partial class NativeLayout
             return children.TryGetValue(hwnd, out child) ? child.Before : Rectangle.Empty;
         }
 
-        internal void Place(IntPtr hwnd, Rectangle bounds)
+        internal void Place(IntPtr hwnd, Rectangle bounds, bool suppress = false)
         {
             var child = children[hwnd];
-            if (bounds == child.Before) return;
+            if (suppress) child.Clip = new NativeTabClip();
             child.After = bounds;
             moves.Add(hwnd);
         }
 
-        internal bool Matches()
+        internal bool Displaced(IntPtr hwnd)
         {
-            int count = 0;
-            foreach (var hwnd in Children(document, null))
+            if (!moves.Contains(hwnd)) return false;
+            try { return IsWindowVisible(hwnd) && Bounds(hwnd, document) != children[hwnd].After; }
+            catch (Win32Exception) { return true; }
+        }
+
+        private bool IsOriginalWindow(IntPtr hwnd, Child child)
+        {
+            return GetParent(hwnd) == document && HasClass(hwnd, child.Class);
+        }
+
+        internal bool Maintain()
+        {
+            // Validate the whole topology first. A different orientation, an
+            // actual pane resize, or a replaced child requires fresh discovery.
+            foreach (var hwnd in moves)
             {
-                Child child;
-                if (!children.TryGetValue(hwnd, out child) || !HasClass(hwnd, child.Class) ||
-                    Bounds(hwnd, document) != (child.Changed ? child.After : child.Before)) return false;
-                count++;
+                var child = children[hwnd];
+                if (!IsOriginalWindow(hwnd, child)) return false;
+                // OneNote can hide a live child and briefly zero its bounds in
+                // the middle of a layout pass. Keep the clip through re-show.
+                if (!IsWindowVisible(hwnd)) continue;
+                var bounds = Bounds(hwnd, document);
+                if (bounds != child.After && bounds != child.Before) return false;
             }
-            return count == children.Count;
+            // Apply every clip before moving anything. Keep it installed while
+            // correcting host resets so a native redraw cannot reveal the tabs.
+            foreach (var hwnd in moves)
+            {
+                var clip = children[hwnd].Clip;
+                if (clip != null && !clip.Maintain(hwnd)) return false;
+            }
+            foreach (var hwnd in moves)
+            {
+                var child = children[hwnd];
+                if (!IsWindowVisible(hwnd)) continue;
+                var bounds = Bounds(hwnd, document);
+                if (bounds == child.After) continue;
+                if (bounds != child.Before || !IsOriginalWindow(hwnd, child)) return false;
+                Move(hwnd, child.After);
+                child.Changed = true;
+            }
+            return true;
         }
 
         internal bool Apply()
         {
-            bool appliedAll = false;
-            try
-            {
-                if (moves.Count == 0 || !Matches()) return false;
-                foreach (var hwnd in moves)
-                {
-                    var child = children[hwnd];
-                    if (GetParent(hwnd) != document || !HasClass(hwnd, child.Class) || Bounds(hwnd, document) != child.Before)
-                        return false;
-                    Move(hwnd, child.After);
-                    child.Changed = true;
-                }
-                appliedAll = Matches();
-                return appliedAll;
-            }
+            bool success = false;
+            try { return success = moves.Count > 0 && Maintain(); }
             catch (Win32Exception) { return false; }
-            finally { if (!appliedAll) Restore(); }
+            finally { if (!success) Restore(); }
         }
 
-        internal void Restore()
+        internal void Restore(bool hostChanged = false)
         {
             // If the header is still parked offscreen, OneNote can have resized a
             // page pane independently. Undo the edges we own and keep that resize.
@@ -168,7 +218,7 @@ internal sealed partial class NativeLayout
             foreach (var hwnd in moves)
             {
                 var child = children[hwnd];
-                if (!child.Changed || (child.After.Bottom > 0 && child.After.Right > 0) ||
+                if (!child.Changed || child.Clip == null ||
                     GetParent(hwnd) != document || !HasClass(hwnd, child.Class)) continue;
                 try { stillParked = Bounds(hwnd, document) == child.After; }
                 catch (Win32Exception) { }
@@ -179,29 +229,32 @@ internal sealed partial class NativeLayout
                 var hwnd = moves[i];
                 var child = children[hwnd];
                 if (!child.Changed || GetParent(hwnd) != document || !HasClass(hwnd, child.Class)) continue;
+                // OneNote has repositioned the navigation source and started a
+                // different layout. A new editor edge may coincidentally equal
+                // our old edge (e.g. the vertical header at 12 DIP).
+                if (hostChanged && !stillParked && child.Clip == null) continue;
                 try
                 {
                     var current = Bounds(hwnd, document);
                     if (current == child.After) Move(hwnd, child.Before);
                     else if (stillParked)
                     {
-                        var restored = current;
-                        if (child.Before.X == child.After.X && child.Before.Width == child.After.Width &&
-                            current.Top == child.After.Top && current.Bottom == child.After.Bottom)
-                        {
-                            restored.Y = child.Before.Y;
-                            restored.Height = child.Before.Height;
-                        }
-                        if (child.Before.Y == child.After.Y && child.Before.Height == child.After.Height &&
-                            current.Left == child.After.Left && current.Right == child.After.Right)
-                        {
-                            restored.X = child.Before.X;
-                            restored.Width = child.Before.Width;
-                        }
-                        if (restored != current) Move(hwnd, restored);
+                        var restored = Rectangle.FromLTRB(
+                            current.Left == child.After.Left ? child.Before.Left : current.Left,
+                            current.Top == child.After.Top ? child.Before.Top : current.Top,
+                            current.Right == child.After.Right ? child.Before.Right : current.Right,
+                            current.Bottom == child.After.Bottom ? child.Before.Bottom : current.Bottom);
+                        if (restored != current && restored.Width > 0 && restored.Height > 0) Move(hwnd, restored);
                     }
                 }
                 catch (Win32Exception) { /* The host may have destroyed its panes during close. */ }
+            }
+            // Restore visible native geometry before letting the tab controls
+            // paint, preserving any custom region the host originally supplied.
+            foreach (var hwnd in moves)
+            {
+                var child = children[hwnd];
+                if (child.Clip != null) child.Clip.Release(IsOriginalWindow(hwnd, child) ? hwnd : IntPtr.Zero);
             }
         }
     }

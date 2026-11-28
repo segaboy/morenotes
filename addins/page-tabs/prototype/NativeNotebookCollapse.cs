@@ -19,6 +19,7 @@ internal sealed class NativeNotebookCollapse
     // toggle while the first is outstanding, even if the setting has changed.
     private bool? pendingExpanded;
     internal bool NeedsRestore { get { return owner != IntPtr.Zero; } }
+    internal bool ConfirmedCollapsed { get { return lastHide && accepted && !pendingExpanded.HasValue; } }
 
     internal bool TryCollapse(IntPtr document)
     {

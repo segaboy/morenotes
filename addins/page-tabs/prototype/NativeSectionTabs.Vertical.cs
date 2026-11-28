@@ -49,14 +49,61 @@ internal sealed partial class NativeLayout
         var pagesBox = plan.Original(pages);
         int freed = (pagesOnLeft ? pagesBox.Left : editor.Left) - booksBox.Left;
         if (freed <= 0) return false;
-        if (row != IntPtr.Zero) plan.Place(row, new Rectangle(header.Left, body.Top - header.Height, header.Width, header.Height));
-        plan.Place(notebooks, new Rectangle(body.Left - booksBox.Width, booksBox.Top, booksBox.Width, booksBox.Height));
-        if (pagesOnLeft)
+        if (row != IntPtr.Zero)
+            plan.Place(row, new Rectangle(header.Left, body.Top - header.Height, header.Width, header.Height), suppress: true);
+        plan.Place(notebooks, new Rectangle(body.Left - booksBox.Width, booksBox.Top, booksBox.Width, booksBox.Height), suppress: true);
+        if (pagesOnLeft) pagesBox.Offset(-freed, 0);
+        PlaceVerticalContent(plan, body, workspace, Rectangle.FromLTRB(editor.Left - freed, editor.Top, editor.Right, editor.Bottom),
+            pages, pagesBox);
+        return true;
+    }
+
+    private void PlaceVerticalContent(NativeTabLayout plan, Rectangle body, IntPtr workspace, Rectangle editor,
+        IntPtr pages, Rectangle pagesBox)
+    {
+        int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
+        var span = pages == IntPtr.Zero ? editor : Rectangle.Union(editor, pagesBox);
+        plan.Header = Rectangle.FromLTRB(span.Left, body.Top, span.Right, top);
+        if (pages != IntPtr.Zero)
+            plan.Place(pages, Rectangle.FromLTRB(pagesBox.Left, top, pagesBox.Right, pagesBox.Bottom));
+        plan.Place(workspace, Rectangle.FromLTRB(editor.Left, top, editor.Right, editor.Bottom));
+    }
+
+    // Some versions collapse the shared notebook surface themselves. Reserve
+    // the accent only if the editor and (optional) page pane account for the
+    // entire remaining width. Never clip a shared navigation surface.
+    private bool PlanCollapsedVerticalTabs(NativeTabLayout plan, Rectangle body, IntPtr workspace, bool confirmed)
+    {
+        var editor = plan.Original(workspace);
+        int trim = HostChrome.Px(8, Dpi);
+        if (!IsTallNavColumn(editor, editor, body, trim) || !OwnsColumnCenter(workspace, editor)) return false;
+        IntPtr pages = IntPtr.Zero;
+        var pageBox = Rectangle.Empty;
+        foreach (IntPtr hwnd in Children(Document, null))
         {
-            pagesBox.Offset(-freed, 0);
-            plan.Place(pages, pagesBox);
+            if (!IsVerticalNavColumn(hwnd)) continue;
+            var bounds = plan.Original(hwnd);
+            if (!IsTallNavColumn(bounds, editor, body, trim) || !OwnsColumnCenter(hwnd, bounds) ||
+                (Math.Abs(bounds.Right - editor.Left) > trim && Math.Abs(bounds.Left - editor.Right) > trim)) continue;
+            if (pages != IntPtr.Zero) return false;
+            pages = hwnd;
+            pageBox = bounds;
         }
-        plan.Place(workspace, Rectangle.FromLTRB(editor.Left - freed, editor.Top, editor.Right, editor.Bottom));
+        var span = pages == IntPtr.Zero ? editor : Rectangle.Union(editor, pageBox);
+        if (span.Left < body.Left || span.Left - body.Left > HostChrome.Px(64, Dpi) ||
+            Math.Abs(body.Right - span.Right) > trim) return false;
+        if (!confirmed)
+        {
+            // An already collapsed notebook tree can leave just the page list
+            // at the left and expose no UIA toggle. Use existing headroom only:
+            // neither the editor nor any native navigation surface moves.
+            int height = NativeSectionHeader.HeightFor(Dpi);
+            if (pages == IntPtr.Zero || pageBox.Right > editor.Left + trim ||
+                pageBox.Top != editor.Top || editor.Top - body.Top != height) return false;
+            var middle = new Point(pageBox.Left + pageBox.Width / 2, body.Top + height / 2);
+            if (IsVerticalNavColumn(NativeTabChildAt(middle))) return false;
+        }
+        PlaceVerticalContent(plan, body, workspace, editor, pages, pageBox);
         return true;
     }
 

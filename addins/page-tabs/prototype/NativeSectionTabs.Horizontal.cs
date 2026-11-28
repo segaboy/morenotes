@@ -46,14 +46,13 @@ internal sealed partial class NativeLayout
         }
         if (!includesEditor || Math.Abs(band.Right - right) > trim) return false;
 
-        // Keep the native visibility flags and OneNote's layout selection intact.
-        // Clipping the row at the document boundary also removes its mouse targets.
-        plan.Place(row, new Rectangle(band.Left, body.Top - band.Height, band.Width, band.Height));
+        int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
+        plan.Header = Rectangle.FromLTRB(columns[0].Value.Left, body.Top, right, top);
+        plan.Place(row, new Rectangle(band.Left, body.Top - band.Height, band.Width, band.Height), suppress: true);
         foreach (var column in columns)
         {
             var bounds = column.Value;
-            plan.Place(column.Key, Rectangle.FromLTRB(bounds.Left, Math.Max(body.Top, bounds.Top - band.Height),
-                bounds.Right, bounds.Bottom));
+            plan.Place(column.Key, Rectangle.FromLTRB(bounds.Left, top, bounds.Right, bounds.Bottom));
         }
         return true;
     }

@@ -13,6 +13,7 @@ internal sealed class StripHost : Panel
     private bool settingBounds;
     private NavigationBackdrop backdrop;
     private int backdropLeft, backdropWidth;
+    internal int BackdropRevision { get; private set; }
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowPos { public IntPtr Window, After; public int X, Y, Width, Height; public uint Flags; }
     internal event Action<string> OpenPage;
@@ -99,6 +100,7 @@ internal sealed class StripHost : Panel
         backdrop = profile;
         backdropLeft = left;
         backdropWidth = width;
+        BackdropRevision++;
         Invalidate(true);
     }
     // offsetX is the start of the drawing control in host client coordinates.
@@ -128,22 +130,27 @@ internal sealed class StripHost : Panel
         try { base.SetBoundsCore(x, y, width, height, specified); }
         finally { settingBounds = false; }
     }
-    protected override void WndProc(ref Message message)
+    internal static bool HoldFrameReservation(ref Message message, Rectangle reserved, bool settingBounds)
     {
-        if (!reservedRow.IsEmpty && !Disposing)
+        if (!reserved.IsEmpty)
         {
             // Office lays out its frame children in a batch. It may temporarily hide, zero
             // or freeze them while the sizing loop is still consuming mouse messages.
-            if (message.Msg == 0x000B && message.WParam == IntPtr.Zero) return; // WM_SETREDRAW(FALSE)
+            if (message.Msg == 0x000B && message.WParam == IntPtr.Zero) return true; // WM_SETREDRAW(FALSE)
             if (message.Msg == 0x0046 && !settingBounds) // WM_WINDOWPOSCHANGING
             {
                 var pos = (WindowPos)Marshal.PtrToStructure(message.LParam, typeof(WindowPos));
                 pos.Flags &= ~0x0080u; // SWP_HIDEWINDOW
-                pos.X = reservedRow.X; pos.Y = reservedRow.Y;
-                pos.Width = reservedRow.Width; pos.Height = reservedRow.Height;
+                pos.X = reserved.X; pos.Y = reserved.Y;
+                pos.Width = reserved.Width; pos.Height = reserved.Height;
                 Marshal.StructureToPtr(pos, message.LParam, false);
             }
         }
+        return false;
+    }
+    protected override void WndProc(ref Message message)
+    {
+        if (!Disposing && HoldFrameReservation(ref message, reservedRow, settingBounds)) return;
         if (message.Msg == 0x0084 && Padding.Horizontal != 0) // WM_NCHITTEST
         {
             int x = PointToClient(new Point(unchecked((int)message.LParam.ToInt64()))).X;

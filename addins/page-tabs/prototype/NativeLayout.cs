@@ -263,7 +263,7 @@ internal sealed partial class NativeLayout : IDisposable
         if (hiddenTabs != null)
         {
             if (KeepHiddenLandmark(body)) return true;
-            ReleaseTabGeometry();
+            ReleaseTabGeometry(hostChanged: true);
         }
         uint dpi = Dpi;
         var rows = knownRow == IntPtr.Zero ? Children(Document, "OneNote::NavigationUI") : new[] { knownRow };
@@ -407,7 +407,7 @@ internal sealed partial class NativeLayout : IDisposable
     {
         foreach (IntPtr child in Children(Frame, null))
         {
-            if (child == Document || child == StripWindow) continue;
+            if (child == Document || child == StripWindow || child == SectionHeaderWindow) continue;
             // OneNote's disabled DropShadow straddles the lower ribbon edge, including
             // the first pixels of our top slot. It is chrome, not an occupied control.
             if (!IsWindowEnabled(child) && HasClass(child, "DropShadow")) continue;

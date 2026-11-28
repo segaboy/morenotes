@@ -350,6 +350,10 @@ internal sealed partial class PageStrip : ToolStrip
     private HostChrome currentChrome;
     internal readonly StripHost Host;
     private NativeLayout attachedLayout;
+    internal NativeSectionHeader SectionHeader { get; private set; }
+    private string sectionHeaderPage;
+    private Color sectionHeaderStoredColor;
+    private DateTime nextSectionHeaderRead;
     internal bool AtBottom { get; private set; }
     private bool highContrast;
     private Font tabFont, selectedTabFont, captionFont;
@@ -424,8 +428,8 @@ internal sealed partial class PageStrip : ToolStrip
             (group, collapsed) => Perform(delegate { SetGroupCollapsed(group, collapsed); }));
         overflowActions = new TabActionInput(MoreTabs.DropDown, closePageTab, pinPageTab, bookmarkPageTab);
         Host = new StripHost(frame, this);
-        Host.VisibleChanged += delegate { if (!Host.Visible) CloseFloaties(); };
-        Host.EnabledChanged += delegate { if (!Host.Enabled) CloseFloaties(); };
+        Host.VisibleChanged += delegate { if (!Host.Visible) { CloseFloaties(); HideSectionHeader(); } };
+        Host.EnabledChanged += delegate { if (!Host.Enabled) { CloseFloaties(); HideSectionHeader(); } };
         groupMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs args) {
             var control = groupMenu.SourceControl;
             var label = control as NotebookTabLabel;
@@ -567,6 +571,12 @@ internal sealed partial class PageStrip : ToolStrip
             stripActions.Dispose();
             overflowActions.Dispose();
             notice.Dispose();
+            if (SectionHeader != null)
+            {
+                if (attachedLayout != null) attachedLayout.SectionHeaderWindow = IntPtr.Zero;
+                SectionHeader.Dispose();
+                SectionHeader = null;
+            }
             Host.Controls.Remove(this);
             Host.Dispose();
         }
@@ -762,6 +772,7 @@ internal sealed partial class PageStrip : ToolStrip
 
     internal void Attach(Rectangle slot, NativeLayout layout = null)
     {
+        if (attachedLayout != null && attachedLayout != layout) attachedLayout.SectionHeaderWindow = IntPtr.Zero;
         attachedLayout = layout;
         var row = layout == null ? slot : layout.RowBounds;
         Host.Place(row, slot);
@@ -779,6 +790,7 @@ internal sealed partial class PageStrip : ToolStrip
         if (layout != null) layout.KeepStripVisible(slot);
         Host.RestoreTabRow();
         if (layout != null) layout.SetNativeSectionTabsVisible(state.ShowNativeSectionTabs);
+        UpdateSectionHeader();
     }
     internal void FollowResize(Rectangle slot, NativeLayout layout)
     {
@@ -787,7 +799,28 @@ internal sealed partial class PageStrip : ToolStrip
         if (!Host.Visible) Host.Show();
         layout.KeepStripVisible(slot);
         Host.RestoreTabRow();
+        UpdateSectionHeader();
         ReanchorFloatie();
+    }
+    private void HideSectionHeader()
+    {
+        if (SectionHeader == null || !SectionHeader.Visible) return;
+        SectionHeader.Hide();
+        nextSectionHeaderRead = DateTime.MinValue;
+    }
+    private void UpdateSectionHeader()
+    {
+        var area = attachedLayout == null ? Rectangle.Empty : attachedLayout.HiddenSectionHeaderBounds;
+        if (area.IsEmpty || !Host.Visible || !Host.Enabled || state == null || state.ShowNativeSectionTabs)
+        {
+            HideSectionHeader();
+            return;
+        }
+        if (SectionHeader == null) SectionHeader = new NativeSectionHeader(frame, Host);
+        attachedLayout.SectionHeaderWindow = SectionHeader.Handle;
+        Color color = highContrast ? SystemColors.Highlight : sectionHeaderStoredColor.IsEmpty ? Host.BackColor :
+            SectionPalette.Native(sectionHeaderStoredColor, appearance.DarkSections);
+        SectionHeader.Place(area, attachedLayout, color);
     }
     private void MoveStrip()
     {
@@ -836,6 +869,7 @@ internal sealed partial class PageStrip : ToolStrip
     internal void ApplyAppearance(HostChrome chrome)
     {
         currentChrome = chrome;
+        int previousBackdrop = Host.BackdropRevision;
         Host.SetBackdrop(chrome.HighContrast ? null : chrome.Backdrop, chrome.NavigationBounds);
         groupDrag.AllowAnimation = chrome.AllowAnimation && !chrome.HighContrast;
         bool motionChanged = allowAnimation != chrome.AllowAnimation;
@@ -938,6 +972,8 @@ internal sealed partial class PageStrip : ToolStrip
             foreach (var label in labels.Values)
                 if (label.ListButton != null && label.ListButton.DropDown.Visible) label.ListButton.DropDown.Invalidate();
         }
+        if ((paletteChanged || previousBackdrop != Host.BackdropRevision) && SectionHeader != null && SectionHeader.Visible)
+            UpdateSectionHeader();
     }
     private void AlignTools()
     {
@@ -1324,7 +1360,10 @@ internal sealed partial class PageStrip : ToolStrip
         AlignTools();
         RefreshOptions();
         if (nativeTabsChanged && attachedLayout != null && Host.Enabled)
+        {
             attachedLayout.SetNativeSectionTabsVisible(state.ShowNativeSectionTabs);
+            UpdateSectionHeader();
+        }
         if (displayedRevision == updated.Revision) return;
         foreach (var animation in animations.Values)
             if (!updated.UsesEffect(animation.Kind)) animation.ClearFrames();
@@ -2446,15 +2485,34 @@ internal sealed partial class PageStrip : ToolStrip
         DateTime now = DateTime.UtcNow;
         PageTabButton active = activeKey == null ? null : buttons[activeKey];
         if (active != null && selectionChanged) active.NextColorCheck = DateTime.MinValue;
+        // The actual OneNote page may have no MoreTabs tab. Include it in the same batched hierarchy lookup.
+        bool readHeader = currentId != null && SectionHeader != null && SectionHeader.Visible &&
+            (sectionHeaderPage != currentId || now >= nextSectionHeaderRead);
         // Prioritize the displayed page, then service the oldest entries. Bound COM work per tick on large restores.
-        if (!buttons.Values.Any(button => button.NextColorCheck <= now)) return;
+        if (!readHeader && !buttons.Values.Any(button => button.NextColorCheck <= now)) return;
         var byPage = buttons.Values.ToLookup(button => ((SavedTab)button.Tag).Page.Id);
         var due = buttons.Values.Where(button => button.NextColorCheck <= now)
             .OrderByDescending(button => button == active).ThenBy(button => button.NextColorCheck)
             .Select(button => ((SavedTab)button.Tag).Page.Id).Distinct().Take(3).ToArray();
         var lookup = due.ToDictionary(pageId => pageId, pageId =>
             currentId != null && byPage[pageId].Contains(active) ? currentId : pageId);
-        var locations = pages.PageLocations(lookup.Values.Distinct());
+        IEnumerable<string> requests = lookup.Values;
+        if (readHeader) requests = requests.Concat(new[] { currentId });
+        var locations = pages.PageLocations(requests.Distinct());
+        BookmarkLocation currentLocation = null;
+        bool currentLocated = currentId != null && locations.TryGetValue(currentId, out currentLocation);
+        if (readHeader || currentLocated)
+        {
+            if (sectionHeaderPage != currentId)
+            {
+                var saved = state.Tabs.Find(t => t.Page.Id == currentId);
+                sectionHeaderStoredColor = saved != null && saved.Page.Location != null ? saved.Page.Location.SectionColor : Color.Empty;
+                sectionHeaderPage = currentId;
+            }
+            if (currentLocated) sectionHeaderStoredColor = currentLocation.SectionColor;
+            nextSectionHeaderRead = now.AddSeconds(currentLocated ? 3 : 1);
+            if (SectionHeader != null && SectionHeader.Visible) UpdateSectionHeader();
+        }
         var owners = new Dictionary<string, BookmarkLocation>();
         foreach (string pageId in due)
         {

@@ -14,6 +14,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private readonly IntPtr hook, locationHook, frame, document;
     private readonly Action wakeLayout;
     private readonly Action invalidateAppearance;
+    private readonly NativeLayout layout;
     private bool movingOrSizing;
     private Size clientSize;
     private DateTime settleUntil;
@@ -25,6 +26,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
 
     internal NativeEditorActivity(NativeLayout layout, Action<int> markGesture, Action wakeLayout)
     {
+        this.layout = layout;
         frame = layout.Frame;
         document = layout.Document;
         this.markGesture = markGesture;
@@ -69,7 +71,13 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
             settleUntil = DateTime.UtcNow.AddMilliseconds(120);
             wakeLayout();
         }
-        else if (window == frame && kind == LocationChange && obj == 0 && child == 0) wakeLayout();
+        else if (kind == LocationChange && obj == 0 && child == 0 &&
+            (window == frame || layout.SectionTabWindowDisplaced(window)))
+        {
+            // OneNote can lay out its native panes again while the frame is idle.
+            // Wake the UI timer once for that pass, including when another app has focus.
+            wakeLayout();
+        }
     }
     internal bool TrackingResize(Size currentSize)
     {
