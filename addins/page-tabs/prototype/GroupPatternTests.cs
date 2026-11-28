@@ -15,13 +15,17 @@ internal static class GroupPatternTests
         {
             Color shade = GroupPatternArt.Shade(face);
             double text = TabRenderer.Luminance(palette.NotebookInk(face)), tint = TabRenderer.Luminance(shade);
-            Check(shade.ToArgb() != face.ToArgb() && (Math.Max(text, tint) + .05) / (Math.Min(text, tint) + .05) >= 4.5,
+            int difference = Math.Max(Math.Abs(face.R - shade.R), Math.Max(Math.Abs(face.G - shade.G), Math.Abs(face.B - shade.B)));
+            Check(difference > 0 && difference <= 18, "The motif must stay close to the host color on " + face);
+            Check((Math.Max(text, tint) + .05) / (Math.Min(text, tint) + .05) >= 4.5,
                 "The pattern shade lost contrast with the label on " + face);
         }
 
         var signatures = new HashSet<string>();
         foreach (GroupPattern pattern in Enum.GetValues(typeof(GroupPattern)))
         {
+            if (pattern != GroupPattern.None)
+                foreach (uint dpi in new uint[] { 96, 144 }) CheckRepeatDirection(pattern, dpi);
             using (var full = new Bitmap(48, 36))
             using (var slice = new Bitmap(27, 19))
             {
@@ -50,37 +54,13 @@ internal static class GroupPatternTests
         using (var snowfall = new GroupAnimation(GroupEffect.Snowfall))
         {
             row.Controls.Add(label);
-            foreach (int width in new[] { 160, 320 })
-            {
-                label.Align(0, width, 36, 96);
-                label.EffectBounds = label.Bounds;
-                foreach (bool gradient in new[] { true, false })
-                {
-                    label.Gradient = gradient;
-                    using (var baseRow = new Bitmap(width, 1))
-                    using (var inkRow = new Bitmap(width, 1))
-                    using (var painted = new Bitmap(width, 36))
-                    {
-                        using (var g = Graphics.FromImage(baseRow)) label.PaintSegments(g, 0, 1);
-                        using (var g = Graphics.FromImage(inkRow))
-                            label.PaintSegments(g, 0, 1, label.BandColors.Select(GroupPatternArt.Shade).ToArray());
-                        using (var g = Graphics.FromImage(painted)) label.PaintBand(g, 36, 0);
-                        int blended = 0;
-                        for (int x = 8; x < width - 8; x++)
-                        {
-                            var fill = baseRow.GetPixel(x, 0);
-                            if (!label.BandColors.Any(c => Equal(c, fill))) blended++;
-                            int inside = x % 16 < 8 ? 4 : 12;
-                            Check(Equal(painted.GetPixel(x, inside), inkRow.GetPixel(x, 0))
-                                && Equal(painted.GetPixel(x, 16 - inside), fill),
-                                "Pattern tint and background seams diverged at x=" + x + " (ink " +
-                                painted.GetPixel(x, inside) + "/" + inkRow.GetPixel(x, 0) + ", face " +
-                                painted.GetPixel(x, 16 - inside) + "/" + fill + ").");
-                        }
-                        Check(blended == (gradient ? 8 : 0), "Changing group width changed the eight-pixel blend.");
-                    }
-                }
-            }
+            foreach (uint dpi in new uint[] { 96, 120, 144, 192 })
+                foreach (int width in new[] { 160, 320 })
+                    foreach (bool gradient in new[] { true, false })
+                        CheckSeam(label, dpi, width, gradient);
+            label.Dpi = 96;
+            label.Align(0, 320, 36, label.Dpi);
+            label.EffectBounds = label.Bounds;
             // Compare the production caption's paint order with an explicit effect overlay.
             using (var combined = new Bitmap(label.Width, label.Height))
             using (var overlay = new Bitmap(label.Width, label.Height))
@@ -128,12 +108,97 @@ internal static class GroupPatternTests
                         var part = inCaption ? caption : strip;
                         for (int x = 8; x < full.Width - 8; x++)
                             Check(Equal(full.GetPixel(x, y), part.GetPixel(x, y - (inCaption ? captionY : stripY))),
-                                "Docking misaligned the two parts of a notebook's patterned gradient.");
+                                "Docking misaligned the two parts of a notebook's patterned gradient at " + x + "," + y +
+                                " in " + row.Dock + " (" + full.GetPixel(x, y) + "/" + part.GetPixel(x, y - (inCaption ? captionY : stripY)) + ").");
                     }
                 }
             }
         }
-        Console.WriteLine("PASS ten distinct patterns, shared DPI-scaled canvas, text contrast, fixed seams and effect layering.");
+        Console.WriteLine("PASS ten distinct diagonal repeats, shared DPI-scaled canvas, text contrast, fixed seams and effect layering.");
+    }
+
+    private static void CheckRepeatDirection(GroupPattern pattern, uint dpi)
+    {
+        int period = HostChrome.Px(16, dpi);
+        using (var field = new Bitmap(4 * period, 4 * period))
+        {
+            using (var g = Graphics.FromImage(field))
+                GroupPatternArt.Paint(g, new Rectangle(Point.Empty, field.Size), Point.Empty, dpi, pattern, Brushes.White);
+            if (pattern == GroupPattern.Checks)
+            {
+                // On-point checks narrow to a tip: the upper corner is bare,
+                // but the same column near the middle contains solid ink.
+                Check(field.GetPixel(period / 4, period / 8).A == 0 &&
+                    field.GetPixel(period / 4, period / 2).A == 255, "Checks reverted to a square grid.");
+                return;
+            }
+            var repeat = new Point(period, period / 4);
+            switch (pattern)
+            {
+                case GroupPattern.DiagonalLines:
+                case GroupPattern.Pinstripes:
+                    repeat = new Point(period / 4, -period / 4);
+                    break;
+                case GroupPattern.Crosshatch:
+                case GroupPattern.PolkaDots:
+                    repeat = new Point(period / 2, period / 2);
+                    break;
+                case GroupPattern.Chevrons:
+                    repeat = new Point(period / 2, period);
+                    break;
+            }
+            int horizontalDifferences = 0;
+            for (int y = period; y < 2 * period; y++)
+                for (int x = period; x < 2 * period; x++)
+                {
+                    int alpha = field.GetPixel(x, y).A;
+                    Check(Math.Abs(alpha - field.GetPixel(x + repeat.X, y + repeat.Y).A) <= 1,
+                        pattern + " lost its diagonal repeat at " + dpi + " DPI.");
+                    if (Math.Abs(alpha - field.GetPixel(x + repeat.X, y).A) > 16) horizontalDifferences++;
+                }
+            Check(horizontalDifferences > 0, pattern + " repeats horizontally at the intended diagonal offset.");
+        }
+    }
+
+    private static void CheckSeam(NotebookTabLabel label, uint dpi, int width, bool gradient)
+    {
+        int height = HostChrome.Px(36, dpi);
+        label.Align(0, width, height, dpi);
+        label.Dpi = dpi;
+        label.EffectBounds = label.Bounds;
+        label.Gradient = gradient;
+        using (var baseRow = new Bitmap(width, 1))
+        using (var inkRow = new Bitmap(width, 1))
+        using (var mask = new Bitmap(width, height))
+        using (var painted = new Bitmap(width, height))
+        {
+            using (var g = Graphics.FromImage(baseRow)) label.PaintSegments(g, 0, 1);
+            using (var g = Graphics.FromImage(inkRow))
+                label.PaintSegments(g, 0, 1, label.BandColors.Select(GroupPatternArt.Shade).ToArray());
+            using (var g = Graphics.FromImage(mask))
+                GroupPatternArt.Paint(g, new Rectangle(Point.Empty, mask.Size), Point.Empty, dpi, label.Pattern, Brushes.Black);
+            using (var g = Graphics.FromImage(painted)) label.PaintBand(g, height, 0);
+            int blended = 0, inkSamples = 0, faceSamples = 0;
+            int inset = TabRenderer.CornerRadius(dpi) + 1;
+            for (int x = inset; x < width - inset; x++)
+            {
+                var fill = baseRow.GetPixel(x, 0);
+                var ink = inkRow.GetPixel(x, 0);
+                if (!label.BandColors.Any(c => Equal(c, fill))) blended++;
+                for (int y = 1; y < height - 1; y++)
+                {
+                    int coverage = mask.GetPixel(x, y).A;
+                    if (coverage == 255) inkSamples++;
+                    else if (coverage == 0) faceSamples++;
+                    else continue;
+                    Check(Equal(painted.GetPixel(x, y), coverage == 255 ? ink : fill),
+                        "Pattern tint and background seams diverged at " + new Point(x, y) + " at " + dpi + " DPI.");
+                }
+            }
+            Check(inkSamples > 0 && faceSamples > 0, "The sample must include both faces of the checks.");
+            Check(blended == (gradient ? HostChrome.Px(16, dpi) : 0),
+                "The blend must be sixteen logical pixels across regardless of the group's width.");
+        }
     }
 
     private static bool Equal(Color left, Color right) { return left.ToArgb() == right.ToArgb(); }

@@ -86,7 +86,7 @@ The first time you open a Floatie, its source page can stay closed in the editor
 
 The viewer displays text, tables, embedded images, supported handwriting and file attachment names. Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all page text. To copy an embedded image, right-click it and choose **Copy image**.
 
-Press **Esc** or click outside the viewer to dismiss it. Right-click a Floatie and choose **Change icon…** to pick an emoji. You can also paste an emoji or press **Windows + period** in the entry field. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden.
+Press **Esc** or click outside the viewer to dismiss it. To change its icon, right-click the Floatie and choose **Change icon…**. Click a suggested emoji to apply it immediately. For another emoji, paste it or press **Windows + period** in the entry field, then choose **Use emoji**. The new icon appears in the Tools label. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden.
 
 The life-ring picker also supports **Microsoft Sticky Notes**. Choose **Microsoft Sticky Notes (classic Outlook)** to read note text from an account configured in classic Outlook. To use **Synced Microsoft Sticky Notes** directly, install the Graph authentication module once in Windows PowerShell 5.1, then pick that menu item and sign in with the account where your notes sync. MoreTabs requests read access (`ShortNotes.Read`). [Microsoft Sticky Notes sync](https://support.microsoft.com/en-us/windows/apps/stickynotes/see-your-sticky-notes-on-other-devices-and-the-web) · [Microsoft Graph notes permissions](https://learn.microsoft.com/en-us/graph/api/user-list-notes?view=graph-rest-1.0)
 
@@ -173,9 +173,9 @@ Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing ta
 
 Right-click the group name or its exposed band to open **Patterns** and **Effects**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. Each menu marks the current choice. Choose **None** to clear that layer. When labels are hidden, a collapsed group's tab list also offers these commands.
 
-**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. A pattern spans the whole group behind its labels and effects. On a combined band the pattern takes a lighter or darker shade of each notebook color for contrast. Its colors blend at the same boundaries as the band.
+**Patterns** offers Polka dots, Paw prints, Diagonal lines, Pinstripes, Crosshatch, Checks, Diamonds, Waves, Chevrons, and Stars. The motifs repeat diagonally across the group, with staggered rows for shapes such as paw prints. A faint tint of each notebook color carries the pattern behind the labels and effects. On a combined band, the tint follows the same color transition as the background.
 
-![Waves cross the narrow seam between the green Garden studio and purple Workshop bands. The active Floor plan tab has its own gold check pattern, shown in light and dark appearances.](media/patterned-group.png)
+![Waves blend from the green Garden studio band into the purple Workshop band. The active Floor plan tab has its own gold check pattern, shown in light and dark appearances.](media/patterned-group.png)
 
 **Snowfall** mixes drifting snow crystals with finer flakes. **Falling Leaves** sends copper, gold, and rust-colored maple leaves tumbling through the group. **Lava Lamp** floats and stretches translucent blobs of turquoise, orchid, and coral. The preview shows the three effects on dark and light tab strips.
 
@@ -207,7 +207,7 @@ Up to two previews sit between the visible page and the list icon, tucked behind
 
 To combine notebook groups, drag one notebook's **label**. The standard pointer changes to the move cursor when the drag starts. A translucent shape the size of the group follows the pointer from the spot you grabbed. Hold it over another group and watch the destination's frame fade from nearly clear to the incoming notebook color. Release when the frame is solid, after half a second. Moving to another group starts the fade there. With Windows animations off or high contrast on, the frame changes from faint to solid in one step. The destination notebook appears on the left and the dragged notebook follows it.
 
-By default, neighboring notebook colors blend over a narrow seam, four pixels on either side at 100% scaling. Adding tabs or widening the window keeps that distance fixed. To switch one group's band and pattern to solid color segments, right-click its colored area and clear **Blend combined group colors**. Existing groups keep the blend setting from earlier versions.
+By default, neighboring notebook colors blend over a 16-pixel seam at 100% scaling, with eight pixels on each side. Adding tabs or widening the window keeps that distance fixed. To switch one group's band and pattern to solid color segments, right-click its colored area and clear **Blend combined group colors**. Existing groups keep the blend setting from earlier versions.
 
 A newly combined group starts collapsed with one page tab and a list button beside it. Open the list to pick any member tab under its notebook name. Switching to another group leaves the last selected tab on display.
 

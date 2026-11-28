@@ -384,7 +384,7 @@ internal sealed partial class PageStrip : ToolStrip
             RefreshActive();
         }), (page, anchor) => Perform(delegate { OpenFloatie(page, anchor); }), page => Perform(delegate {
             ApplyState(this.store.Change(s => s.Floaties.RemoveAll(page.Matches) > 0));
-        }), (page, emoji) => Perform(delegate { SetFloatieIcon(page, emoji); }), ShowStickyPicker);
+        }), SetFloatieIcon, ShowStickyPicker);
         var overflowMenu = new OverflowTabMenu(this);
         MoreTabs.DropDown = overflowMenu;
         overflowMenu.ShowImageMargin = overflowMenu.ShowCheckMargin = false;
@@ -485,9 +485,9 @@ internal sealed partial class PageStrip : ToolStrip
             if (openHomeAfterPicking) GoHome();
         }), null);
     }
-    private void Perform(Action action)
+    private void Perform(Action action, bool requiresEditor = true)
     {
-        if (Host != null && !Host.Enabled) return;
+        if (requiresEditor && Host != null && !Host.Enabled) return;
         try { action(); } catch (Exception e) { onError(e); }
     }
     private void AddCaption(NotebookTabLabel label)
@@ -2079,9 +2079,11 @@ internal sealed partial class PageStrip : ToolStrip
         }
         menu.MinimumSize = new Size(width + border, 0);
     }
-    internal void SetFloatieIcon(SavedPage page, string emoji)
+    private void SetFloatieIcon(SavedPage page, string emoji)
     {
-        ApplyState(store.Change(s => s.SetFloatieEmoji(page, emoji)));
+        // The modal picker can leave the strip read-only until the next editor poll.
+        // A confirmed shelf preference can be saved without an active OneNote editor.
+        Perform(delegate { ApplyState(store.Change(s => s.SetFloatieEmoji(page, emoji))); }, requiresEditor: false);
     }
     private void ShowStickyPicker(bool cloud)
     {

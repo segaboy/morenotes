@@ -657,10 +657,10 @@ internal sealed class NotebookTabLabel : Label
             int width = end - start;
             if (width <= 0) continue;
             using (var fill = new SolidBrush(colors[i])) graphics.FillRectangle(fill, start, y, width, height);
-            // Four logical pixels on either side of the seam at every group width.
+            // Eight logical pixels on either side of the seam at every group width.
             // Very short bands can yield half their width to each neighboring seam.
             int radius = Gradient && previous >= 0 ?
-                Math.Min(HostChrome.Px(4, Dpi), Math.Min(previousWidth, width) / 2) : 0;
+                Math.Min(HostChrome.Px(8, Dpi), Math.Min(previousWidth, width) / 2) : 0;
             if (radius > 0)
             {
                 var area = new Rectangle(start - radius, y, 2 * radius, height);

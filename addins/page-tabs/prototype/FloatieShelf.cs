@@ -31,6 +31,10 @@ internal sealed class FloatiePageButton : Button
 {
     internal TabRenderer Palette;
     internal string NoteTitle { get { var page = Tag as SavedPage; return page == null ? AccessibleName : page.BookmarkTitle; } }
+    private string cachedEmoji;
+    private Size cachedSize;
+    private Color cachedInk;
+    private Bitmap emojiImage;
 
     internal FloatiePageButton()
     {
@@ -57,9 +61,7 @@ internal sealed class FloatiePageButton : Button
         var page = (SavedPage)Tag;
         if (page.FloatieEmoji != null)
         {
-            using (var emojiFont = new Font("Segoe UI Emoji", Math.Max(1, Height * .74f), FontStyle.Regular, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, page.FloatieEmoji, emojiFont, ClientRectangle, ForeColor, TextFormatFlags.NoPadding |
-                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            DrawEmoji(g, page.FloatieEmoji);
             return;
         }
         float dpiScale = Palette == null ? 1f : Palette.Dpi / 96f;
@@ -71,6 +73,32 @@ internal sealed class FloatiePageButton : Button
         g.ScaleTransform(scale, scale);
         DrawPage(g, page);
         g.Restore(state);
+    }
+
+    private void DrawEmoji(Graphics g, string emoji)
+    {
+        float emSize = Math.Max(1, Math.Min(Width, Height) * .88f);
+        if (Palette == null || !Palette.HighContrast)
+        {
+            if (cachedEmoji != emoji || cachedSize != ClientSize || cachedInk != ForeColor)
+            {
+                if (emojiImage != null) emojiImage.Dispose();
+                emojiImage = FloatieEmojiArt.RenderColor(emoji, ClientSize, emSize, ForeColor);
+                cachedEmoji = emoji;
+                cachedSize = ClientSize;
+                cachedInk = ForeColor;
+            }
+            if (emojiImage != null) { g.DrawImageUnscaled(emojiImage, 0, 0); return; }
+        }
+        using (var font = new Font("Segoe UI Emoji", emSize, FontStyle.Regular, GraphicsUnit.Pixel))
+            TextRenderer.DrawText(g, emoji, font, ClientRectangle, ForeColor, TextFormatFlags.NoPadding |
+                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && emojiImage != null) { emojiImage.Dispose(); emojiImage = null; }
+        base.Dispose(disposing);
     }
 
     private void DrawPage(Graphics g, SavedPage page)

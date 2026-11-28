@@ -44,11 +44,20 @@ internal sealed class FloatieIconPicker : Form
             Dock = DockStyle.Fill, ForeColor = palette.Ink, BackColor = palette.Tab };
         for (int i = 0; i < options.Length; i++)
         {
-            var button = new Button { Text = options[i], Font = emojiFont, AccessibleName = names[i],
+            string preset = options[i];
+            var button = new Button { Text = preset, Font = emojiFont, AccessibleName = names[i],
                 Width = HostChrome.Px(35, palette.Dpi), Height = HostChrome.Px(35, palette.Dpi), Margin = new Padding(1),
                 FlatStyle = FlatStyle.Flat };
             button.FlatAppearance.BorderColor = palette.GroupButtonFill(palette.Surface);
-            button.Click += delegate { input.Text = button.Text; DialogResult = DialogResult.OK; };
+            int size = HostChrome.Px(27, palette.Dpi);
+            var image = palette.HighContrast ? null : FloatieEmojiArt.RenderColor(preset, new Size(size, size), emojiFont.Size, palette.Ink);
+            if (image != null)
+            {
+                button.Text = "";
+                button.Image = image;
+                button.Disposed += delegate { image.Dispose(); };
+            }
+            button.Click += delegate { input.Text = preset; DialogResult = DialogResult.OK; };
             suggestions.Controls.Add(button);
         }
         var label = new Label { Text = "Paste an emoji or press Windows + period.", AutoSize = true, Margin = new Padding(2, pad, 2, 2) };

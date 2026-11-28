@@ -6,6 +6,7 @@ internal enum GroupPattern { None, PolkaDots, PawPrints, DiagonalLines, Pinstrip
 
 internal static class GroupPatternArt
 {
+    private const int TintPercent = 7;
     internal static string DisplayName(GroupPattern pattern)
     {
         if (pattern == GroupPattern.PolkaDots) return "Polka dots";
@@ -25,8 +26,9 @@ internal static class GroupPatternArt
 
     private static Color Mix(Color face, int target)
     {
-        return Color.FromArgb(face.A, (face.R * 82 + target * 18) / 100,
-            (face.G * 82 + target * 18) / 100, (face.B * 82 + target * 18) / 100);
+        int keep = 100 - TintPercent, tint = target * TintPercent + 50;
+        return Color.FromArgb(face.A, (face.R * keep + tint) / 100,
+            (face.G * keep + tint) / 100, (face.B * keep + tint) / 100);
     }
 
     internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Color face)
@@ -39,33 +41,50 @@ internal static class GroupPatternArt
     // origin, including when WinForms paints a slice in another child window.
     internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Brush ink)
     {
-        var clip = Rectangle.Intersect(area, Rectangle.Ceiling(g.VisibleClipBounds));
+        // A rounded GDI+ clip can report its top/left one pixel inside the
+        // antialias fringe. Include that fringe when choosing which tiles to draw.
+        var dirty = Rectangle.Ceiling(g.VisibleClipBounds);
+        dirty.Inflate(1, 1);
+        var clip = Rectangle.Intersect(area, dirty);
         if (pattern == GroupPattern.None || clip.Width <= 0 || clip.Height <= 0) return;
         int period = Math.Max(1, HostChrome.Px(16, dpi));
-        int firstX = origin.X + (int)Math.Floor((clip.Left - origin.X) / (double)period) * period;
-        int firstY = origin.Y + (int)Math.Floor((clip.Top - origin.Y) / (double)period) * period;
-        int columns = (clip.Right - firstX + period - 1) / period;
+        // Paws, diamonds and stars step down a quarter tile along the strip, so
+        // the diagonal repeat is visible even in a one-line caption. Waves use
+        // the same offsets to join their inclined ends. Continuous chevrons
+        // keep their original arm angle and offset their peaks on alternate rows.
+        bool trails = pattern == GroupPattern.PawPrints || pattern == GroupPattern.Diamonds ||
+            pattern == GroupPattern.Stars || pattern == GroupPattern.Waves;
+        bool byRow = !trails;
+        int laneOrigin = byRow ? origin.Y : origin.X, alongOrigin = byRow ? origin.X : origin.Y;
+        int laneStart = byRow ? clip.Top : clip.Left, laneEnd = byRow ? clip.Bottom : clip.Right;
+        int alongStart = byRow ? clip.Left : clip.Top, alongEnd = byRow ? clip.Right : clip.Bottom;
+        int firstLane = (int)Math.Floor((laneStart - laneOrigin) / (double)period);
         var saved = g.Save();
         try
         {
             g.SetClip(area, CombineMode.Intersect);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            using (var stamp = Tile(pattern))
+            using (var motif = Tile(pattern))
             using (var field = new GraphicsPath(FillMode.Winding))
-            using (var place = new Matrix(period / 16f, 0, 0, period / 16f, firstX, firstY))
-            using (var across = new Matrix(1, 0, 0, 1, period, 0))
-            using (var nextRow = new Matrix(1, 0, 0, 1, -columns * period, period))
+            using (var step = new Matrix(1, 0, 0, 1, byRow ? period : 0, byRow ? 0 : period))
             {
-                stamp.Transform(place);
-                for (int y = firstY; y < clip.Bottom; y += period)
+                for (int lane = firstLane; laneOrigin + lane * period < laneEnd; lane++)
                 {
-                    for (int i = 0; i < columns; i++)
+                    int across = laneOrigin + lane * period;
+                    float phase = trails ? (lane & 3) * (period / 4f) :
+                        pattern == GroupPattern.Chevrons ? (lane & 1) * (period / 2f) : 0;
+                    float start = alongOrigin + phase + period * (float)Math.Floor((alongStart - alongOrigin - phase) / period);
+                    using (var stamp = (GraphicsPath)motif.Clone())
+                    using (var place = new Matrix(period / 16f, 0, 0, period / 16f, byRow ? start : across, byRow ? across : start))
                     {
-                        field.AddPath(stamp, false);
-                        stamp.Transform(across);
+                        stamp.Transform(place);
+                        for (float at = start; at < alongEnd; at += period)
+                        {
+                            field.AddPath(stamp, false);
+                            stamp.Transform(step);
+                        }
                     }
-                    stamp.Transform(nextRow);
                 }
                 g.FillPath(ink, field);
             }
@@ -109,12 +128,14 @@ internal static class GroupPatternArt
                 }
                 break;
             case GroupPattern.Pinstripes:
-                tile.AddRectangle(new Rectangle(3, 0, 1, 16));
-                tile.AddRectangle(new Rectangle(6, 0, 1, 16));
+                // Parallel fine pinstripes retain their three-pixel separation
+                // and meet the next tile exactly at both edges.
+                AddPinstripe(tile, 3);
+                AddPinstripe(tile, 6);
                 break;
             case GroupPattern.Checks:
-                tile.AddRectangle(new Rectangle(0, 0, 8, 8));
-                tile.AddRectangle(new Rectangle(8, 8, 8, 8));
+                // Put the checkerboard on point. Ink and face form equal checks.
+                tile.AddPolygon(new[] { new Point(8, 0), new Point(16, 8), new Point(8, 16), new Point(0, 8) });
                 break;
             case GroupPattern.Diamonds:
                 tile.AddPolygon(new[] { new Point(8, 2), new Point(12, 8), new Point(8, 14), new Point(4, 8) });
@@ -126,6 +147,9 @@ internal static class GroupPatternArt
                 tile.AddBezier(16, 10, 13, 16, 11, 16, 8, 10);
                 tile.AddBezier(8, 10, 5, 4, 3, 4, 0, 10);
                 tile.CloseFigure();
+                // Its right edge is four units lower than its left, matching
+                // the next column's phase. Crests remain smooth across tiles.
+                using (var incline = new Matrix(1, .25f, 0, 1, 0, -2)) tile.Transform(incline);
                 break;
             case GroupPattern.Chevrons:
                 tile.AddPolygon(new[] { new Point(0, 3), new Point(8, 9), new Point(16, 3),
@@ -151,5 +175,13 @@ internal static class GroupPatternArt
             new Point(16, 1), new Point(1, 16), new Point(0, 16) });
         tile.AddPolygon(new[] { new Point(0, 0), new Point(1, 0), new Point(0, 1) });
         tile.AddPolygon(new[] { new Point(16, 16), new Point(15, 16), new Point(16, 15) });
+    }
+
+    private static void AddPinstripe(GraphicsPath tile, int inset)
+    {
+        tile.AddPolygon(new[] { new Point(inset, 0), new Point(inset + 1, 0),
+            new Point(0, inset + 1), new Point(0, inset) });
+        tile.AddPolygon(new[] { new Point(16, inset), new Point(16, inset + 1),
+            new Point(inset + 1, 16), new Point(inset, 16) });
     }
 }

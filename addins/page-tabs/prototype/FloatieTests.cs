@@ -266,7 +266,7 @@ internal static class FloatieTests
                 Check(pinned() == null && icons.Length == 2 && icons.Select(i => ((SavedPage)i.Tag).Id).SequenceEqual(expected) &&
                     icons[0].Right <= icons[1].Left && tools.ClientSize.Width - icons[1].Right < icons[1].Width &&
                     icons[0].AccessibleName.Contains("Dashboard"), "Floatie icons lost order, accessible titles or right alignment.");
-                CheckFloatieIconCommands(strip, store, icons[0], icons[1]);
+                CheckFloatieIconCommands(strip, layout, store, icons[0], icons[1]);
                 foreach (var surface in new[] { Color.WhiteSmoke, Color.FromArgb(25, 25, 25), SystemColors.Window })
                 {
                     strip.ApplyAppearance(new HostChrome { Dpi = layout.Dpi, Surface = surface, HighContrast = surface.IsSystemColor });
@@ -630,12 +630,41 @@ internal static class FloatieTests
             "The painted Floatie page background differs from the referenced paper.");
     }
 
-    private static void CheckFloatieIconCommands(PageStrip strip, SessionStore store, FloatiePageButton icon, FloatiePageButton neighbor)
+    private static void CheckFloatieIconCommands(PageStrip strip, NativeLayout layout, SessionStore store, FloatiePageButton icon, FloatiePageButton neighbor)
     {
         var first = (SavedPage)icon.Tag;
         var other = (SavedPage)neighbor.Tag;
-        const string emoji = "\U0001F3B8";
-        strip.SetFloatieIcon(first, emoji);
+        string emoji = layout.AtBottom ? "\U0001F469\U0001F3FD\u200D\U0001F3A4" : "\U0001F3B8";
+        Click(icon, true);
+        var change = icon.ContextMenuStrip.Items.Cast<ToolStripItem>().Single(i => i.Text.StartsWith("Change icon"));
+        PrototypeTests.LeftClickItem(change, false);
+        bool readOnly = false;
+        // Queue the selection behind the menu's posted dialog launch, before the dialog's first paint.
+        icon.BeginInvoke((Action)delegate {
+            var dialog = Application.OpenForms.OfType<FloatieIconPicker>().Single();
+            dialog.Location = icon.PointToScreen(Point.Empty);
+            try
+            {
+                Rectangle row, slot;
+                if (!layout.FrameEnabled && layout.HoldFileRow(out row, out slot))
+                {
+                    strip.ShowReadOnlyRow(row, slot);
+                    readOnly = !strip.Host.Enabled;
+                }
+                if (layout.AtBottom)
+                {
+                    Descendants(dialog).OfType<TextBox>().Single().Text = emoji;
+                    dialog.AcceptButton.PerformClick();
+                }
+                else Descendants(dialog).OfType<Button>().Single(b => b.AccessibleName == "Guitar").PerformClick();
+            }
+            finally { if (dialog.DialogResult == DialogResult.None) dialog.DialogResult = DialogResult.Cancel; }
+        });
+        Application.DoEvents();
+        Check(readOnly && layout.FrameEnabled, "The emoji dialog must temporarily put the OneNote owner in its read-only state.");
+        Check(((SavedPage)icon.Tag).FloatieEmoji == emoji && store.Read().Floaties.Find(first.Matches).FloatieEmoji == emoji,
+            "Confirming the emoji picker while the host is read-only must update the shelf icon and its saved reference.");
+        strip.Attach(layout.Reserve(true), layout);
         SendMessage(icon.Handle, 0x02a1, IntPtr.Zero, IntPtr.Zero); // WM_MOUSEHOVER
         var tip = VisibleFloatieTip(first.BookmarkTitle);
         Check(tip != IntPtr.Zero && SendMessage(tip, 0x0084, IntPtr.Zero, IntPtr.Zero) == (IntPtr)(-1),
@@ -663,8 +692,19 @@ internal static class FloatieTests
             "A Floatie lacks its change-icon command.");
         var reset = commands.Items.Cast<ToolStripItem>().Single(i => i.Text == "Use page icon");
         Check(reset.Enabled, "A custom Floatie icon could not be reset.");
-        reset.PerformClick();
-        commands.Close();
+        using (var chosen = new Bitmap(icon.Width, icon.Height))
+        using (var restored = new Bitmap(icon.Width, icon.Height))
+        {
+            icon.DrawToBitmap(chosen, icon.ClientRectangle);
+            reset.PerformClick();
+            commands.Close();
+            icon.DrawToBitmap(restored, icon.ClientRectangle);
+            int different = 0;
+            for (int y = 1; y < icon.Height - 1; y++)
+                for (int x = 1; x < icon.Width - 1; x++)
+                    if (chosen.GetPixel(x, y) != restored.GetPixel(x, y)) different++;
+            Check(different >= 8, "Choosing an emoji and restoring the page icon painted the same glyph.");
+        }
         Check(((SavedPage)icon.Tag).FloatieEmoji == null && store.Read().Floaties.All(p => p.FloatieEmoji == null),
             "Reset did not restore the default Floatie page icon.");
         foreach (var target in new[] { neighbor, icon })
