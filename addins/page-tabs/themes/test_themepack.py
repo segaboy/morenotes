@@ -1,0 +1,107 @@
+from io import BytesIO
+from pathlib import Path
+import tempfile
+import unittest
+from zipfile import ZipFile
+
+from PIL import Image
+
+from themepack import FILES, audit, build
+
+
+EXAMPLE = Path(__file__).parent / "examples" / "summer-postcard.moretabstheme"
+
+
+class ThemePackTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.assets = self.root / "sources"
+        self.assets.mkdir()
+        with ZipFile(EXAMPLE) as archive:
+            for name in FILES:
+                (self.assets / name).write_bytes(archive.read(name))
+
+    def write_archive(self, entries):
+        path = self.root / "review.moretabstheme"
+        with ZipFile(path, "w") as archive:
+            for name, contents in entries:
+                archive.writestr(name, contents)
+        return path
+
+    def test_complete_pack_round_trip(self):
+        (self.assets / "preview.png").write_bytes(b"work in progress")
+        output, title = build(self.assets)
+        self.assertEqual(output.name, "summer-postcard.moretabstheme")
+        self.assertEqual(audit(output), ("summer-postcard", title))
+        self.assertEqual(audit(EXAMPLE), audit(output))
+
+    def test_every_asset_required_before_replacing_output(self):
+        output, _ = build(self.assets)
+        previous = output.read_bytes()
+        for name in FILES:
+            with self.subTest(name=name):
+                source = self.assets / name
+                saved = source.read_bytes()
+                source.unlink()
+                with self.assertRaisesRegex(ValueError, name):
+                    build(self.assets)
+                self.assertEqual(output.read_bytes(), previous)
+                source.write_bytes(saved)
+
+    def test_final_archive_rejects_unexpected_entries(self):
+        entries = [(name, (self.assets / name).read_bytes()) for name in FILES]
+        for name in ("logo-dark.png", "folder/pattern.png"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "entries"):
+                audit(self.write_archive(entries + [(name, b"preview")]))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            audit(self.write_archive(entries[:-1]))
+
+    def test_manifest_bindings_and_logo_contrast(self):
+        path = self.assets / "theme.xml"
+        original = path.read_text(encoding="utf-8")
+        for old, new in [('name="Summer Postcard"', 'name=" "'), ("summer-postcard", "notebookcolors"),
+                         ('pattern="Waves"', 'pattern="None"'), ('effect="InkRipple"', 'effect="None"'),
+                         ('imageEffect="InkRipple"', 'imageEffect="sparkles"'), ("#104A65", "#EEEEEE"),
+                         ("#BAF4FA", "#222222"), (" #BF7929", "")]:
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                path.write_text(original.replace(old, new), encoding="utf-8")
+                build(self.assets)
+        path.write_text(original.replace('imageEffect="InkRipple"', 'imageEffect="None"'), encoding="utf-8")
+        self.assertEqual(build(self.assets)[1], "Summer Postcard")
+
+    def test_motif_cannot_disappear_after_thresholding(self):
+        motif = Image.new("RGBA", (16, 16), (255, 255, 255, 0))
+        motif.putpixel((8, 8), (255, 255, 255, 127))
+        motif.save(self.assets / "pattern.png")
+        with self.assertRaisesRegex(ValueError, "pattern.png"):
+            build(self.assets)
+
+    def test_hidden_rgb_changes_are_not_animation(self):
+        sheet = Image.new("RGBA", (896, 40))
+        for frame in range(8):
+            sheet.putpixel((frame * 112 + 1, 1), (250, 220, 200, 150))
+            sheet.putpixel((frame * 112, 0), (16 * frame, 0, 0, 0))
+        sheet.save(self.assets / "effect.png")
+        with self.assertRaisesRegex(ValueError, "no visible change"):
+            build(self.assets)
+
+    def test_invalid_images_preserve_previous_pack(self):
+        output, _ = build(self.assets)
+        previous = output.read_bytes()
+        buffer = BytesIO()
+        Image.new("RGB", (160, 90)).save(buffer, "JPEG")
+        for name, data in (("strip.jpg", buffer.getvalue()), ("menu.jpg", b"broken JPEG")):
+            with self.subTest(name=name):
+                path = self.assets / name
+                saved = path.read_bytes()
+                path.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, name):
+                    build(self.assets)
+                self.assertEqual(output.read_bytes(), previous)
+                path.write_bytes(saved)
+
+
+if __name__ == "__main__":
+    unittest.main()

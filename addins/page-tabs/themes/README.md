@@ -1,36 +1,52 @@
-# Create an installable MoreTabs theme
+# Create a complete MoreTabs theme
 
-A `.moretabstheme` file is a ZIP archive that MoreTabs for Windows can install from **Settings → Appearance → Install theme...**. This page is the complete authoring contract for **format 1**. A theme can supply its own repeating motif and an original eight-frame animation as well as its artwork and palettes.
+A theme request can be a single word. The author supplies **a name, a stable ID, two themed MoreTabs logo treatments, an emblem, three scene compositions, two palettes, a repeating pattern, an animation, and the settings that connect them**. Deliver one downloadable `<id>.moretabstheme` file that opens in **Settings → Appearance → Install theme...**.
 
-The [Summer Postcard example](examples/summer-postcard.moretabstheme) contains the two panoramas, an original sailboat motif, and an eight-frame sea-sparkle effect. Download the raw file to install it or open it as a ZIP to inspect the source assets.
+## Prompt for ChatGPT, Claude, or another generator
 
-## Prompt for ChatGPT, Claude, or another assistant
+```text
+Read https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/themes/README.md
+(or use the attached guide). Make a complete, downloadable MoreTabs theme for this brief:
 
-Copy the prompt below and replace the bracketed brief. Use an assistant that can generate images, create files, and return a downloadable archive. If it cannot browse, attach this README.
+[Anything from “rain” to a detailed art direction.]
 
-> Read https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/themes/README.md and follow the MoreTabs format 1 contract. Build a finished, downloadable `.moretabstheme` for this brief.
->
-> **My theme:** [Describe the subject, setting, time of day, materials, mood, and colors. Describe the small icon. Say what should appear at the right of the wide scene, what the repeating motif should look like, and what should move in the animation.]
->
-> Turn the brief into a coordinated emblem, a menu scene, a compact illustration, and a truly ultrawide strip scene. Generate the artwork, choose six accents for each Office appearance and two wordmark colors, and provide the XML manifest. Design a repeating motif and a seamless effect when the brief calls for original decorations. Include the corresponding PNGs and choose suitable pattern and effect slots. Choose an image effect that keeps the panorama readable. Scale images proportionally and prioritize the right-hand subject. Open and inspect the finished archive. Return the actual installable file, its display name, and one sentence explaining how to try its suite.
+Use my specific choices and design everything I left open, including the name. Generate every asset in the complete-pack specification. Build both branded logo treatments, a custom motif and an original eight-frame effect. Inspect the artwork at display size, validate the finished archive, fix any failures, and return the actual .moretabstheme file with one sentence on how to try it.
+```
 
-## Files at the root of the ZIP
+A generator needs the ability to create images, write files, and attach a download. The [Summer Postcard pack](examples/summer-postcard.moretabstheme) is a working reference. Its summer artwork, identity and colors belong to that example. Give each new theme its own artwork and identity.
 
-Use these exact lowercase filenames. Store each file once, directly at the archive root. Include only the required files and any optional artwork below. Use ordinary, unencrypted ZIP compression.
+## Turn an incomplete brief into a complete design
 
-| File | Dimensions and role |
+| If the user leaves this open | The author supplies |
 | --- | --- |
-| `theme.xml` | Required. UTF-8 XML manifest, up to 16 KiB. |
-| `icon.png` | Required. Square, 12–128 px per side. Design a transparent emblem that reads at 13–19 px. MoreTabs places it beside its own wordmark and on tabs. |
-| `fallback.png` | Required. Compact scene, width 32–1024 px, height 8–256 px, width at least twice its height. A 96 × 24 illustration works well. |
-| `menu.jpg` | Required. Width 1024–8192 px, height 64–1024 px, aspect ratio at least 5:1. Aim for 1536 × 192. Compose for the shallow menu header, with recognizable detail beyond the logo and behind the tinted tools pill. |
-| `strip.jpg` | Required. Width 4096–12288 px, height 96–256 px, aspect ratio at least 40:1. Aim for **6144 × 128**. Put the focal point near the right edge and keep key details near the vertical center. |
-| `pattern.png` | Optional. A transparent **16 × 16** repeating motif. Alpha of 128 or greater marks the shape. MoreTabs supplies the ink color for contrast. |
-| `effect.png` | Optional. A transparent **896 × 40** sprite sheet. Place **8 frames of 112 × 40** side by side, in playback order, flush with one another. |
+| Name or ID | Coin a short, distinctive display name from the subject and setting. Derive a readable lowercase ID and use it as the filename. Keep a supplied name. Preserve the original ID when revising an existing pack. |
+| Mood, style or scene | Choose a specific place, time, focal subject, light source, materials and secondary details. Carry these choices through both panoramas and the compact fallback. A mood or a color alone is enough to proceed. |
+| Emblem or alternative logos | Pick one recognizable object from the scene. Draw a small transparent emblem and choose two contrasting wordmark inks. These are the source assets for the light and dark **MoreTabs** logos. |
+| Colors | Choose six coordinated swatches for light surfaces and six for dark ones. Give the primary and secondary distinct roles. For monochrome briefs use distinguishable values of the same hue. |
+| Pattern | Draw a bespoke 16 × 16 silhouette based on a secondary object or texture. Choose the named pattern slot that gives it suitable spacing. |
+| Effect or motion | Design a subtle event native to the scene, such as rain crossing a lamp or a glint moving across glass. Draw eight frames. Choose a named effect slot and use it for the strip image by default. |
+| Quiet appearance or a still image | Include the complete motif and animation. Set `imageEffect="None"` for an explicitly still panorama. Group decorations remain available through **Apply whole theme suite**. A user's existing suite setting controls whether they appear. |
+| Missing files or references | Generate finished replacements consistent with the brief. Resolve routine creative choices yourself. Never deliver a pack with empty slots, stock sample artwork standing in for the subject, or a promise to generate an asset later. |
 
-Use single-frame PNGs and JPEGs, including for the sprite sheet. The archive limit is 16 MiB on disk and 24 MiB total uncompressed. Use original or appropriately licensed assets suitable for redistribution. Put any credits inside the XML as a comment. Packages contain data files only.
+For example, **“rain”** could become **Last Train in the Rain** (`last-train-in-the-rain`). Put an amber station clock at the far right of a wet platform, use its clock face for the emblem, sketch a platform canopy for the fallback, stamp ticket stubs as the pattern, and animate eight frames of rain glinting under a lamp. Dark teal and brass can anchor the palettes. The user only had to supply the word.
 
-## Manifest
+## Complete-pack inventory
+
+The Windows format 1 reader can open older packs that omit their own pattern or effect and use built-in decorations. **Newly generated packs must contain all seven files below.** The [authoring checker](themepack.py) enforces that stricter rule independently of the installer.
+
+| Exact filename | Required content and dimensions in pixels |
+| --- | --- |
+| `theme.xml` | UTF-8 XML, at most 16 KiB. Supply identity, both palettes, both wordmark inks, the pattern slot, the group effect slot, and the independent image effect. |
+| `icon.png` | Square, 12–128 per side. Draw a recognizable, centered silhouette with transparent margins, visible at 13 and 16 px in the menu button and up to 19 px on an active tab with space. Check its optical size against the other toolbar icons. |
+| `fallback.png` | Compact illustration, 32–1024 wide, 8–256 high, width at least twice its height. About 96 × 24 works well. Simplify the main subject so it reads when the menu uses its compact scene. |
+| `menu.jpg` | Detailed menu panorama, 1024–8192 wide, 64–1024 high, at least 5:1. Aim for 1536 × 192. Use a composition suited to the shallow header with its logo at left and tools at right. |
+| `strip.jpg` | Independently composed ultrawide panorama, 4096–12288 wide, 96–256 high, at least 40:1. Aim for **6144 × 128**. Keep the focal subject near the far right and vertically centered. |
+| `pattern.png` | Transparent **16 × 16** motif. Pixels with alpha ≥128 form the inked shape. Include foreground and negative space at that threshold. MoreTabs supplies the ink color. |
+| `effect.png` | Transparent **896 × 40** sheet containing exactly **eight 112 × 40 frames** in one row, left to right, with no gutters. Supply visible motion, room for the underlying artwork, and a usable first frame. |
+
+Use single-frame images in the stated PNG or JPEG format. The animation lives in the eight cells of one ordinary PNG. Put the seven files **once each at the ZIP root** with the exact lowercase names above. Use stored or deflated entries, without encryption. Limits are 16 MiB for the archive, 16 MiB for any image entry, and 24 MiB total expanded. Folders, previews, scripts, separate logo files, and OS metadata are outside the format. Use original or redistributable assets. Put any needed credits inside an XML comment.
+
+## Manifest and artwork bindings
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -42,44 +58,37 @@ Use single-frame PNGs and JPEGs, including for the sprite sheet. The archive lim
 </moreTabsTheme>
 ```
 
-- **Identity.** Choose a stable ID of 1–48 lowercase ASCII letters, digits, or hyphens, starting with a letter. The eleven built-in IDs are reserved. A display name can contain 1–64 printable characters. Reinstalling a package with the same ID replaces its artwork and retains user preferences. Choose a fresh ID for an independent theme.
-- **Palette.** Use exactly six space-separated `#RRGGBB` colors in each palette. MoreTabs uses the first two to tint Tools, Pinned, tabs, and hover states. The full set supplies notebook and section swatches. Preview both wordmark colors over their intended backgrounds. MoreTabs also checks the rendered contrast.
-- **Suite.** Specify every attribute. `pattern` supplies the group and bookmark-heading motif and `effect` the group effect when the user enables **Apply whole theme suite**. `imageEffect` supplies the initial effect on the strip panorama independently. Use `None` for a still scene. Users can override it from the image's **Effects** menu, including turning it off.
-- **Custom pattern.** Choose a non-`None` pattern slot when including `pattern.png`. Within this theme that menu choice uses the supplied silhouette wherever MoreTabs paints that pattern, including page bookmarks. Choose a slot with spacing that suits the motif. Keep the shape sparse and allow some transparent space at its edges. **Loop pattern** scrolls the motif.
-- **Custom effect.** Choose a non-`None` effect slot when including `effect.png`. Within this theme that effect choice uses the supplied frames on groups, bookmark headings and the strip image. Set `imageEffect` to the same slot to use the original animation on the panorama. A different slot uses its built-in animation. Keep most pixels transparent, use low-alpha highlights, and join both horizontal edges and the last-to-first frame cleanly. Frame one should also look good as a still. The default cycle lasts about 3.84 seconds.
-- **Built-in decorations.** Omitting either optional PNG uses the corresponding built-in artwork. The XML uses the exact, case-sensitive identifiers below.
+- **Identity.** Use 1–48 ASCII lowercase letters, digits and hyphens for the ID, beginning with a letter. Choose a Windows-safe filename. The installer reserves `NotebookColors`, `Fall`, `RoboCop`, `ALF`, `Christmas`, `Racecar`, `Summer`, `Spring`, `DreamTheater`, `Zappa` and `Marillion`, ignoring case. Display names are printable, nonblank and at most 64 UTF-16 code units. XML-escape user-provided names. Reinstalling the same ID replaces the existing theme and retains its preferences. For a new interpretation of a built-in subject, qualify the ID, for example `christmas-at-the-depot`.
+- **Palette.** Supply exactly six whitespace-separated `#RRGGBB` values per appearance. The first influences tabs, the active marker and Tools. The second influences hover and Pinned. MoreTabs also picks notebook and section swatches from all six. Preview group labels and page titles over their fills. MoreTabs supplies the tool glyphs, floatie controls, tab geometry, pin and arrow icons, section markings and selection states.
+- **Alternative MoreTabs logos.** The installed light and dark treatments are each the theme's `icon.png` beside the original **MoreTabs** lettering colored by the corresponding ink. The app owns the letter shapes and composes the logo at up to 18 logical pixels high. Use a dark ink for `wordmarkOnLight` and a light ink for `wordmarkOnDark`. Aim for at least **4.5:1** on actual header fills. The checker uses `#F2F2F2` and `#242424` as repeatable authoring samples. At runtime MoreTabs considers the actual surface and can fall back to black or white. Inspect **both** logo treatments. Keep the emblem separate from lettering and keep both out of the scene images.
+- **Pattern.** Select a non-`None` pattern identifier. Within this theme it loads the custom silhouette. MoreTabs repeats it at a nominal 20 logical pixel pitch and supplies a contrast-aware shade. Slot choice affects the arrangement of the stamps. Preview it tiled, clipped at a rounded group edge, and behind a page title. The suite pattern starts still. **Loop pattern** moves it. Individual bookmarked pages and their tabs share their own pattern choices.
+- **Effect.** Select a non-`None` effect identifier. Within this theme that slot plays the custom sheet. The suite applies its pattern and effect to Tools, Pinned, notebook groups, collapsed lists and notebook bookmark headings. The strip panorama has its own setting. A matching `imageEffect` plays the packaged animation there, another named slot plays the corresponding built-in effect, and `None` starts the panorama still. The effect menu retains the slot's built-in label. Format 1 provides one custom motif and one custom animation per pack.
+- **Playback.** Author the frames as a continuous horizontal tile. Test side-by-side repeats, vertical repeats in a tall bookmark menu, and the eighth-to-first transition. Leave most of the scene, lettering and controls visible. The eight cells share a nominal 3.84-second loop. Reduced motion holds frame one. High contrast suppresses decorative scenery and uses system lettering colors.
 
-| Attribute | Accepted identifiers |
+| Case-sensitive XML attribute | Valid choices for a newly authored pack |
 | --- | --- |
-| `pattern` | `None`, `PolkaDots`, `PawPrints`, `DiagonalLines`, `Pinstripes`, `Crosshatch`, `Checks`, `Diamonds`, `Waves`, `Chevrons`, `Stars`, `MapleLeaves` |
-| `effect`, `imageEffect` | `None`, `Flames`, `Snowfall`, `FallingLeaves`, `LavaLamp`, `RoboCopVisor`, `InkRipple`, `ShootingStars`, `SpeedTrails`, `DriftingPetals` |
+| `pattern` | `PolkaDots`, `PawPrints`, `DiagonalLines`, `Pinstripes`, `Crosshatch`, `Checks`, `Diamonds`, `Waves`, `Chevrons`, `Stars`, `MapleLeaves` |
+| `effect` | `Flames`, `Snowfall`, `FallingLeaves`, `LavaLamp`, `RoboCopVisor`, `InkRipple`, `ShootingStars`, `SpeedTrails`, `DriftingPetals` |
+| `imageEffect` | Any `effect` identifier above, or `None` |
 
-## Compose and preview the panoramas
+## Visual acceptance at display size
 
-Generate or outpaint a scene wide enough for the strip. If the generator limits the canvas ratio, generate left, middle and right views at the same camera height, lighting, perspective and scale. Align overlapping landmarks, blend the joins, then crop a horizontal band. Resize equally on both axes so circles stay round. The menu and the strip have different proportions and can use different compositions of the same setting.
+1. **Menu header.** Preview the shallow, rounded, bookmark-width pill with the logo on the left and a same-height translucent tool pill on the right. The scene is center-cropped in its own space and fades in beside the logo. Preserve recognizable detail between the logo and the tools, including when more tools are moved into the menu. Check both logo treatments and the small emblem on light and dark backgrounds.
+2. **Tab strip.** Generate or outpaint to the target aspect ratio. If the image tool has a narrow canvas, compose overlapping views with consistent scale, lighting and camera height, blend the joins, then crop to a wide horizontal band. Always scale both axes equally. Inspect the subject at 40–60 px high, in a narrow right-anchored crop, and with groups covering the left three quarters. Check the top and bottom dock shapes. The app applies the fade, follows the last group's rounded edge and leaves the scene faintly visible in gaps. Supply clean, full-color art without painted fades, controls, logos or corners.
+3. **Decorations.** Tile the motif over light and dark group fills. Play the eight effect frames over the actual strip and over a representative group with text. Check for a visible yet unobtrusive change, clean wraparound, a usable static frame, and a recognizable fallback at thumbnail size. An archive check cannot judge recognizability, theme relevance, visual seams or horizontal distortion. Rework any asset that fails this review.
 
-MoreTabs draws the strip art across the ribbon insets and applies its own fade along the trailing group. Deliver full-color artwork without a baked-in fade, text, UI chrome or pre-rounded corners. Preview the panorama at 40–60 px high with much of the left side covered. Test a narrow window, a full-width window, both Office color schemes, and the static first frame. Windows high contrast omits decorative scenery and reduced-motion settings keep effects stationary.
+## Build, check and deliver
 
-## Package and install
+Use [themepack.py](themepack.py) with Python 3 and Pillow. Run these commands from the directory containing the script. Replace `my-assets` with the directory containing the seven source files.
 
-This Python example uses only the standard library. Run it from the folder containing the finished files. It creates the archive one directory above that folder.
-
-```python
-from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
-from xml.etree import ElementTree
-
-required = ["theme.xml", "icon.png", "fallback.png", "menu.jpg", "strip.jpg"]
-optional = [name for name in ("pattern.png", "effect.png") if Path(name).is_file()]
-theme_id = ElementTree.parse("theme.xml").getroot().attrib["id"]
-output = Path("..") / (theme_id + ".moretabstheme")
-with ZipFile(output, "w", compression=ZIP_DEFLATED) as package:
-    for name in required + optional:
-        package.write(name, arcname=name)
-with ZipFile(output) as package:
-    assert package.testzip() is None
-    assert set(package.namelist()) == set(required + optional)
-print(output.resolve())
+```shell
+python -m pip install Pillow
+python themepack.py build my-assets
+python themepack.py check examples/summer-postcard.moretabstheme
 ```
 
-Choose **Settings → Appearance → Install theme...** and select the file. MoreTabs validates the package, installs it for the current Windows user, and selects it. To try the group decorations, turn on **Apply whole theme suite**. Right-click the exposed panorama and choose **Effects** to try its animation. The installed theme remains in Appearance alongside the built-in themes after restarting MoreTabs.
+`build` validates the completed archive before writing `<id>.moretabstheme` beside the source directory. To check an existing download, pass its path to `check`. Validation failures give a reason and a nonzero exit status. Correct the source and rebuild. When only this guide is available, perform equivalent checks against the **reopened final archive**: verify all seven root names and ZIP integrity, validate every manifest field and its artwork binding, fully decode each image, check dimensions and both inks, confirm visible emblem and motif silhouettes, and compare the sprite cells after transparency is applied. A flat scene, invisible motif, or sheet with no visible motion fails.
+
+Return the **downloadable validated archive**, its display name and a one-sentence installation instruction. If a generator cannot produce or verify a file, it must report that limitation. A prompt, preview, XML listing or suggested filename is an intermediate result.
+
+To try a finished pack in MoreTabs, select it under **Settings → Appearance → Install theme...**. It becomes active and remains selectable after restart. Enable **Apply whole theme suite** to see group decorations. Right-click the exposed strip image and choose **Effects** to try its animation.
