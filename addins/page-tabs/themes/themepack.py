@@ -1,0 +1,164 @@
+"""Build or audit a complete MoreTabs format 1 pack. Requires Python 3 and Pillow."""
+
+import argparse
+from io import BytesIO
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unicodedata
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import error as DeflateError
+
+from PIL import Image
+
+
+FILES = ("theme.xml", "icon.png", "fallback.png", "menu.jpg", "strip.jpg", "pattern.png", "effect.png")
+MIB = 1024 * 1024
+BUILTINS = set("notebookcolors fall robocop alf christmas racecar summer spring dreamtheater zappa marillion".split())
+PATTERNS = set("PolkaDots PawPrints DiagonalLines Pinstripes Crosshatch Checks Diamonds Waves Chevrons Stars MapleLeaves".split())
+EFFECTS = set("Flames Snowfall FallingLeaves LavaLamp RoboCopVisor InkRipple ShootingStars SpeedTrails DriftingPetals".split())
+# (minimum width, maximum width, minimum height, maximum height, minimum width/height)
+SIZES = {
+    "icon.png": (12, 128, 12, 128, 1),
+    "fallback.png": (32, 1024, 8, 256, 2),
+    "menu.jpg": (1024, 8192, 64, 1024, 5),
+    "strip.jpg": (4096, 12288, 96, 256, 40),
+    "pattern.png": (16, 16, 16, 16, 1),
+    "effect.png": (896, 896, 40, 40, 1),
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+class ThemeXML(ET.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise ValueError("theme.xml: DTDs are unsupported")
+
+
+def luminance(color):
+    channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+
+def manifest(data):
+    root = ET.fromstring(data.decode("utf-8-sig"), parser=ET.XMLParser(target=ThemeXML()))
+    require(root.tag == "moreTabsTheme" and root.get("format") == "1", "theme.xml: expected moreTabsTheme format 1")
+    require(set(root.attrib) == {"format", "name", "id"}, "theme.xml: expected only format, name and id on moreTabsTheme")
+    theme_id = root.get("id", "")
+    require(re.fullmatch(r"[a-z][a-z0-9-]{0,47}", theme_id) and theme_id not in BUILTINS,
+            "theme.xml: missing, invalid or reserved theme ID")
+    require(not re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", theme_id),
+            "theme.xml: choose an ID usable as a Windows filename")
+    title = root.get("name", "").strip()
+    require(0 < len(title.encode("utf-16-le")) <= 128 and not any(unicodedata.category(c) == "Cc" for c in title),
+            "theme.xml: provide a printable display name of up to 64 UTF-16 code units")
+    require(sorted(e.tag for e in root) == ["palette", "suite"], "theme.xml: supply one palette and one suite")
+    palette = root.find("palette")
+    require(set(palette.attrib) == {"light", "dark", "wordmarkOnLight", "wordmarkOnDark"} and len(palette) == 0,
+            "theme.xml: expected only light, dark, wordmarkOnLight and wordmarkOnDark on palette")
+    for key in ("light", "dark", "wordmarkOnLight", "wordmarkOnDark"):
+        inks = palette.get(key, "").split() if key in ("light", "dark") else [palette.get(key, "")]
+        count = 6 if key in ("light", "dark") else 1
+        require(len(inks) == count and all(re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in inks),
+                f"theme.xml: {key} needs {count} #RRGGBB color(s)")
+    for key, surface in (("wordmarkOnLight", "#F2F2F2"), ("wordmarkOnDark", "#242424")):
+        a, b = sorted((luminance(palette.get(key)), luminance(surface)))
+        require((b + 0.05) / (a + 0.05) >= 4.5, f"theme.xml: {key} needs 4.5:1 contrast on {surface}")
+    suite = root.find("suite")
+    require(set(suite.attrib) == {"pattern", "effect", "imageEffect"} and len(suite) == 0,
+            "theme.xml: expected only pattern, effect and imageEffect on suite")
+    require(suite.get("pattern") in PATTERNS, "theme.xml: select a named pattern slot for pattern.png")
+    require(suite.get("effect") in EFFECTS, "theme.xml: select a named effect slot for effect.png")
+    require(suite.get("imageEffect") in EFFECTS | {"None"}, "theme.xml: invalid or missing imageEffect")
+    return theme_id, title
+
+
+def check_art(name, data):
+    with Image.open(BytesIO(data)) as image:
+        expected = "PNG" if name.endswith(".png") else "JPEG"
+        require(image.format == expected and getattr(image, "n_frames", 1) == 1, f"{name}: expected a single-frame {expected}")
+        w, h = image.size
+        lo_w, hi_w, lo_h, hi_h, ratio = SIZES[name]
+        require(lo_w <= w <= hi_w and lo_h <= h <= hi_h and w >= ratio * h
+                and (name != "icon.png" or w == h), f"{name}: invalid geometry {w} x {h}")
+        image.verify()
+    with Image.open(BytesIO(data)) as image:
+        rgba = image.convert("RGBA")  # Force a full decode after verifying the header and dimensions.
+    alpha = rgba.getchannel("A")
+    lo, hi = alpha.getextrema()
+    require(hi > 0 and rgba.convert("RGBa").getcolors(1) is None, f"{name}: blank or single-color artwork")
+    if name in ("icon.png", "pattern.png"):
+        require(lo < 128 <= hi, f"{name}: needs both a visible silhouette and background space")
+    if name == "effect.png":
+        visible_frames = set()
+        for x in range(0, 896, 112):
+            cell = rgba.crop((x, 0, x + 112, 40))
+            require(cell.getchannel("A").getextrema()[0] < 255, f"{name}: opaque overlay in frame {1 + x // 112}")
+            if x == 0:
+                require(cell.getchannel("A").getbbox(), f"{name}: the reduced-motion first frame is empty")
+            visible_frames.add(cell.convert("RGBa").tobytes())  # Ignore RGB changes in invisible pixels.
+        require(len(visible_frames) > 1, f"{name}: the eight frames show no visible change")
+
+
+def audit(path):
+    require(path.suffix == ".moretabstheme", "use the .moretabstheme extension")
+    require(path.stat().st_size <= 16 * MIB, "archive exceeds 16 MiB")
+    with ZipFile(path) as archive:
+        names = archive.namelist()
+        missing = sorted(set(FILES) - set(names))
+        require(not missing, "missing required file(s): " + ", ".join(missing))
+        require(sorted(names) == sorted(FILES), "extra, duplicate or nested ZIP entries")
+        total = 0
+        for info in archive.infolist():
+            total += info.file_size
+            require(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and not info.flag_bits & 1,
+                    f"{info.filename}: expected an unencrypted stored or deflated entry")
+            limit = 16384 if info.filename == "theme.xml" else 16 * MIB
+            require(0 < info.file_size <= limit and total <= 24 * MIB, f"{info.filename}: invalid expanded size")
+        identity = manifest(archive.read("theme.xml"))
+        for name in FILES[1:]:
+            try:
+                check_art(name, archive.read(name))
+            except (OSError, Image.DecompressionBombError) as error:
+                raise ValueError(f"{name}: {error}") from error
+    return identity
+
+
+def build(folder):
+    folder = folder.resolve()
+    for name in FILES:
+        source = folder / name
+        limit = 16384 if name == "theme.xml" else 16 * MIB
+        require(source.is_file() and 0 < source.stat().st_size <= limit, f"missing, empty or oversized source: {name}")
+    require(sum((folder / n).stat().st_size for n in FILES) <= 24 * MIB, "sources exceed 24 MiB")
+    with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
+        candidate = Path(temp) / "candidate.moretabstheme"
+        with ZipFile(candidate, "w", ZIP_DEFLATED) as archive:
+            for name in FILES:
+                archive.write(folder / name, name)
+        theme_id, title = audit(candidate)
+        output = folder.parent / (theme_id + ".moretabstheme")
+        candidate.replace(output)
+    return output, title
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("build", "check"))
+    parser.add_argument("path", type=Path, help="asset folder for build, finished .moretabstheme for check")
+    args = parser.parse_args()
+    try:
+        if args.action == "build":
+            path, title = build(args.path)
+        else:
+            path = args.path
+            _, title = audit(path)
+        print(f"PASS  {title}  {path}")
+    except (OSError, ValueError, BadZipFile, DeflateError, EOFError, SyntaxError) as error:
+        sys.exit(f"FAIL  {error}")
