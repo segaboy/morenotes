@@ -26,6 +26,18 @@ internal static class SpecialGroupTests
         label.ContextMenuStrip.Close();
     }
 
+    private static void CheckToolsStripe(PageStrip strip, Color expected)
+    {
+        var bounds = strip.MenuTabBounds;
+        using (var row = new Bitmap(strip.Width, strip.Height))
+        {
+            strip.DrawToBitmap(row, strip.ClientRectangle);
+            int y = strip.AtBottom ? bounds.Bottom - 1 : bounds.Top;
+            Check(Enumerable.Range(bounds.Left, bounds.Width).All(x => row.GetPixel(x, y).ToArgb() == expected.ToArgb()),
+                "The shared Tools stripe must repaint in the selected group color across every command.");
+        }
+    }
+
     internal static void CheckSavedStyles()
     {
         string path = Path.Combine(Path.GetTempPath(), "MoreTabs-group-styles-" + Guid.NewGuid().ToString("N") + ".xml");
@@ -127,8 +139,12 @@ internal static class SpecialGroupTests
                 strip.ApplyAppearance(chrome);
                 Check(tools.GroupFill == custom && tools.ForeColor == Color.White, "A custom Tools color or readable caption was lost.");
                 PrototypeTests.RightClickMenuItem(strip.Items.OfType<BookmarkButton>().Single());
+                Check(!tools.ContextMenuStrip.Visible, "The MoreTabs launcher exposed group settings.");
+                PrototypeTests.OpenGroupEffects(tools);
                 Check(tools.ContextMenuStrip.Visible && tools.ContextMenuStrip.SourceControl == tools &&
-                    Command(tools.ContextMenuStrip.Items, "Group color").Enabled, "Tools commands should open the Tools group's menu.");
+                    Command(tools.ContextMenuStrip.Items, "Group color").Enabled &&
+                    !tools.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Any(i => i.Text == "Move to MoreTabs menu"),
+                    "Right-clicking the Tools group must offer its group settings.");
                 tools.ContextMenuStrip.Close();
                 PrototypeTests.CheckGroupMenuTargets(strip, strip.Items.OfType<PageTabButton>().First(t => t.Group == pinned));
                 PickColor(pinned, "Default", "Teal");
@@ -165,7 +181,11 @@ internal static class SpecialGroupTests
                 Check(tools.GroupFill == custom && pinned.GroupFill.ToArgb() == Color.Teal.ToArgb(),
                     "Leaving high contrast failed to restore the user's colors.");
                 PrototypeTests.Option(strip, "Appearance", "RoboCop").PerformClick();
-                PickColor(tools, "Custom color...", "Default");
+                CheckToolsStripe(strip, custom);
+                PickColor(tools, "Custom color...", "Orange");
+                CheckToolsStripe(strip, Color.Orange);
+                PickColor(tools, "Orange", "Default");
+                CheckToolsStripe(strip, ((TabRenderer)strip.Renderer).ToolsBand);
                 Check(tools.GroupFill == ((TabRenderer)strip.Renderer).ToolsBand && pinned.GroupFill.ToArgb() == Color.Teal.ToArgb(),
                     "Restoring Tools must follow the current theme and preserve the Pinned color.");
                 PickColor(pinned, "Teal", "Default");

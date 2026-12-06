@@ -56,13 +56,13 @@ internal static class FloatiePaperExport
         }
     }
 
-    private static string Header(Dictionary<string, string> headers, string key)
+    internal static string Header(Dictionary<string, string> headers, string key)
     {
         string value;
         return headers.TryGetValue(key, out value) ? value : "";
     }
 
-    private static Dictionary<string, string> Headers(string part, ref int offset)
+    internal static Dictionary<string, string> Headers(string part, ref int offset)
     {
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string key = null;
@@ -125,8 +125,14 @@ internal static class FloatiePaperExport
     {
         if (!type.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase) ||
             Header(headers, "Content-Disposition").StartsWith("attachment", StringComparison.OrdinalIgnoreCase)) return Color.Empty;
-        string text = archive.Substring(offset, end - offset);
-        byte[] bytes;
+        var bytes = DecodePart(archive.Substring(offset, end - offset), headers);
+        using (var decoded = new StreamReader(new MemoryStream(bytes), String.IsNullOrEmpty(type.CharSet) ?
+            Latin1 : Encoding.GetEncoding(type.CharSet), true))
+            return BodyPaper(decoded.ReadToEnd());
+    }
+
+    internal static byte[] DecodePart(string text, Dictionary<string, string> headers)
+    {
         switch (Header(headers, "Content-Transfer-Encoding").ToLowerInvariant())
         {
             case "quoted-printable":
@@ -147,21 +153,15 @@ internal static class FloatiePaperExport
                         }
                         buffer.WriteByte((byte)text[i]);
                     }
-                    bytes = buffer.ToArray();
+                    return buffer.ToArray();
                 }
-                break;
             case "base64":
                 string encoded = String.Concat(text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
-                bytes = Convert.FromBase64String(encoded.Substring(0, encoded.Length - encoded.Length % 4));
-                break;
+                return Convert.FromBase64String(encoded.Substring(0, encoded.Length - encoded.Length % 4));
             case "": case "7bit": case "8bit": case "binary":
-                bytes = Latin1.GetBytes(text);
-                break;
-            default: return Color.Empty;
+                return Latin1.GetBytes(text);
+            default: throw new FormatException("Unknown archive transfer encoding.");
         }
-        using (var decoded = new StreamReader(new MemoryStream(bytes), String.IsNullOrEmpty(type.CharSet) ?
-            Latin1 : Encoding.GetEncoding(type.CharSet), true))
-            return BodyPaper(decoded.ReadToEnd());
     }
 
     // Office exports HTML with unquoted attributes and conditional comments. Reading tokens

@@ -3,19 +3,25 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor, InkRipple, ShootingStars, SpeedTrails }
+internal enum GroupEffect { None, Flames, Snowfall, FallingLeaves, LavaLamp, RoboCopVisor, InkRipple, ShootingStars, SpeedTrails, DriftingPetals }
 
 // Groups using the same effect share its tiles. The strip and caption backgrounds
 // sample the same coordinates so the artwork continues across the two windows.
 internal sealed class GroupAnimation : IDisposable
 {
     internal const int FrameCount = 48;
-    internal readonly GroupEffect Kind;
+    internal readonly ArtChoice<GroupEffect> Kind;
     internal int Frame;
+    private Bitmap sheet;
     private readonly TextureBrush[] frames = new TextureBrush[FrameCount];
     private int tileHeight, tileWidth;
 
-    internal GroupAnimation(GroupEffect kind) { Kind = kind; }
+    internal GroupAnimation(ArtChoice<GroupEffect> kind)
+    {
+        Kind = kind;
+        sheet = kind.Provider == null ? null : kind.Provider.Artwork.EffectSheet;
+    }
+    internal int VisibleFrame { get { return sheet == null ? Frame : Frame * 8 / FrameCount; } }
 
     internal static string DisplayName(GroupEffect kind)
     {
@@ -24,6 +30,7 @@ internal sealed class GroupAnimation : IDisposable
         if (kind == GroupEffect.RoboCopVisor) return "RoboCop Visor";
         if (kind == GroupEffect.InkRipple) return "Ink Ripple";
         if (kind == GroupEffect.ShootingStars) return "Shooting Stars";
+        if (kind == GroupEffect.DriftingPetals) return "Drifting Petals";
         if (kind == GroupEffect.SpeedTrails) return "Speed Trails";
         return kind.ToString();
     }
@@ -31,7 +38,7 @@ internal sealed class GroupAnimation : IDisposable
     internal void Paint(Graphics g, Rectangle area, Point origin, int height, uint dpi, bool menuViewport = false)
     {
         if (area.Width <= 0 || area.Height <= 0 || height <= 0) return;
-        int logicalWidth = Kind == GroupEffect.Flames ? 112 : GroupEffectArt.Width;
+        int logicalWidth = sheet != null || Kind == GroupEffect.Flames ? 112 : GroupEffectArt.Width;
         int width = HostChrome.Px(logicalWidth, dpi);
         // A notebook menu can span hundreds of rows. Anchor a field of native-sized
         // tiles to the whole group, so the shapes keep their proportions as it grows.
@@ -63,7 +70,12 @@ internal sealed class GroupAnimation : IDisposable
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.ScaleTransform(width / (float)logicalWidth, height / (float)GroupEffectArt.Height);
                 double progress = Frame / (double)FrameCount;
-                if (Kind == GroupEffect.Flames)
+                if (sheet != null)
+                {
+                    int cell = Frame * 8 / FrameCount;
+                    g.DrawImage(sheet, new Rectangle(0, 0, 112, 40), new Rectangle(cell * 112, 0, 112, 40), GraphicsUnit.Pixel);
+                }
+                else if (Kind == GroupEffect.Flames)
                 {
                     double phase = progress * 2 * Math.PI;
                     DrawLayer(g, phase, 0, 33, Color.FromArgb(52, 238, 83, 23));
@@ -75,8 +87,8 @@ internal sealed class GroupAnimation : IDisposable
                 else if (Kind == GroupEffect.InkRipple) GroupEffectArt.DrawInk(g, progress);
                 else if (Kind == GroupEffect.ShootingStars) GroupEffectArt.DrawStars(g, progress);
                 else if (Kind == GroupEffect.SpeedTrails) GroupEffectArt.DrawSpeedTrails(g, progress);
-                else if (Kind == GroupEffect.Snowfall || Kind == GroupEffect.FallingLeaves)
-                    GroupEffectArt.DrawFalling(g, progress, Kind == GroupEffect.FallingLeaves);
+                else if (Kind == GroupEffect.Snowfall || Kind == GroupEffect.FallingLeaves || Kind == GroupEffect.DriftingPetals)
+                    GroupEffectArt.DrawFalling(g, progress, Kind.Slot);
             }
             return new TextureBrush(bitmap, WrapMode.Tile);
         }

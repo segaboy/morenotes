@@ -1,4 +1,4 @@
-"""Build or audit a complete MoreTabs format 1 pack. Requires Python 3 and Pillow."""
+"""Build or audit a complete MoreTabs format 2 pack. Requires Python 3 and Pillow."""
 
 import argparse
 from io import BytesIO
@@ -14,9 +14,9 @@ from zlib import error as DeflateError
 from PIL import Image
 
 
-FILES = ("theme.xml", "icon.png", "fallback.png", "menu.jpg", "strip.jpg", "pattern.png", "effect.png")
+FILES = ("theme.xml", "icon.png", "fallback.png", "menu.jpg", "strip.jpg", "pattern.png", "effect.png", "start.jpg", "guides.png")
 MIB = 1024 * 1024
-BUILTINS = set("notebookcolors fall robocop alf christmas racecar summer spring dreamtheater zappa marillion".split())
+BUILTINS = set("notebookcolors fall winter spring summer christmas".split())
 PATTERNS = set("PolkaDots PawPrints DiagonalLines Pinstripes Crosshatch Checks Diamonds Waves Chevrons Stars MapleLeaves".split())
 EFFECTS = set("Flames Snowfall FallingLeaves LavaLamp RoboCopVisor InkRipple ShootingStars SpeedTrails DriftingPetals".split())
 # (minimum width, maximum width, minimum height, maximum height, minimum width/height)
@@ -25,6 +25,8 @@ SIZES = {
     "fallback.png": (32, 1024, 8, 256, 2),
     "menu.jpg": (1024, 8192, 64, 1024, 5),
     "strip.jpg": (4096, 12288, 96, 256, 40),
+    "start.jpg": (480, 2560, 300, 1600, 1.25),
+    "guides.png": (96, 96, 32, 32, 3),
     "pattern.png": (16, 16, 16, 16, 1),
     "effect.png": (896, 896, 40, 40, 1),
 }
@@ -48,7 +50,7 @@ def luminance(color):
 
 def manifest(data):
     root = ET.fromstring(data.decode("utf-8-sig"), parser=ET.XMLParser(target=ThemeXML()))
-    require(root.tag == "moreTabsTheme" and root.get("format") == "1", "theme.xml: expected moreTabsTheme format 1")
+    require(root.tag == "moreTabsTheme" and root.get("format") == "2", "theme.xml: expected moreTabsTheme format 2")
     require(set(root.attrib) == {"format", "name", "id"}, "theme.xml: expected only format, name and id on moreTabsTheme")
     theme_id = root.get("id", "")
     require(re.fullmatch(r"[a-z][a-z0-9-]{0,47}", theme_id) and theme_id not in BUILTINS,
@@ -86,7 +88,7 @@ def check_art(name, data):
         w, h = image.size
         lo_w, hi_w, lo_h, hi_h, ratio = SIZES[name]
         require(lo_w <= w <= hi_w and lo_h <= h <= hi_h and w >= ratio * h
-                and (name != "icon.png" or w == h), f"{name}: invalid geometry {w} x {h}")
+                and (name != "icon.png" or w == h) and (name != "start.jpg" or 5*w <= 12*h), f"{name}: invalid geometry {w} x {h}")
         image.verify()
     with Image.open(BytesIO(data)) as image:
         rgba = image.convert("RGBA")  # Force a full decode after verifying the header and dimensions.
@@ -95,6 +97,13 @@ def check_art(name, data):
     require(hi > 0 and rgba.convert("RGBa").getcolors(1) is None, f"{name}: blank or single-color artwork")
     if name in ("icon.png", "pattern.png"):
         require(lo < 128 <= hi, f"{name}: needs both a visible silhouette and background space")
+    if name == "guides.png":
+        for i, role in enumerate(("arrowhead", "page", "bookmark")):
+            cell = alpha.crop((i * 32, 0, (i + 1) * 32, 32))
+            low, high = cell.getextrema()
+            require(low < 128 <= high, f"guides.png: {role} needs ink and transparent space")
+            if i == 0:
+                require(cell.crop((13, 0, 19, 3)).getextrema()[1] >= 128, "guides.png: place the arrow tip at the top center")
     if name == "effect.png":
         visible_frames = set()
         for x in range(0, 896, 112):

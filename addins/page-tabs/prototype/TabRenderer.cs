@@ -8,12 +8,27 @@ using System.Windows.Forms;
 internal class StripMenuButton : ToolStripDropDownButton
 {
     internal int TabWidth;
+    private Rectangle? commandAnchor;
+    internal void ShowFrom(Rectangle anchor)
+    {
+        commandAnchor = anchor;
+        try { ShowDropDown(); }
+        finally { commandAnchor = null; }
+    }
+    protected override Point DropDownLocation
+    {
+        get { return commandAnchor.HasValue ? MenuLocation(commandAnchor.Value, Owner is PageStrip && ((PageStrip)Owner).AtBottom) : base.DropDownLocation; }
+    }
     internal void AlignOpenMenu() { DropDown.Location = DropDownLocation; }
 
     protected Point MenuLocation(Rectangle anchor, bool openAbove)
     {
         var work = Screen.FromPoint(anchor.Location).WorkingArea;
         var size = DropDown.GetPreferredSize(Size.Empty);
+        return MenuLocation(anchor, openAbove, size, work);
+    }
+    internal static Point MenuLocation(Rectangle anchor, bool openAbove, Size size, Rectangle work)
+    {
         int below = work.Bottom - anchor.Bottom, above = anchor.Top - work.Top;
         bool up = openAbove ? above >= size.Height || above >= below : below < size.Height && above > below;
         return new Point(Math.Max(work.Left, Math.Min(anchor.Left, work.Right - size.Width)),
@@ -32,8 +47,8 @@ internal sealed class BookmarkButton : AnchoredPicker
     protected override ToolStripDropDown CreateDefaultDropDown() { return new PageActionMenu { OwnerItem = this }; }
     internal BookmarkButton()
     {
-        Name = "Bookmarks";
-        AccessibleName = ToolTipText = "Bookmarks";
+        Name = WorkingSet.MoreTabsToolId;
+        AccessibleName = ToolTipText = "MoreTabs";
         AutoToolTip = false;
         ShowDropDownArrow = false;
         DisplayStyle = ToolStripItemDisplayStyle.None;
@@ -135,15 +150,53 @@ internal sealed class GroupListButton : StripMenuButton
     }
 }
 
-internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, NewTab, GroupList, Floatie }
-internal enum GroupGlyph { Collapse, Expand, Separate }
+// The arrow is a separate tab stop and mouse target beside the leading page.
+internal sealed class GroupCollapseButton : ToolStripButton
+{
+    internal PageTabButton Front { get; private set; }
+    internal PageTabButton Preview { get; private set; }
+    internal void SetPages(PageTabButton front, PageTabButton preview)
+    {
+        if (front == Front && preview == Preview) return;
+        if (Front != null && !Front.IsDisposed) Front.Invalidate();
+        Front = front;
+        Preview = preview;
+        InvalidatePreview();
+    }
+    internal void InvalidatePreview()
+    {
+        Invalidate();
+        if (Front != null) Front.Invalidate();
+    }
+    public override Size GetPreferredSize(Size constrainingSize)
+    {
+        var size = base.GetPreferredSize(constrainingSize);
+        size.Width = TabRenderer.DisclosureWidth(Preview == null ? 96u : Preview.Dpi);
+        return size;
+    }
+    internal GroupCollapseButton(NotebookTabLabel group)
+    {
+        Tag = group;
+        Overflow = ToolStripItemOverflow.Never;
+        DisplayStyle = ToolStripItemDisplayStyle.None;
+    }
+}
+
+internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, GroupList, Floatie, Bookmarks, Dock, Killswitch,
+#if MORETABS_DEVELOPMENT
+    ExitPrototype
+#endif
+}
+internal enum GroupGlyph { Collapse, Expand, Separate, Close, Pin, Pinned }
 
 internal sealed class ToolButton : ToolStripButton
 {
     internal int TabWidth;
     internal readonly ToolIcon Icon;
-    internal ToolButton(string name, ToolIcon icon) : base(name)
+    internal readonly bool NeedsPages;
+    internal ToolButton(string name, ToolIcon icon, bool needsPages = true) : base(name)
     {
+        NeedsPages = needsPages;
         Name = icon.ToString();
         Icon = icon;
         AccessibleName = ToolTipText = name;
@@ -159,7 +212,7 @@ internal sealed class ToolButton : ToolStripButton
     }
 }
 
-internal enum TabAction { None, Collapse, Expand, Pin, Bookmark, Close }
+internal enum TabAction { None, Collapse, Expand, Pin, Bookmark, Close, DisabledClose }
 
 internal sealed class PageTabButton : ToolStripButton
 {
@@ -187,63 +240,72 @@ internal sealed class PageTabButton : ToolStripButton
     }
     internal DateTime NextColorCheck { get; set; }
     internal uint Dpi = 96;
-    internal int CloseWidth { get { return HostChrome.Px(28, Dpi) + 2 * HostChrome.Px(1, Dpi); } }
+    internal PageTabButton() { CanClose = true; }
+    internal bool CanClose { get; private set; }
+    internal bool ShowsClose { get { return CanClose || Pinned; } }
+    internal int CloseWidth { get { return ShowsClose ? HostChrome.Px(28, Dpi) + 2 * HostChrome.Px(1, Dpi) : 0; } }
     internal int ActionWidth { get { return HostChrome.Px(16, Dpi); } }
-    internal bool ShowCollapseArrow;
     internal bool Bookmarked { get; private set; }
-    internal GroupPattern BookmarkPattern { get; private set; }
+    internal ArtChoice<GroupPattern> BookmarkPattern { get; private set; }
     internal bool BookmarkPatternAnimated { get; private set; }
     internal bool Pinned { get { var tab = Tag as SavedTab; return tab != null && tab.Pinned; } }
     private int FittedActionWidth
     {
-        get { return Math.Min(ActionWidth, Math.Max(0, Width - HostChrome.Px(16, Dpi)) / (ShowCollapseArrow ? 4 : 3)); }
+        get { return Math.Min(ActionWidth, Math.Max(0, Width - HostChrome.Px(16, Dpi)) / 3); }
     }
     internal Rectangle CloseBounds
     {
         get
         {
-            int width = Width < HostChrome.Px(ShowCollapseArrow ? 110 : 90, Dpi) ? FittedActionWidth : CloseWidth;
+            if (!ShowsClose) return Rectangle.Empty;
+            int width = Width < HostChrome.Px(90, Dpi) ? FittedActionWidth : CloseWidth;
             return Rectangle.FromLTRB(Math.Max(0, Width - width), 0, Width, Height);
         }
     }
-    internal Rectangle CollapseBounds
-    {
-        get { return ShowCollapseArrow ? new Rectangle(0, 0, Math.Min(HostChrome.Px(20, Dpi), FittedActionWidth + HostChrome.Px(4, Dpi)), Height) : Rectangle.Empty; }
-    }
-    internal Rectangle PinBounds { get { return new Rectangle(CollapseBounds.Right, 0, FittedActionWidth, Height); } }
+    internal Rectangle PinBounds { get { return new Rectangle(0, 0, FittedActionWidth, Height); } }
     internal Rectangle BookmarkBounds { get { return new Rectangle(PinBounds.Right, 0, FittedActionWidth, Height); } }
     internal TabAction HoverAction { get; private set; }
-    internal void SetPage(SavedTab tab, bool bookmarked, GroupPattern pattern, bool animatePattern)
+    internal void SetPage(SavedTab tab, bool bookmarked, ArtChoice<GroupPattern> pattern, bool animatePattern, bool canClose = true)
     {
         bool patternChanged = BookmarkPattern != pattern || BookmarkPatternAnimated != animatePattern;
-        bool changed = Pinned != tab.Pinned || Bookmarked != bookmarked || patternChanged;
+        bool changed = Pinned != tab.Pinned || Bookmarked != bookmarked || patternChanged || CanClose != canClose;
         Tag = tab;
+        CanClose = canClose;
+        if (!CanClose && HoverAction == TabAction.Close) HoverAction = TabAction.None;
         Bookmarked = bookmarked;
         BookmarkPattern = pattern;
         BookmarkPatternAnimated = animatePattern && pattern != GroupPattern.None;
         DescribeActions();
         UpdateTip();
         if (changed) Invalidate();
-        if (patternChanged && Group != null && Group.ListButton != null) Group.ListButton.InvalidateStack();
+        if (patternChanged) InvalidateGroupPreview();
+    }
+    internal void InvalidateGroupPreview()
+    {
+        if (Group == null) return;
+        var collapse = Group.CollapseButton;
+        if (collapse != null && collapse.Preview == this) collapse.InvalidatePreview();
+        var list = Group.ListButton;
+        if (list != null && Array.IndexOf(list.Previews, this) >= 0) list.InvalidateStack();
     }
     internal void DescribeActions()
     {
         AccessibleDescription = (Checked ? "Active page tab. " : "Page tab. ") + (Pinned ? "Pinned. " : "") + (Bookmarked ? "Bookmarked. " : "") +
-            "Ctrl+P toggles pin, Ctrl+D toggles bookmark, Delete closes.";
+            "Ctrl+P toggles pin, Ctrl+D toggles bookmark. " + (CanClose ? "Delete closes the tab. " : "Last open tab. ") +
+            "Right-click or press Shift+F10 to browse pages in this section.";
     }
     internal TabAction ActionAt(Point p)
     {
-        if (CollapseBounds.Contains(p)) return TabAction.Collapse;
         if (PinBounds.Contains(p)) return TabAction.Pin;
         if (BookmarkBounds.Contains(p)) return TabAction.Bookmark;
-        return CloseBounds.Contains(p) ? TabAction.Close : TabAction.None;
+        if (CloseBounds.Contains(p)) return CanClose ? TabAction.Close : TabAction.DisabledClose;
+        return TabAction.None;
     }
     private void UpdateTip()
     {
         if (HoverAction == TabAction.Pin) ToolTipText = Pinned ? "Unpin tab" : "Pin tab";
         else if (HoverAction == TabAction.Bookmark) ToolTipText = Bookmarked ? "Remove bookmark" : "Bookmark page";
         else if (HoverAction == TabAction.Close) ToolTipText = "Close tab";
-        else if (HoverAction == TabAction.Collapse) ToolTipText = "Collapse tabs";
         else ToolTipText = AccessibleName;
     }
     protected override void OnMouseMove(MouseEventArgs e)
@@ -266,23 +328,13 @@ internal sealed class PageTabButton : ToolStripButton
     public override Size GetPreferredSize(Size constrainingSize)
     {
         if (Owner is ToolStripDropDown) return base.GetPreferredSize(constrainingSize);
-        return StripSize(constrainingSize);
-    }
-    internal Size StripSize(Size constrainingSize, bool? showCollapseArrow = null)
-    {
         var size = base.GetPreferredSize(constrainingSize);
-        var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
-        // Reserve room for the theme icon before selection so titles do not shift the other tabs.
-        if (palette != null && palette.UsesCustomColors) size.Width += HostChrome.Px(14, Dpi);
-        if (showCollapseArrow ?? ShowCollapseArrow) size.Width += HostChrome.Px(20, Dpi);
         size.Width = Math.Max(HostChrome.Px(70, Dpi), Math.Min(size.Width, HostChrome.Px(184, Dpi) + 2 * ActionWidth));
         size.Width = Math.Max(size.Width, CaptionWidth);
         if (WidthLimit > 0) size.Width = Math.Min(WidthLimit, size.Width);
         return size;
     }
 }
-
-internal enum CaptionIcon { Pin, Close }
 
 // The toolbox shares one painted backing across the strip and caption rows.
 internal sealed class GroupButtonGrid : Panel
@@ -295,13 +347,26 @@ internal sealed class GroupButtonGrid : Panel
         Visible = false;
     }
     internal int GridWidth(uint dpi) { return HostChrome.Px(16, dpi); }
+    internal Rectangle CloseGlyphBounds { get; private set; }
 
-    internal void Place(Rectangle bounds)
+    internal void Place(Rectangle bounds, Rectangle tabContent)
     {
         Bounds = bounds;
         int topHeight = Height / 2;
-        Group.CloseGroup.Bounds = new Rectangle(0, 0, Width, topHeight);
-        Group.Pin.Bounds = new Rectangle(0, topHeight, Width, Height - topHeight);
+        var top = new Rectangle(0, 0, Width, topHeight);
+        var bottom = new Rectangle(0, topHeight, Width, Height - topHeight);
+        bool bottomDock = Group.Parent.Dock == DockStyle.Top;
+        Group.CloseGroup.Bounds = bottomDock ? bottom : top;
+        Group.Pin.Bounds = bottomDock ? top : bottom;
+
+        // The tab row and this grid are sibling windows. Keep the X on the tab
+        // action centerline even when extra floaties make the caption row taller.
+        var glyph = new Rectangle(0, tabContent.Top - bounds.Top - Group.CloseGroup.Top, Width, tabContent.Height);
+        if (CloseGlyphBounds != glyph)
+        {
+            CloseGlyphBounds = glyph;
+            Group.CloseGroup.Invalidate();
+        }
     }
 
     // Extend the outline past the grid's clip so only its outside left corner is rounded.
@@ -311,7 +376,7 @@ internal sealed class GroupButtonGrid : Panel
         var state = graphics.Save();
         graphics.TranslateTransform(-offset.X, -offset.Y);
         var host = Parent as StripHost;
-        if (host != null) host.PaintBackdrop(graphics, ClientRectangle, Left);
+        if (host != null) host.PaintTabBackdrop(graphics, ClientRectangle, Location);
         int radius = TabRenderer.CornerRadius(Group.Dpi);
         bool bottomDock = Group.Parent.Dock == DockStyle.Top;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -335,17 +400,16 @@ internal sealed class GroupButtonGrid : Panel
 
 internal sealed class NotebookCaptionButton : CheckBox
 {
-    private readonly CaptionIcon icon;
+    private readonly GroupGlyph icon;
 
-    internal NotebookCaptionButton(CaptionIcon icon)
+    internal NotebookCaptionButton(GroupGlyph icon)
     {
         this.icon = icon;
         AutoSize = AutoCheck = TabStop = false;
         SetStyle(ControlStyles.Selectable, false);
         SetStyle(ControlStyles.Opaque | ControlStyles.OptimizedDoubleBuffer, true);
-        AccessibleRole = icon == CaptionIcon.Close ? AccessibleRole.PushButton :
-            icon == CaptionIcon.Pin ? AccessibleRole.CheckButton : AccessibleRole.ButtonMenu;
-        if (icon == CaptionIcon.Close) AccessibleDefaultActionDescription = "Close group";
+        AccessibleRole = icon == GroupGlyph.Close ? AccessibleRole.PushButton : AccessibleRole.CheckButton;
+        if (icon == GroupGlyph.Close) AccessibleDefaultActionDescription = "Close group";
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -353,27 +417,15 @@ internal sealed class NotebookCaptionButton : CheckBox
         var grid = (GroupButtonGrid)Parent;
         var g = e.Graphics;
         grid.PaintBacking(g, Location);
-        if (icon == CaptionIcon.Close)
+        var palette = grid.Group.Palette;
+        if (palette != null)
         {
-            if (grid.Group.Palette != null)
-                grid.Group.Palette.PaintCloseGlyph(g, ClientRectangle, ForeColor, grid.BackColor,
-                    ClientRectangle.Contains(PointToClient(Cursor.Position)));
+            bool close = icon == GroupGlyph.Close;
+            palette.PaintGroupGlyph(g, close ? grid.CloseGlyphBounds : ClientRectangle,
+                !close && Checked ? GroupGlyph.Pinned : icon, ForeColor, grid.BackColor,
+                close && ClientRectangle.Contains(PointToClient(Cursor.Position)));
         }
-        else PaintIcon(g, grid.Group.Dpi);
         if (grid.Group.DropFrame != null) grid.Group.DropFrame.Paint(g, new Point(-Left, -Top));
-    }
-
-    private void PaintIcon(Graphics g, uint dpi)
-    {
-        // The 13-unit artwork sits in a 7.5-pixel box at 96 DPI, centered in its full hit target.
-        float scale = (7.5f / 13f) * (dpi / 96f);
-        if (scale <= 0 || Width == 0 || Height == 0) return;
-        var saved = g.Save();
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TranslateTransform((Width - 1) / 2f, (Height - 1) / 2f);
-        g.ScaleTransform(scale, scale);
-        TabRenderer.DrawPin(g, ForeColor, Checked);
-        g.Restore(saved);
     }
 }
 
@@ -385,6 +437,7 @@ internal sealed class NotebookTabLabel : Label
     internal Color[] BandColors, BandInks;
     internal bool Gradient, AngledGradient;
     internal GroupListButton ListButton;
+    internal GroupCollapseButton CollapseButton;
     internal bool DropReady;
     internal GroupDropFrame DropFrame;
     internal string Representative;
@@ -415,7 +468,7 @@ internal sealed class NotebookTabLabel : Label
     internal readonly NotebookCaptionButton CloseGroup, Pin;
     internal int FloatieInset;
     internal readonly GroupButtonGrid Buttons;
-    internal GroupPattern Pattern;
+    internal ArtChoice<GroupPattern> Pattern;
     internal bool PatternAnimated;
     internal int PatternFrame { get { return PatternAnimated && Palette != null ? Palette.PatternFrame : 0; } }
     internal GroupAnimation Animation;
@@ -436,10 +489,10 @@ internal sealed class NotebookTabLabel : Label
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardDoubleClick, false);
         DoubleBuffered = true;
         Pinned = pinned;
-        if (!hasNotebookPin) return;
+        if (!hasNotebookPin && !pinned) return;
         Buttons = new GroupButtonGrid(this);
-        CloseGroup = new NotebookCaptionButton(CaptionIcon.Close);
-        Pin = new NotebookCaptionButton(CaptionIcon.Pin);
+        CloseGroup = new NotebookCaptionButton(GroupGlyph.Close);
+        Pin = new NotebookCaptionButton(GroupGlyph.Pin) { Checked = pinned, Enabled = !pinned };
         Buttons.Controls.Add(CloseGroup);
         Buttons.Controls.Add(Pin);
     }
@@ -549,6 +602,10 @@ internal sealed class NotebookTabLabel : Label
         if (!CanSeparateNotebook || index < 0 || index >= Books.Length) return;
         bool expanded = memberBands != null && memberBands.Length == Books.Length;
         int left = expanded ? memberBands[index].TabLeft + cornerRadius : index == 0 ? Padding.Left : Boundary(index);
+        // The first visible member owns the collapse arrow. Match the collapsed
+        // caption's inset from that item, even if earlier members are in overflow.
+        if (expanded && TextAlign == ContentAlignment.MiddleLeft && Boundary(index) == 0)
+            left = Padding.Left;
         int right = expanded ? memberBands[index].TabRight - cornerRadius :
             index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
         int width = right - left;
@@ -702,18 +759,26 @@ internal sealed class NotebookTabLabel : Label
         using (var right = new SolidBrush(colors[Math.Max(0, previous)]))
             graphics.FillRectangle(right, end, 0, outputWidth + margin - end, 1);
     }
-    protected override void OnPaint(PaintEventArgs e)
+    internal void PaintCaptionBackground(Graphics g, Rectangle clip)
     {
         var host = Parent.Parent as StripHost;
-        if (host != null) host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left + Parent.Left);
-        PaintBand(e.Graphics, Height, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height);
+        if (host != null) host.PaintTabBackdrop(g, clip, new Point(Left + Parent.Left, Top + Parent.Top));
+        PaintBand(g, Height, Parent.Dock == DockStyle.Top ? 0 : Height - EffectBounds.Height);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        PaintCaptionBackground(e.Graphics, e.ClipRectangle);
         var title = new Rectangle(Padding.Left, 0, Math.Max(0, Width - Padding.Horizontal - FloatieInset), Height - Padding.Vertical);
         TextFormatFlags horizontal = TextFormatFlags.Left;
         if (TextAlign == ContentAlignment.MiddleCenter)
             horizontal = TextFormatFlags.HorizontalCenter;
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
         var flags = Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-        if (!CanSeparateNotebook) TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
+        if (!CanSeparateNotebook)
+        {
+            if (FloatieInset == 0 || title.Width >= TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width)
+                TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
+        }
         else for (int i = 0; i < Books.Length; i++)
         {
             Rectangle name, button;
@@ -747,9 +812,20 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     internal readonly Color Surface, Ink, MutedInk, Tab, Active, Hover, ActiveMarker, ToolsBand, PinnedBand;
     private readonly bool contrast;
     private readonly bool dark;
-    private readonly ThemeSprites sprites;
-    internal readonly MoreTabsTheme Theme;
+    internal readonly ThemeSprites Artwork;
+    internal readonly ThemeDefinition Theme;
     internal bool UsesCustomColors { get { return Theme != MoreTabsTheme.NotebookColors; } }
+    private bool suppressDecorations;
+    internal bool SuppressDecorations
+    {
+        get { return suppressDecorations; }
+        set
+        {
+            suppressDecorations = value;
+            if (notebookMenu != null) notebookMenu.SuppressDecorations = value;
+        }
+    }
+    internal Color StartBand { get { return HighContrast ? SystemColors.Highlight : UsesCustomColors ? Artwork.Accent(0, DarkSections) : ActiveMarker; } }
     internal bool HighContrast { get { return contrast; } }
     internal readonly uint Dpi;
     internal readonly bool DarkSections;
@@ -762,13 +838,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             if (notebookMenu == null)
             {
                 int gray = dark ? 40 : 250;
-                notebookMenu = new TabRenderer(Color.FromArgb(gray, gray, gray), Dpi, false, DarkSections, Theme);
+                notebookMenu = new TabRenderer(Color.FromArgb(gray, gray, gray), Dpi, false, DarkSections, Theme) { SuppressDecorations = SuppressDecorations };
             }
             return notebookMenu;
         }
     }
+    // Tools, shelf icons and group commands share the detach glyph's drawing grid.
+    internal static int GlyphSize(uint dpi) { return HostChrome.Px(13, dpi); }
+    internal static int DisclosureWidth(uint dpi) { return HostChrome.Px(20, dpi); }
     internal static int CornerRadius(uint dpi) { return HostChrome.Px(8, dpi); }
-    internal static GraphicsPath TabOutline(int width, int height, int radius, bool bottomDock, bool roundLeft = true)
+    internal static GraphicsPath TabOutline(int width, int height, int radius, bool bottomDock, bool roundLeft = true, bool roundRight = true)
     {
         var shape = new GraphicsPath();
         int diameter = Math.Min(2 * radius, Math.Min(width, 2 * height));
@@ -777,16 +856,17 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         int arcTop = bottomDock ? 0 : height - diameter;
         int turn = bottomDock ? -90 : 90;
         shape.AddLine(0, flat, width, flat);
-        shape.AddArc(width - diameter, arcTop, diameter, diameter, 0, turn);
+        if (roundRight) shape.AddArc(width - diameter, arcTop, diameter, diameter, 0, turn);
+        else shape.AddLine(width, flat, width, bottomDock ? 0 : height);
         if (roundLeft) shape.AddArc(0, arcTop, diameter, diameter, turn, turn);
         else shape.AddLine(0, bottomDock ? 0 : height, 0, flat);
         shape.CloseFigure();
         return shape;
     }
-    internal TabRenderer(Color surface, uint dpi, bool highContrast, bool darkSections, MoreTabsTheme theme)
+    internal TabRenderer(Color surface, uint dpi, bool highContrast, bool darkSections, ThemeDefinition theme)
     {
         Theme = theme;
-        sprites = ThemeSprites.For(theme);
+        Artwork = theme.Artwork;
         DarkSections = darkSections;
         Dpi = dpi;
         contrast = highContrast;
@@ -806,6 +886,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             accent = b > .179 ? Color.Black : Color.White;
         ActiveMarker = highContrast ? SystemColors.HighlightText : accent;
         Hover = highContrast ? SystemColors.Highlight : Blend(Surface, toward, 15);
+        if (UsesCustomColors && !highContrast)
+        {
+            Color primary = Artwork.Accent(0, dark), secondary = Artwork.Accent(1, dark);
+            Tab = Blend(Surface, primary, dark ? 26 : 13);
+            Hover = Blend(Surface, secondary, dark ? 36 : 24);
+            Active = Blend(Surface, primary, 48);
+            ToolsBand = Blend(Surface, primary, dark ? 42 : 35);
+            PinnedBand = Blend(Surface, secondary, dark ? 55 : 60);
+            ActiveMarker = primary;
+        }
         if (theme == MoreTabsTheme.Fall && !highContrast)
         {
             Color bark = dark ? Color.FromArgb(152, 99, 65) : Color.FromArgb(171, 100, 49);
@@ -817,7 +907,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             ActiveMarker = dark ? Color.FromArgb(250, 189, 93) : Color.FromArgb(163, 65, 29);
         }
         RoundedEdges = false;
-        if (theme == MoreTabsTheme.RoboCop && !highContrast)
+        if (theme.Id == "robocop" && !highContrast)
         {
             Tab = Blend(Surface, Color.SteelBlue, dark ? 28 : 17);
             Hover = Blend(Surface, Color.DeepSkyBlue, dark ? 33 : 23);
@@ -826,7 +916,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             PinnedBand = dark ? Color.FromArgb(49, 104, 135) : Color.FromArgb(116, 161, 188);
             ActiveMarker = dark ? Color.LightCyan : Color.MidnightBlue;
         }
-        if (theme == MoreTabsTheme.ALF && !highContrast)
+        if (theme.Id == "alf" && !highContrast)
         {
             Tab = Blend(Surface, Color.Sienna, dark ? 28 : 14);
             Hover = Blend(Surface, Color.CadetBlue, dark ? 42 : 27);
@@ -844,7 +934,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             PinnedBand = dark ? Color.FromArgb(129, 49, 63) : Color.FromArgb(222, 106, 123);
             ActiveMarker = dark ? Color.Khaki : Color.Goldenrod;
         }
-        if (theme == MoreTabsTheme.Racecar && !highContrast)
+        if (theme.Id == "racecar" && !highContrast)
         {
             Tab = Blend(Surface, Color.SlateGray, dark ? 30 : 16);
             Hover = Blend(Surface, Color.Tomato, dark ? 35 : 20);
@@ -854,7 +944,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             ActiveMarker = dark ? Color.Gold : Color.Firebrick;
         }
     }
-    private static Color Blend(Color a, Color b, int percent)
+    internal static Color Blend(Color a, Color b, int percent)
     {
         int keep = 100 - percent;
         return Color.FromArgb((a.R * keep + b.R * percent) / 100,
@@ -916,7 +1006,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     }
     private Color CustomColor(string key)
     {
-        return sprites == null ? FallPalette.Foliage(key, dark) : sprites.Swatch(key, dark);
+        return Artwork.Swatch(key, dark);
     }
     internal static Color PickSwatch(string key, int[] colors)
     {
@@ -953,7 +1043,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Surface); }
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
-        if (e.ToolStrip is ToolStripDropDown)
+        if (e.ToolStrip is ToolStripDropDown && !(e.ToolStrip is HierarchyPickerMenu))
             ControlPaint.DrawBorder(e.Graphics, e.ToolStrip.ClientRectangle, contrast ? Ink : Hover, ButtonBorderStyle.Solid);
     }
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
@@ -962,17 +1052,24 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         e.ArrowColor = TextColor(e.Item);
         base.OnRenderArrow(e);
     }
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        if (!(e.Item is CloudMenuItem)) base.OnRenderItemCheck(e);
+    }
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
         e.TextColor = TextColor(e.Item);
+        var cloud = e.Item as CloudMenuItem;
+        if (cloud != null) cloud.DrawGlyph(e.Graphics, e.TextRectangle, Dpi, e.TextColor);
         var tab = e.Item as PageTabButton;
         if (tab != null)
         {
             if (!tab.Checked) e.TextFont = e.ToolStrip.Font;
             // A ToolStripButton can supply a text rectangle wider than a capped tab.
             // Truncate against the visible title area, keeping the close target entirely clear.
-            int left = tab.BookmarkBounds.Right + HostChrome.Px(ShowThemeIcon(tab) ? 24 : 2, Dpi);
-            var title = PageContent(tab, new Rectangle(left, 0, Math.Max(0, tab.CloseBounds.Left - left), tab.Height));
+            int left = tab.BookmarkBounds.Right + HostChrome.Px(2, Dpi);
+            int right = tab.ShowsClose ? tab.CloseBounds.Left : tab.Width - HostChrome.Px(2, Dpi);
+            var title = PageContent(tab, new Rectangle(left, 0, Math.Max(0, right - left), tab.Height));
             // Use the caption's optical adjustment for the menu font's extra leading above the ink.
             int lineHeight = (int)Math.Ceiling(e.TextFont.GetHeight(e.Graphics));
             title.Height -= Math.Min(2 * HostChrome.Px(1, Dpi), Math.Max(0, title.Height - lineHeight));
@@ -995,8 +1092,24 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 e.Graphics.DrawRectangle(pen, e.Item.Width - width + inset, inset, Math.Max(1, width - 2 * inset - 1), Math.Max(1, e.Item.Height - 2 * inset - 1));
         }
     }
+    protected override void OnRenderLabelBackground(ToolStripItemRenderEventArgs e)
+    {
+        var strip = e.ToolStrip as PageStrip;
+        if (strip != null && strip.IsToolsSpacer(e.Item) && e.Item.Bounds != strip.MenuTabBounds) PaintTab(e, null);
+        else base.OnRenderLabelBackground(e);
+    }
     protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
     {
+        var collapse = e.Item as GroupCollapseButton;
+        if (collapse != null)
+        {
+            var strip = (PageStrip)e.ToolStrip;
+            Color previewFace = PaintCollapsePreview(e.Graphics, collapse, 0, strip.AtBottom);
+            var body = PageContent(collapse, new Rectangle(Point.Empty, collapse.Size));
+            PaintGroupGlyph(e.Graphics, body, GroupGlyph.Collapse, contrast ? Ink : NotebookInk(previewFace), previewFace, collapse.Selected);
+            DrawFocus(e, TextColor(collapse));
+            return;
+        }
         var tool = e.Item as ToolButton;
         if (tool != null)
         {
@@ -1011,12 +1124,14 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         Color ink = TextColor(tab), face = Background(tab);
         PaintPinGlyph(e.Graphics, PageContent(tab, tab.PinBounds), ink, face, tab.Pinned, tab.HoverAction == TabAction.Pin);
         PaintBookmarkGlyph(e.Graphics, PageContent(tab, tab.BookmarkBounds), ink, face, tab.Bookmarked, tab.HoverAction == TabAction.Bookmark);
-        PaintCloseGlyph(e.Graphics, PageContent(tab, tab.CloseBounds), ink, face, tab.HoverAction == TabAction.Close);
+        if (tab.ShowsClose)
+            PaintCloseGlyph(e.Graphics, PageContent(tab, tab.CloseBounds),
+                tab.CanClose ? ink : contrast ? SystemColors.GrayText : Blend(face, ink, 45), face, tab.HoverAction == TabAction.Close);
     }
-    internal static void DrawPin(Graphics g, Color ink, bool pinned)
+    private static void DrawPin(Graphics g, Color ink, bool pinned, float stroke = 1.25f)
     {
         if (!pinned) g.RotateTransform(32);
-        using (var pen = new Pen(ink, 1.25f) { LineJoin = LineJoin.Round, EndCap = LineCap.Round })
+        using (var pen = new Pen(ink, stroke) { LineJoin = LineJoin.Round, EndCap = LineCap.Round })
         using (var fill = new SolidBrush(ink))
         {
             var head = new[] { new PointF(-3.4f,-5.6f), new PointF(3.4f,-5.6f),
@@ -1092,29 +1207,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         if (contrast) return Highlighted(tab) ? SystemColors.HighlightText : Ink;
         return SectionFill(tab.SectionColor, tab.SectionName);
     }
-    private bool ShowThemeIcon(PageTabButton tab)
-    {
-        return UsesCustomColors && (Theme == MoreTabsTheme.Fall || !contrast) &&
-            tab.Checked && tab.CloseBounds.Left - tab.BookmarkBounds.Right >= HostChrome.Px(53, Dpi);
-    }
-    internal void PaintThemeArt(Graphics g, int left, int right, int height)
-    {
-        if (sprites != null)
-        {
-            var art = sprites.Scenery;
-            int width = HostChrome.Px(art.Width, Dpi), h = HostChrome.Px(art.Height, Dpi);
-            int gap = HostChrome.Px(3, Dpi);
-            if (right - left >= width + 2 * gap && height >= h)
-                ThemeSprites.Draw(g, art, new Rectangle(right - gap - width, (height - h) / 2, width, h));
-            return;
-        }
-        float s = Dpi / 96f;
-        if (right - left < 60 * s) return;
-        float mid = height / 2f;
-        FallPalette.DrawLeaf(g, right - 47*s, mid + 3*s, .45f*s, -52, Blend(Surface, Color.Peru, 65));
-        FallPalette.DrawLeaf(g, right - 29*s, mid - 3*s, .75f*s, 28, Blend(Surface, Color.IndianRed, 82));
-        FallPalette.DrawLeaf(g, right - 11*s, mid + 2*s, .57f*s, 70, Blend(Surface, Color.Goldenrod, 78));
-    }
     private void PaintTab(ToolStripItemRenderEventArgs e, PageTabButton page)
     {
         int w = e.Item.Width, h = e.Item.Height;
@@ -1134,40 +1226,26 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             bool bottom = strip != null && strip.AtBottom;
             if (page != null && strip != null && page.Group != null)
             {
+                var collapse = page.Group.CollapseButton;
+                if (collapse != null && collapse.Available && collapse.Front == page)
+                    PaintCollapsePreview(e.Graphics, collapse, -collapse.Width, bottom);
                 var list = page.Group.ListButton;
                 if (list != null && list.FrontTab == page && list.Available && list.Bounds.Left == page.Bounds.Right)
                     PaintListTab(e.Graphics, list, w, bottom);
             }
             Color face = Background(e.Item);
             PaintTabFace(e.Graphics, w, h, bottom, true, face, sharedTools ? RestingPageFill : page != null ? face : Color.Empty, page);
-            if (page != null)
-            {
-                PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
-                var arrow = PageContent(page, page.CollapseBounds);
-                if (!arrow.IsEmpty)
-                    PaintGroupGlyph(e.Graphics, arrow, GroupGlyph.Collapse, TextColor(page), face, page.HoverAction == TabAction.Collapse);
-                if (ShowThemeIcon(page))
-                {
-                    var body = PageContent(page, new Rectangle(0, 0, w, h));
-                    if (sprites != null)
-                    {
-                        var icon = sprites.Icon;
-                        int iconHeight = HostChrome.Px(icon.Height, Dpi);
-                        ThemeSprites.Draw(e.Graphics, icon, new Rectangle(page.BookmarkBounds.Right + HostChrome.Px(3, Dpi),
-                            body.Top + (body.Height - iconHeight) / 2, HostChrome.Px(icon.Width, Dpi), iconHeight));
-                    }
-                    else FallPalette.DrawLeaf(e.Graphics, page.BookmarkBounds.Right + HostChrome.Px(12, Dpi), body.Top + body.Height / 2f,
-                        Dpi / 96f, 0, contrast ? SystemColors.HighlightText : ActiveMarker);
-                }
-            }
+            if (sharedTools)
+                PaintStripe(e.Graphics, w, h, bottom, strip.ToolsStripeColor);
+            if (page != null) PaintStripe(e.Graphics, w, h, bottom, MarkerFor(page));
         }
         finally { e.Graphics.Restore(state); }
     }
-    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase, PageTabButton page)
+    private void PaintTabFace(Graphics g, int width, int height, bool bottom, bool roundLeft, Color face, Color borderBase, PageTabButton page, bool roundRight = true)
     {
         int radius = CornerRadius(Dpi);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var shape = TabOutline(width, height, radius, bottom, roundLeft))
+        using (var shape = TabOutline(width, height, radius, bottom, roundLeft, roundRight))
         using (var fill = new SolidBrush(face))
         {
             if (shape.PointCount == 0) return;
@@ -1178,10 +1256,10 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 using (var border = new SolidBrush(Blend(borderBase, Color.Black, 25))) g.FillPath(border, shape);
                 var saved = g.Save();
                 g.TranslateTransform(edge, edge);
-                using (var body = TabOutline(width - 2 * edge, height - 2 * edge, radius - edge, bottom, roundLeft))
+                using (var body = TabOutline(width - 2 * edge, height - 2 * edge, radius - edge, bottom, roundLeft, roundRight))
                 {
                     g.FillPath(fill, body);
-                    if (page != null && page.BookmarkPattern != GroupPattern.None)
+                    if (!SuppressDecorations && page != null && page.BookmarkPattern != GroupPattern.None)
                     {
                         g.SetClip(body, CombineMode.Intersect);
                         GroupPatternArt.Paint(g, new Rectangle(0, 0, width - 2 * edge, height - 2 * edge), Point.Empty, Dpi,
@@ -1195,6 +1273,25 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                 using (var border = new Pen(Ink) { Alignment = PenAlignment.Inset }) g.DrawPath(border, shape);
         }
     }
+    // Each control paints its own slice of the same underlying preview, including the
+    // few pixels visible through the front page's rounded corner at the shared seam.
+    private Color PaintPreviewFace(Graphics g, PageTabButton page, int width, int height, bool bottom, bool leading)
+    {
+        Color face = PageFill(page.GroupSectionColor, page.SectionName, false, false, false);
+        PaintTabFace(g, width, height, bottom, leading, face, face, page, !leading);
+        PaintStripe(g, width, height, bottom, contrast ? Ink : SectionFill(page.GroupSectionColor, page.SectionName));
+        return face;
+    }
+    private Color PaintCollapsePreview(Graphics g, GroupCollapseButton button, int left, bool bottom)
+    {
+        var saved = g.Save();
+        try
+        {
+            g.TranslateTransform(left, 0);
+            return PaintPreviewFace(g, button.Preview, button.Width + CornerRadius(Dpi), button.Height, bottom, true);
+        }
+        finally { g.Restore(saved); }
+    }
     private void PaintListTab(Graphics g, GroupListButton list, int seam, bool bottom)
     {
         // Draw back to front so each curved corner reveals the tab immediately behind it.
@@ -1205,19 +1302,21 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         for (int i = back; i >= 0; i--)
         {
             var page = i < list.Previews.Length ? list.Previews[i] : null;
-            Color face = page == null ? Background(list) : PageFill(page.GroupSectionColor, page.SectionName, false, false, false);
             var saved = g.Save();
             g.TranslateTransform(seam + i * list.IconWidth - overlap, 0);
-            PaintTabFace(g, width, list.Height, bottom, false, face, face, page);
-            if (page != null)
-                PaintStripe(g, width, list.Height, bottom, contrast ? Ink : SectionFill(page.GroupSectionColor, page.SectionName));
+            if (page != null) PaintPreviewFace(g, page, width, list.Height, bottom, false);
+            else
+            {
+                Color face = Background(list);
+                PaintTabFace(g, width, list.Height, bottom, false, face, face, null);
+            }
             g.Restore(saved);
         }
     }
     private int StripeHeight { get { return HostChrome.Px(3, Dpi); } }
 
     // Only the painted content is inset. Action hit targets extend across the full tab height.
-    private Rectangle PageContent(ToolStripItem item, Rectangle box)
+    internal Rectangle PageContent(ToolStripItem item, Rectangle box)
     {
         int stripe = Math.Min(box.Height, StripeHeight);
         int edge = Math.Min(box.Height - stripe, contrast ? 1 : HostChrome.Px(1, Dpi));
@@ -1260,63 +1359,21 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         }
         PaintTab(e, null);
         if (strip != null && e.Item == strip.MoreTabs) return;
-        if (e.Item is FloatiePicker) { DrawToolIcon(e, ToolIcon.Floatie); return; }
-        if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
-        var ink = TextColor(e.Item);
-        if (e.Item.Enabled && !contrast)
+        if (e.Item.Name == WorkingSet.PagePickerToolId)
         {
-            double face = Luminance(Background(e.Item));
-            var violet = Color.FromArgb(65, 40, 174);
-            var lilac = Color.FromArgb(202, 187, 255);
-            if ((face + .05) / (Luminance(violet) + .05) >= 4.5) ink = violet;
-            else if ((Luminance(lilac) + .05) / (face + .05) >= 4.5) ink = lilac;
+            var face = PageContent(e.Item, new Rectangle(Point.Empty, e.Item.Size));
+            var ink = TextColor(e.Item);
+            PaintPickerButton(e.Graphics, face, GlyphSize(Dpi), Background(e.Item), ink, e.Item.Enabled);
+            DrawFocus(e, ink);
+            return;
         }
-        int width = Math.Min(HostChrome.Px(16, Dpi), Math.Min(e.Item.Width - e.Item.Padding.Left, e.Item.Height));
-        if (width < 1) return;
-        int height = (int)Math.Round(width * 25 / 28.0);
-        PaintBookmarksMark(e.Graphics, new Rectangle(e.Item.Padding.Left, (e.Item.Height - height) / 2, width, height), ink);
+        if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
+        var content = PageContent(e.Item, new Rectangle(Point.Empty, e.Item.Size));
+        int size = Math.Min(GlyphSize(Dpi), Math.Min(e.Item.Width - e.Item.Padding.Left, content.Height));
+        Artwork.DrawIcon(e.Graphics, new Rectangle(e.Item.Padding.Left, content.Top + (content.Height - size) / 2, size, size));
         DrawFocus(e, TextColor(e.Item));
     }
 
-    // Outline of the M from media/moretabs-logo.png, on its original 28:25 grid.
-    private static void PaintBookmarksMark(Graphics g, Rectangle bounds, Color ink)
-    {
-        var saved = g.Save();
-        try
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.TranslateTransform(bounds.X, bounds.Y);
-            g.ScaleTransform(bounds.Width / 28f, bounds.Height / 25f);
-            using (var shape = new GraphicsPath())
-            using (var fill = new SolidBrush(ink))
-            {
-                shape.AddBezier(0, 1.9f, 0, .8f, .8f, 0, 1.9f, 0);
-                shape.AddLine(1.9f, 0, 5.5f, 0);
-                shape.AddBezier(5.5f, 0, 6.5f, 0, 7, .4f, 7.5f, 1.2f);
-                shape.AddLine(7.5f, 1.2f, 14, 11.8f);
-                shape.AddLine(14, 11.8f, 20.5f, 1.2f);
-                shape.AddBezier(20.5f, 1.2f, 21, .4f, 21.5f, 0, 22.5f, 0);
-                shape.AddLine(22.5f, 0, 26.1f, 0);
-                shape.AddBezier(26.1f, 0, 27.2f, 0, 28, .8f, 28, 1.9f);
-                shape.AddLine(28, 1.9f, 28, 23.1f);
-                shape.AddBezier(28, 23.1f, 28, 24.2f, 27.2f, 25, 26.1f, 25);
-                shape.AddLine(26.1f, 25, 23.2f, 25);
-                shape.AddBezier(23.2f, 25, 22.1f, 25, 21.3f, 24.2f, 21.3f, 23.1f);
-                shape.AddLine(21.3f, 23.1f, 21.3f, 11.8f);
-                shape.AddLine(21.3f, 11.8f, 16.3f, 19.6f);
-                shape.AddBezier(16.3f, 19.6f, 15.4f, 21.1f, 12.6f, 21.1f, 11.7f, 19.6f);
-                shape.AddLine(11.7f, 19.6f, 6.7f, 11.8f);
-                shape.AddLine(6.7f, 11.8f, 6.7f, 23.1f);
-                shape.AddBezier(6.7f, 23.1f, 6.7f, 24.2f, 5.9f, 25, 4.8f, 25);
-                shape.AddLine(4.8f, 25, 1.9f, 25);
-                shape.AddBezier(1.9f, 25, .8f, 25, 0, 24.2f, 0, 23.1f);
-                shape.CloseFigure();
-                g.FillPath(fill, shape);
-            }
-        }
-        finally { g.Restore(saved); }
-    }
     private static PointF[] StarPoints(float cx, float cy, float radius)
     {
         var points = new PointF[10];
@@ -1356,8 +1413,13 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
 
     internal void PaintGroupGlyph(Graphics g, Rectangle bounds, GroupGlyph glyph, Color ink, Color face, bool hovered)
     {
-        int size = Math.Min(HostChrome.Px(13, Dpi), Math.Min(bounds.Width, bounds.Height));
+        int size = Math.Min(GlyphSize(Dpi), Math.Min(bounds.Width, bounds.Height));
         if (size <= 0) return;
+        if (glyph == GroupGlyph.Close)
+        {
+            PaintCloseGlyph(g, bounds, ink, face, hovered);
+            return;
+        }
         var saved = g.Save();
         try
         {
@@ -1373,6 +1435,20 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             }
             g.TranslateTransform(bounds.Left + (bounds.Width - size) / 2, bounds.Top + (bounds.Height - size) / 2);
             var grid = new IconGrid(size);
+            if (glyph == GroupGlyph.Pin || glyph == GroupGlyph.Pinned)
+            {
+                // Use the same visible span as Separate, from its arrow tip to its bottom edge.
+                PointF topLeft = grid.At(2, 2), bottomRight = grid.At(14, 13);
+                float scale = (bottomRight.Y - topLeft.Y) / 11.8f; // Pin path runs from -5.6 to 6.2.
+                if (scale <= 0) return;
+                g.TranslateTransform((topLeft.X + bottomRight.X) / 2, (topLeft.Y + bottomRight.Y) / 2);
+                g.ScaleTransform(scale, scale);
+                // Center the silhouette of the upright or tilted pin on the group glyph.
+                if (glyph == GroupGlyph.Pinned) g.TranslateTransform(0, -0.3f);
+                else g.TranslateTransform(-0.67f, 0.65f);
+                DrawPin(g, ink, glyph == GroupGlyph.Pinned, grid.Stroke / scale);
+                return;
+            }
             using (var pen = new Pen(ink, grid.Stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 if (glyph == GroupGlyph.Separate)
@@ -1384,6 +1460,43 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                     g.DrawLines(pen, new[] { grid.At(9, 2), grid.At(14, 2), grid.At(14, 7) });
                 }
                 else PaintArrow(g, pen, grid, size, glyph == GroupGlyph.Expand);
+            }
+        }
+        finally { g.Restore(saved); }
+    }
+
+    internal void PaintPickerButton(Graphics g, Rectangle bounds, int size, Color surface, Color ink, bool enabled)
+    {
+        size = Math.Min(size, Math.Min(bounds.Width, bounds.Height));
+        if (size <= 0) return;
+        int width = (int)Math.Round(size * 18 / 20.0);
+        var cover = HighContrast || !enabled ? ink : Artwork.WordmarkInk(surface);
+        PaintNotebook(g, bounds.Left + (bounds.Width - width) / 2, bounds.Top + (bounds.Height - size) / 2,
+            size, cover, ink, surface);
+    }
+
+    internal void PaintNotebook(Graphics g, int left, int top, int height, Color cover, Color ink, Color background)
+    {
+        var saved = g.Save();
+        try
+        {
+            g.TranslateTransform(left, top);
+            g.ScaleTransform(height / 20f, height / 20f);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = new GraphicsPath())
+            using (var brush = new SolidBrush(cover))
+            {
+                path.AddArc(0, 0, 4, 4, 180, 90);
+                path.AddArc(11, 0, 4, 4, 270, 90);
+                path.AddArc(11, 16, 4, 4, 0, 90);
+                path.AddArc(0, 16, 4, 4, 90, 90);
+                path.CloseFigure();
+                g.FillPath(brush, path);
+                if (Math.Abs(cover.GetBrightness() - background.GetBrightness()) < .15f)
+                    using (var pen = new Pen(ink)) g.DrawPath(pen, path);
+                using (var detail = new SolidBrush(HighContrast ? background : NotebookInk(cover)))
+                    g.FillRectangle(detail, 4, 4, 7, 2);
+                for (int y = 5; y <= 13; y += 4) g.FillRectangle(brush, 16, y, 2, 3);
             }
         }
         finally { g.Restore(saved); }
@@ -1401,14 +1514,22 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             bounds.Width = Math.Min(HostChrome.Px(16, Dpi), e.Item.Width);
         }
         var ink = TextColor(e.Item);
-        PaintToolIcon(e.Graphics, bounds, icon, ink);
+        if (strip != null && list == null) bounds = PageContent(e.Item, bounds);
+        var owner = e.Item.Owner as PageStrip;
+        PaintToolIcon(e.Graphics, bounds, icon, ink, strip != null && list == null, owner != null && owner.AtBottom);
         DrawFocus(e, ink);
     }
 
-    internal void PaintToolIcon(Graphics g, Rectangle bounds, ToolIcon icon, Color ink)
+    internal void PaintToolIcon(Graphics g, Rectangle bounds, ToolIcon icon, Color ink, bool compact = false, bool bottom = false)
     {
-        int size = Math.Min(HostChrome.Px(16, Dpi), Math.Min(bounds.Width, bounds.Height));
+        int size = Math.Min(compact ? GlyphSize(Dpi) : HostChrome.Px(16, Dpi), Math.Min(bounds.Width, bounds.Height));
         if (size < 1) return;
+        if (icon == ToolIcon.Bookmarks)
+        {
+            Artwork.DrawIcon(g, new Rectangle(bounds.Left + (bounds.Width - size) / 2,
+                bounds.Top + (bounds.Height - size) / 2, size, size));
+            return;
+        }
         var state = g.Save();
         try
         {
@@ -1420,6 +1541,26 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 switch (icon)
                 {
+                    case ToolIcon.Killswitch:
+                        g.DrawArc(pen, grid.At(2, 2).X, grid.At(2, 2).Y, grid.At(12, 0).X - grid.At(0, 0).X, grid.At(0, 12).Y - grid.At(0, 0).Y, -55, 290);
+                        g.DrawLine(pen, grid.At(8, 1), grid.At(8, 8));
+                        if (SuppressDecorations) g.DrawLine(pen, grid.At(5, 10), grid.At(11, 10));
+                        break;
+                    case ToolIcon.Dock:
+                        int tip = bottom ? 2 : 14, arms = bottom ? 7 : 9;
+                        g.DrawLine(pen, grid.At(8, 2), grid.At(8, 14));
+                        g.DrawLines(pen, new[] { grid.At(3, arms), grid.At(8, tip), grid.At(13, arms) });
+                        break;
+#if MORETABS_DEVELOPMENT
+                    case ToolIcon.ExitPrototype:
+                        g.ScaleTransform(grid.Scale, grid.Scale);
+                        using (var body = new SolidBrush(ink)) g.FillEllipse(body, 1, 5, 10.5f, 10.5f);
+                        pen.Width = 1.5f;
+                        g.DrawLine(pen, 8, 5.5f, 9.5f, 3.5f);
+                        g.DrawBezier(pen, 9.5f, 4, 10, 0, 12.5f, 6, 13, 2.5f);
+                        g.DrawLine(pen, 14, 1.8f, 15, .8f);
+                        break;
+#endif
                     case ToolIcon.Floatie:
                         g.ScaleTransform(grid.Scale, grid.Scale);
                         var ring = new RectangleF(2.5f, 2.5f, 11, 11);
@@ -1436,10 +1577,6 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
                             g.DrawLine(pen, 2, y, 3, y);
                             g.DrawLine(pen, 6, y, 14, y);
                         }
-                        break;
-                    case ToolIcon.NewTab:
-                        g.DrawLine(pen, grid.At(2, 8), grid.At(14, 8));
-                        g.DrawLine(pen, grid.At(8, 2), grid.At(8, 14));
                         break;
                     case ToolIcon.Back:
                     case ToolIcon.Forward:
@@ -1489,14 +1626,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderOverflowButtonBackground(ToolStripItemRenderEventArgs e)
     {
         PaintCommand(e);
-        TextRenderer.DrawText(e.Graphics, "…", e.ToolStrip.Font, new Rectangle(Point.Empty, e.Item.Size), TextColor(e.Item),
-            TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var strip = e.ToolStrip as PageStrip;
+        DrawArrow(new ToolStripArrowRenderEventArgs(e.Graphics, e.Item, new Rectangle(Point.Empty, e.Item.Size),
+            TextColor(e.Item), strip != null && strip.AtBottom ? ArrowDirection.Up : ArrowDirection.Down));
     }
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
         using (var pen = new Pen(contrast ? Ink : Active))
         {
-            if (e.Vertical)
+            // WinForms reports a vertical separator for Flow layouts, even in a top-to-bottom picker.
+            if (e.Vertical && !(e.ToolStrip is HierarchyPickerMenu))
             {
                 int inset = HostChrome.Px(7, Dpi);
                 e.Graphics.DrawLine(pen, e.Item.Width / 2, inset, e.Item.Width / 2, e.Item.Height - inset - 1);

@@ -17,8 +17,8 @@ internal sealed class FloatieSelection : FrameworkElement
 {
     private readonly ScrollViewer viewport;
     private readonly Grid paper = new Grid { Background = Brushes.Transparent };
-    private readonly TextBlock[] blocks;
-    private readonly int[] starts;
+    private TextBlock[] blocks;
+    private int[] starts;
     private int anchor, end;
     private Image selectedImage;
     private readonly MenuItem copyImage;
@@ -27,17 +27,8 @@ internal sealed class FloatieSelection : FrameworkElement
     {
         this.viewport = viewport;
         IsHitTestVisible = false;
-        blocks = TextBlocks(body).ToArray();
-        starts = new int[blocks.Length + 1];
-        for (int i = 0; i < blocks.Length; i++)
-        {
-            blocks[i].Cursor = Cursors.IBeam;
-            starts[i + 1] = starts[i] + blocks[i].ContentStart.GetOffsetToPosition(blocks[i].ContentEnd) + 1;
-        }
-
-        viewport.Content = null;
-        paper.Children.Add(body);
         paper.Children.Add(this);
+        ResetBody(body);
         viewport.Content = paper;
         viewport.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy,
             delegate { Copy(); }, (sender, e) => e.CanExecute = anchor != end || selectedImage != null));
@@ -83,6 +74,22 @@ internal sealed class FloatieSelection : FrameworkElement
             SetRange(anchor, offset);
             e.Handled = true;
         };
+    }
+
+    private void ResetBody(FrameworkElement body)
+    {
+        if (paper.Children.Count == 2) paper.Children.RemoveAt(0);
+        paper.Children.Insert(0, body);
+        anchor = end = 0;
+        selectedImage = null;
+        blocks = TextBlocks(body).ToArray();
+        starts = new int[blocks.Length + 1];
+        for (int i = 0; i < blocks.Length; i++)
+        {
+            blocks[i].Cursor = Cursors.IBeam;
+            starts[i + 1] = starts[i] + blocks[i].ContentStart.GetOffsetToPosition(blocks[i].ContentEnd) + 1;
+        }
+        InvalidateVisual();
     }
 
     private static IEnumerable<TextBlock> TextBlocks(DependencyObject element)

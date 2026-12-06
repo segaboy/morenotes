@@ -12,29 +12,34 @@ using WpfButton = System.Windows.Controls.Button;
 // The document and header inside the region use WPF device-independent units.
 internal sealed class FloatieViewer : Form
 {
-    internal readonly ScrollViewer Viewport;
-    private readonly Wpf.FrameworkElement documentView;
+    internal ScrollViewer Viewport { get; private set; }
+    internal FloatieArchiveView Archive { get; private set; }
+    private Wpf.FrameworkElement documentView;
     private FloatieXpsExport native;
     internal readonly WpfButton OpenTabButton;
+    internal readonly TextBlock RenderMode;
     internal Rectangle CalloutBody { get; private set; }
     internal Rectangle PageBounds { get { return host.Bounds; } }
     internal Point PointerTip { get; private set; }
 
     private const int Inset = 4;
     private readonly ElementHost host;
-    private readonly Wpf.Size documentSize;
+    private Wpf.Size documentSize;
     private readonly Wpf.Size headerSize;
     private readonly uint dpi;
     private readonly Color outline, paper;
     private GraphicsPath silhouette;
     private PointF[] pointer;
     private uint shapeDpi;
+    private bool closing, changingView;
 
     internal FloatieViewer(string pageXml, string fallbackTitle, TabRenderer palette,
         BookmarkLocation sourceLocation = null, Action openInTab = null, Func<string, Color, Color> readPaper = null,
-        Action<string> publishLayout = null, Func<string> readBinary = null)
+        Action<string> publishLayout = null, Func<string> readBinary = null, Action<string> publishArchive = null,
+        Func<Color, FloatieWebArchive> captureCanvas = null)
     {
-        var page = new FloatieContent(pageXml, fallbackTitle, palette, readPaper: readPaper, readBinary: readBinary);
+        var page = new FloatieContent(pageXml, fallbackTitle, palette, readPaper: readPaper,
+            readBinary: readBinary);
         dpi = palette.Dpi;
         paper = page.Background;
         outline = palette.HighContrast ? palette.Ink : Color.FromArgb(140, palette.Ink);
@@ -53,11 +58,25 @@ internal sealed class FloatieViewer : Form
             OpenTabButton.Click += delegate {
                 if (IsDisposed || Disposing) return;
                 Close();
-                openInTab();
+                if (IsDisposed) openInTab();
             };
             OpenTabButton.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
-            headerSize = OpenTabButton.DesiredSize;
-            content.Children.Add(OpenTabButton);
+            if (captureCanvas == null)
+            {
+                headerSize = OpenTabButton.DesiredSize;
+                content.Children.Add(OpenTabButton);
+            }
+            else
+            {
+                var header = new DockPanel();
+                RenderMode = new TextBlock { Text = "Canvas trial", Foreground = FloatieContent.Brush(page.Foreground),
+                    FontSize = 11, VerticalAlignment = Wpf.VerticalAlignment.Center, Margin = new Wpf.Thickness(8,0,4,0) };
+                header.Children.Add(RenderMode);
+                header.Children.Add(OpenTabButton);
+                header.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
+                headerSize = header.DesiredSize;
+                content.Children.Add(header);
+            }
         }
         content.PreviewKeyDown += delegate(object sender, System.Windows.Input.KeyEventArgs args) {
             if (args.Key == Key.Escape) { args.Handled = true; Close(); }
@@ -76,28 +95,63 @@ internal sealed class FloatieViewer : Form
         Controls.Add(host);
         try
         {
-            native = FloatieXpsExport.Open(publishLayout, paper, page.Foreground);
+            if (publishArchive == null) native = FloatieXpsExport.Open(publishLayout, paper, page.Foreground);
             if (native != null)
             {
                 documentView = native.Page.View;
                 documentSize = native.Page.ContentSize;
             }
-            else
+            else if (publishArchive != null)
             {
-                var body = page.Body;
-                body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
-                documentSize = body.DesiredSize;
-                Viewport = new ScrollViewer {
-                    Background = content.Background, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto, CanContentScroll = false, Focusable = true
-                };
-                new FloatieSelection(Viewport, body);
-                documentView = Viewport;
+                documentSize = new Wpf.Size(600, 400);
+                Archive = new FloatieArchiveView(publishArchive, paper, page.Foreground, () => {
+                    if (IsDisposed || Disposing || Archive == null) return;
+                    if (RenderMode != null) RenderMode.Text = "Text preview";
+                    var previous = Archive;
+                    Archive = null;
+                    changingView = true;
+                    try
+                    {
+                        content.Children.Remove(previous);
+                        previous.Dispose();
+                        try
+                        {
+                            ShowText(content, page);
+                        }
+                        catch (Exception)
+                        {
+                            documentView = new TextBlock { Text = "OneNote could not read this page. Reopen the Floatie to try again.",
+                                Margin = new Wpf.Thickness(8), TextWrapping = Wpf.TextWrapping.Wrap,
+                                Foreground = FloatieContent.Brush(page.Foreground) };
+                        }
+                        Grid.SetRow(documentView, 1);
+                        content.Children.Add(documentView);
+                        content.UpdateLayout();
+                        documentView.Focus();
+                    }
+                    finally { changingView = false; }
+                }, captureCanvas == null ? (Func<FloatieWebArchive>)null : () => captureCanvas(paper),
+                    isCanvas => { if (RenderMode != null) RenderMode.Text = isCanvas ? "OneNote canvas" : "HTML fallback"; });
+                documentView = Archive;
             }
+            else ShowText(content, page);
             Grid.SetRow(documentView, 1);
             content.Children.Add(documentView);
         }
         catch { Dispose(); throw; }
+    }
+
+    private void ShowText(Grid content, FloatieContent page)
+    {
+        var body = page.Body;
+        body.Measure(new Wpf.Size(Double.PositiveInfinity, Double.PositiveInfinity));
+        documentSize = body.DesiredSize;
+        Viewport = new ScrollViewer {
+            Background = content.Background, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, CanContentScroll = false, Focusable = true
+        };
+        new FloatieSelection(Viewport, body);
+        documentView = Viewport;
     }
 
     internal bool ShowAnchored(IntPtr frame, Rectangle hostClientScreen, Rectangle iconScreen, bool atBottom)
@@ -212,14 +266,30 @@ internal sealed class FloatieViewer : Form
         return true;
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        closing = true;
+        base.OnFormClosing(e);
+        if (e.Cancel) closing = false;
+    }
+
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        if (Visible && !Disposing) Close();
+        if (Visible && !Disposing && !closing && !changingView) Close();
     }
 
     protected override void Dispose(bool disposing)
     {
+        closing = true;
+        var archive = Archive;
+        Archive = null;
+        if (disposing && archive != null)
+        {
+            var parent = archive.Parent as Grid;
+            if (parent != null) parent.Children.Remove(archive);
+            archive.Dispose();
+        }
         if (disposing && silhouette != null) { silhouette.Dispose(); silhouette = null; }
         try { base.Dispose(disposing); }
         finally

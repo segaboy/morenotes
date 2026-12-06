@@ -9,19 +9,23 @@ using System.Xml.Linq;
 
 internal sealed class BookmarkNotebook
 {
-    internal readonly string Id, Name;
+    internal readonly string Id, Name, Path;
     internal readonly Color Color;
 
-    internal BookmarkNotebook(string id, string name, Color color) { Id = id; Name = name; Color = color; }
+    internal BookmarkNotebook(string id, string name, Color color, string path = null)
+    {
+        Id = id; Name = name; Color = color; Path = NotebookDiscovery.Location(path);
+    }
     internal string GroupKey { get { return Id.Length == 0 ? "name:" + Name.ToUpperInvariant() : "id:" + Id; } }
     internal bool SameAs(BookmarkNotebook other)
     {
-        return other != null && Id == other.Id && Name == other.Name && Color.ToArgb() == other.Color.ToArgb();
+        return other != null && Id == other.Id && Name == other.Name && Path == other.Path && Color.ToArgb() == other.Color.ToArgb();
     }
     internal XElement ToXml()
     {
         return new XElement("notebook", new XAttribute("id", Id), new XAttribute("name", Name),
-            Color.IsEmpty ? null : new XAttribute("color", "#" + (Color.ToArgb() & 0xffffff).ToString("X6")));
+            Color.IsEmpty ? null : new XAttribute("color", "#" + (Color.ToArgb() & 0xffffff).ToString("X6")),
+            Path.Length == 0 ? null : new XAttribute("path", Path));
     }
     internal static Color ReadColor(string value)
     {
@@ -37,7 +41,7 @@ internal sealed class BookmarkNotebook
         string name = (string)node.Attribute("nickname");
         if (String.IsNullOrWhiteSpace(name)) name = (string)node.Attribute("name");
         return id == null || (id.Length == 0 && !allowNameOnly) || String.IsNullOrWhiteSpace(name) ? null :
-            new BookmarkNotebook(id, name, ReadColor((string)node.Attribute("color")));
+            new BookmarkNotebook(id, name, ReadColor((string)node.Attribute("color")), (string)node.Attribute("path"));
     }
 }
 

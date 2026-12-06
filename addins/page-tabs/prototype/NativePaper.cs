@@ -8,9 +8,9 @@ using System.Text;
 // paper margins as a fallback when OneNote did not supply an explicit paper color.
 internal static class NativePaper
 {
-    internal static Color Read(IntPtr frame)
+    internal static IntPtr FindCanvas(IntPtr frame)
     {
-        if (frame == IntPtr.Zero || !IsWindowVisible(frame) || IsIconic(frame)) return Color.Empty;
+        if (frame == IntPtr.Zero || !IsWindowVisible(frame) || IsIconic(frame)) return IntPtr.Zero;
         IntPtr canvas = IntPtr.Zero;
         EnumChildWindows(frame, delegate(IntPtr child, IntPtr unused) {
             if (!IsWindowVisible(child) || ClassName(child) != "OneNote::DocumentCanvas") return true;
@@ -21,8 +21,13 @@ internal static class NativePaper
             canvas = child;
             return true;
         }, IntPtr.Zero);
-        if (canvas == IntPtr.Zero) return Color.Empty;
+        return canvas;
+    }
 
+    internal static Color Read(IntPtr frame)
+    {
+        var canvas = FindCanvas(frame);
+        if (canvas == IntPtr.Zero) return Color.Empty;
         var bounds = NativeLayout.ClientScreenBounds(canvas);
         var dc = GetDC(IntPtr.Zero);
         if (dc == IntPtr.Zero) return Color.Empty;

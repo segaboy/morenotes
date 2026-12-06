@@ -3,15 +3,6 @@ using System.Drawing.Drawing2D;
 
 internal static class FallPalette
 {
-    // Maple, amber, oak, cranberry, persimmon and sage. Dark surfaces get brighter foliage.
-    private static readonly int[] light = { 0xA23C28, 0xB8760B, 0x626531, 0x8D3D55, 0xC45520, 0x657951 };
-    private static readonly int[] dark = { 0xF49164, 0xF2C463, 0xBBBB73, 0xE897AA, 0xF5A54C, 0x9FC18B };
-
-    internal static Color Foliage(string key, bool darkSurface)
-    {
-        return TabRenderer.PickSwatch(key, darkSurface ? dark : light);
-    }
-
     internal static readonly PointF[] MapleOutline = {
         new PointF(7,0), new PointF(9,3.5f), new PointF(11,2), new PointF(10,6),
         new PointF(14,4.5f), new PointF(13,7), new PointF(15,7.5f), new PointF(10,10.5f),

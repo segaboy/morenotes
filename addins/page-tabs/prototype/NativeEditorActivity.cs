@@ -12,7 +12,8 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private const int SidebarChanged = 0x8001, RepairSectionPanes = 0x8002;
     private readonly HashSet<IntPtr> popups = new HashSet<IntPtr>();
     private readonly WinEvent callback;
-    private readonly IntPtr hook, locationHook, frame, document;
+    private readonly IntPtr hook, locationHook, focusHook, frame, document;
+    private readonly Action<IntPtr> editorFocus;
     private readonly Action wakeLayout;
     private readonly Action invalidateAppearance;
     private readonly NativeLayout layout;
@@ -26,12 +27,13 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private readonly uint thread;
     private DateTime resume;
 
-    internal NativeEditorActivity(NativeLayout layout, Action<int> markGesture, Action wakeLayout)
+    internal NativeEditorActivity(NativeLayout layout, Action<int> markGesture, Action wakeLayout, Action<IntPtr> editorFocus = null)
     {
         this.layout = layout;
         frame = layout.Frame;
         document = layout.Document;
         this.markGesture = markGesture;
+        this.editorFocus = editorFocus;
         this.wakeLayout = wakeLayout;
         invalidateAppearance = layout.InvalidateAppearance;
         clientSize = layout.ClientBounds.Size;
@@ -42,6 +44,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
         {
             hook = SetWinEventHook(PopupStart, MoveSizeEnd, IntPtr.Zero, callback, process, thread, 0);
             locationHook = SetWinEventHook(LocationChange, LocationChange, IntPtr.Zero, callback, process, thread, 0);
+            if (editorFocus != null) focusHook = SetWinEventHook(0x8005, 0x8005, IntPtr.Zero, callback, process, thread, 0);
         }
         // Observe the secondary press before OneNote switches pages. Its custom popup can appear later.
         // Broadcast theme and wallpaper changes reach top-level windows. Keep this receiver hidden.
@@ -56,7 +59,8 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     }
     private void OnEvent(IntPtr handle, uint kind, IntPtr window, int obj, int child, uint threadId, uint time)
     {
-        if (kind == PopupStart)
+        if (kind == 0x8005 && editorFocus != null) editorFocus(window);
+        else if (kind == PopupStart)
         {
             if (popups.Count == 0 && GetForegroundWindow() == frame)
             {
@@ -167,6 +171,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
         if (mouseRegistered) RegisterMouse(1, IntPtr.Zero); // RIDEV_REMOVE
         if (hook != IntPtr.Zero) UnhookWinEvent(hook);
         if (locationHook != IntPtr.Zero) UnhookWinEvent(locationHook);
+        if (focusHook != IntPtr.Zero) UnhookWinEvent(focusHook);
         DestroyHandle();
     }
     [StructLayout(LayoutKind.Sequential)]

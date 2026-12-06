@@ -2,7 +2,7 @@
 
 <img src="media/moretabs-logo.png" alt="MoreTabs logo" width="390">
 
-MoreTabs adds persistent page tabs, pins, bookmarks, and read-only Floaties to OneNote on Windows desktop. Pages from different notebooks open in the same editor. The prototype is part of [MoreNotes](../../README.md) and uses the release identifier `page-tabs`.
+MoreTabs adds persistent page tabs, pins, bookmarks, and Floaties to OneNote on Windows desktop. Pages from different notebooks open in the same editor. The prototype is part of [MoreNotes](../../README.md) and uses the release identifier `page-tabs`.
 
 ![Tools with the MoreNotes M, the pinned Run of show page, and a combined group with the active Floor plan and two white Workshop tabs. Each notebook name is centered under its own tabs.](appearance.png)
 
@@ -10,7 +10,54 @@ MoreTabs adds persistent page tabs, pins, bookmarks, and read-only Floaties to O
 
 [Can MoreTabs work inside OneNote for Mac?](macos-feasibility.md)
 
+## Theme classes, removal and Killswitch
+
+**Notebook Colors, Fall, Winter, Spring, Summer and Christmas** are the protected defaults. Winter pairs a frozen lake at dawn with a snowflake emblem, Diamonds and Snowfall. Existing profiles keep ALF, Dream Theater, Marillion, Racecar, RoboCop and Zappa as user-installed themes. Fresh profiles start with the six defaults. [Optional theme packages](themes/optional/) can be installed individually.
+
+Choose **Settings → Appearance → Uninstall theme** and select a user-installed theme to remove it. Removing the active theme selects Notebook Colors. In every **Patterns** or **Effects** menu, the **Default** heading contains the shared MoreTabs artwork. A heading named for an installed theme contains its own contributions, available even while another theme is active. Removing that pack clears its artwork from the menus and saved choices.
+
+Click **Killswitch** (the power icon) to suspend all patterns and effects, including the panorama effect and decorations in bookmarks and collapsed lists. Click again to restore the selections. MoreTabs remembers the switch after restart. Right-click Killswitch in the toolstrip or the MoreTabs menu tools pill to move it between them.
+
+## Pick a page from another notebook
+
+The upright notebook beside the MoreTabs icon and the notebook in the MoreTabs menu open the same page picker. Each opening refreshes the desktop notebook list, the configured local notebook folder, and the standard OneNote Notebooks folder. Choose **Open local notebook...** to add an existing notebook from another folder or share.
+
+Choose **New notebook...** at the top of the full picker. Enter a name and choose **On this PC** to pick a folder, or **OneDrive** to create it in your Microsoft account. In a notebook or section group, **New section...** adds the named section to the open list. Inside a section, **New page** opens the blank page in a new active tab. The same commands are available from bookmark arrows, and right-clicking any open tab offers **New page** in that tab's section.
+
+Open **MoreTabs**, right-click the gray cloud in the header and choose **Sign in**. Clicking the cloud or pressing Enter on it opens the same commands. The cloud is blue with a check when connected. Microsoft sign-in opens in the default browser through Microsoft Graph Command Line Tools. MoreTabs asks before installing Microsoft's Graph Authentication module for the current Windows user. Choose the account that owns your notebooks and allow notebook read access. Each picker opening silently checks the account for notebooks, including ones never opened on this PC. If sign-in expires, use the cloud again. Local and already-open notebooks remain available offline. Discovery covers the notebooks Microsoft Graph returns for the connected account. Other accounts and shared or team libraries may have to be opened in OneNote first.
+
+#### Sync and restore across Windows PCs
+
+1. On the PC with your preferred setup, sign in from the cloud, then select **Sync settings and themes**. In Windows OneDrive, sign in with the same email address and include `Apps\MoreTabs` in synced folders. No extra Graph file permission is needed for sync.
+2. Wait for Windows OneDrive to finish uploading. On the next PC, update MoreTabs, connect the same account and enable sync. A PC with default preferences automatically adopts the available OneDrive setup. If this PC has a different custom setup, choose **Use OneDrive settings** from the cloud menu. **Use this PC's settings** publishes the local setup instead.
+3. MoreTabs checks on startup and watches both local settings and the OneDrive folder for changes. Edits on either PC update the other tab bar while OneNote stays open, even with the MoreTabs menu open. A 15-second fallback check catches missed notifications. Windows OneDrive determines transfer time. **Sync now** is optional. The cloud displays the notebook connection. **(In sync)** beside the account means the last check found that MoreTabs settings matched the local OneDrive folder. Windows OneDrive may still be transferring files. Waiting, errors and conflicts appear separately.
+4. Conflicting changes pause automatic replacement. Choose a version from the cloud menu. **Earlier OneDrive versions** offers up to ten previous revisions. **Restore previous PC settings** undoes the most recent import. Both actions publish the selected setup to other synced PCs.
+
+The snapshot includes installed theme packages, active theme and suite, patterns, effects, animation, Killswitch, toolbar preferences, page destinations, bookmarks and pinned floatie references. References can include names, IDs, links and local paths. Notebook styles use the OneDrive location when available. Local-only notebooks and destinations can require reselection. Open tabs, group membership, pinning and collapse state for open groups, window position, authentication records and note contents remain local.
+
+Sync is off by default on each PC and is tied to the connected account and Windows OneDrive folder. Versions and theme files remain in `Apps\MoreTabs\Settings-v1` until removed, including items later removed in MoreTabs. Keep this folder private. Do not delete individual revisions or theme files because later revisions can depend on them. Before replacing preferences, MoreTabs verifies theme files and saves a local copy under `%LOCALAPPDATA%\MoreNotes\MoreTabs\Backups`. **Sign out** stops MoreTabs sync, clears the local notebook deletion setting and forgets the connected account on this PC. It leaves backups, Windows OneDrive and Microsoft browser sessions intact.
+
+#### Picker actions
+
+Bookmarked notebooks appear first. Full-width headings identify OneDrive, local, and closed notebooks within the list. The **New notebook** header uses the active theme’s accent, and a lighter shade marks the star and trash column beside each notebook name. Click a closed notebook to open and select it in desktop OneNote. It appears in its open category the next time you use either picker. MoreTabs remembers local notebook folders it encounters, including ones outside the default location.
+
+All three levels share a rounded outline and a creation button at the upper right, with the same corner radius and spacing as the tabs. Section lists use the notebook’s color for **New section**. Page lists opened from a tab, bookmark, or the full picker use the section’s theme color for **New page**. The lighter column below holds **Bookmark** and **Trash** on notebook and section rows. Page rows also offer **Pin**, which adds the page to **Pinned** and keeps the picker open.
+
+Page lists fit their longest title and its subpage indentation, up to 420 pixels wide at 100% scaling. Long lists extend to just inside the OneNote window’s edge. The creation button stays at the top. The scrollbar starts beneath it and follows the picker’s Office colors. Use the scrollbar, mouse wheel, or arrow keys to move through the list. A bottom-docked picker opens upward.
+
+Right-click an open page tab, or focus it and press **Shift+F10**, to see the pages and subpages in its OneNote section. Choosing a page opens it in a new tab and keeps the original tab. If the page already has a tab, MoreTabs selects it. A successful deletion closes the picker. Deleting the active page closes its tab and returns you to the most recently used remaining tab. If it was the last tab, the strip stays empty.
+
+The trash icon beside each notebook, section group, section, or page opens a confirmation menu next to the named item. You can also focus the item and press **Delete**. Pages, sections, and section groups go to the containing notebook’s **OneNote Recycle Bin**. A whole notebook goes to the **OneDrive Recycle Bin** or, on a local fixed drive, the **Windows Recycle Bin**. The three commands are **Cancel**, **Delete Permanently**, and **Move to** the applicable recycle bin. Cancel has initial focus. The recycle command is disabled for a location without a supported bin. Deleting an open notebook first asks OneNote to sync and close it. To authorize whole-notebook deletion, right-click the MoreTabs cloud and choose **Allow notebook deletion**. This checkbox starts unchecked on each PC, including after upgrading from versions without the switch. Enabling it requests Microsoft file read and write access. Unchecking it blocks whole-notebook deletion through MoreTabs on this PC. It leaves Microsoft consent unchanged. The picker and deletion confirmation never open a sign-in window.
+
+## Install or create a theme
+
+Choose **Settings → Appearance → Install theme...**, then select a `.moretabstheme` file. MoreTabs applies it immediately and keeps it in the theme list. Use **Apply whole theme suite** for the theme’s group and bookmark decorations. Right-click the strip panorama and choose **Effects** to select its animation or **None** for a still image. MoreTabs remembers the image effect separately for each theme.
+
+The [theme authoring guide](themes/README.md) includes the package format, image sizes, pattern and effect artwork specifications, a downloadable example, and a prompt you can give an AI assistant.
+
 ## Run the prototype
+
+For a per-user installation that starts at Windows sign-in, build the [standalone MoreTabs MSI](../../packaging/README.md#build-just-moretabs). The MoreNotes suite installer uses the same module package.
 
 With OneNote desktop open in normal editing view, run these commands from the repository root in Windows PowerShell. The first builds the prototype and the second starts it.
 
@@ -28,34 +75,34 @@ The launcher uses the .NET Framework x64 compiler and the installed OneNote 15 i
 | `Placement` | Exercises the down and up arrows in the selected OneNote frame. Checks that the reserved row survives 1.2 seconds in each position, checks hit targets and restores the original document bounds. Supply `-WindowHandle <number>` from Measure to select among several windows. |
 | `Com` | Opens the desktop COM interface and checks if the current window has a readable page ID. |
 | `Bind` | Matches the measured native editor to a OneNote COM window. Prints handles and bounds without moving controls or navigating. |
-| `Verify` | Creates two disposable notebooks, checks native paper export from an inactive page, keeps three pages, and picks an open page from the second notebook through **+**. Checks that its existing tab receives focus and the original tab retains its page. Also checks two **New Quick Note** selections with the destination set to a test section. Attempts to restore the original page and close the test notebooks. The disposable notebook files stay in the temporary directory. |
+| `Verify` | Creates two disposable notebooks, checks native paper export from an inactive page, keeps three pages, and picks an open page from the second notebook through **Pick a page**. Checks that its existing tab receives focus and the original tab retains its page. Also checks two **New Quick Note** selections with the destination set to a test section. Attempts to restore the original page and close the test notebooks. The disposable notebook files stay in the temporary directory. |
 | `HandsOn` | Sets up the same three disposable tabs and keeps the strip open for mouse and keyboard input. On **Close prototype**, checks for a typing marker in the disposable B page, restores the original page and closes the test notebooks. |
 | `Run` | Restores the saved tabs in the matched editor and follows its current page. When that editor closes, the running prototype waits for another compatible OneNote editor. **Close prototype** exits the program. |
-| `SelfTest` | Exercises a controlled window and starts fresh prototype processes to verify disk persistence, bookmark reopening, and an intentionally empty session. Tests Floaties at both dock positions and reads synthetic Sticky Notes through the Outlook and Graph fixtures. Uses isolated temporary data. |
+| `SelfTest` | Exercises a controlled window and starts fresh prototype processes to verify disk persistence, bookmark reopening, and recovery from an empty saved session. Tests Floaties at both dock positions and reads synthetic Sticky Notes through the Outlook and Graph fixtures. Uses isolated temporary data. |
 
 `Bind`, `Verify`, `HandsOn` and `Run` enumerate the visible layouts, then compare each COM window's top-level ancestor to the measured frames. They prefer the current COM window when it matches. If it cannot identify an editor, a single matching COM window is sufficient. With several candidates, supply `-WindowHandle` with the decimal frame number from the current measurement. The handle selects the initial attachment. A restarted editor receives a new handle.
 
 ### Saved tabs and bookmarks
 
-MoreTabs starts below the Quick Access Toolbar and follows the width of the document. Click the down arrow at the far right to dock the strip at the bottom of the OneNote window. The Tools group and move arrow line up with the ribbon edges. The strip background fills the free space on either side and follows the current theme. A four-pixel gap at 100% scaling separates the strip from the content above. The gap scales with the display. Bottom-docked tabs have rounded upper corners and their section-color stripe runs along the lower edge. Menus open upward. Click the up arrow to return to the top with the same tabs, active page and bookmarks. The arrow stays visible when tabs overflow.
+MoreTabs starts below the Quick Access Toolbar and follows the width of the document. Click the down arrow in **Tools** to dock the strip at the bottom of the OneNote window. Each theme has a dedicated 6144 × 128 panorama spanning the strip between the ribbon insets. It scales in proportion and crops from the left in narrower windows to keep the subject in view. Right-click the exposed tab-strip background and choose **Hide theme image** to hide the current theme's panorama. Right-click the same area and choose **Show theme image** to bring it back. MoreTabs remembers the choice for each theme. When shown, the image stays faintly visible in gaps between groups. Beside the last visible group, the image follows its rounded edge and fades up to full color within the space left on the right. The strip background fills the free space on either side and follows the current theme. A four-pixel gap at 100% scaling separates the strip from the content above. The gap scales with the display. Bottom-docked tabs have rounded upper corners and their section-color stripe runs along the lower edge. Menus open upward. Click the up arrow to return to the top with the same tabs, active page and bookmarks. In very narrow windows the arrow is available from **More commands**.
 
-When the window narrows, long tab titles shorten first. If the tabs still need more room, a button such as **5 more ▾** appears at the right of the tab row. The active tab gets first priority, followed by pinned tabs. Open the menu to see the hidden pages by group and select one to bring its tab back onto the strip. Widen the window to reveal the tabs in their original order. In very narrow windows the button shows just the count, and the **…** menu at the right also holds the extra Tools commands and **Close prototype**.
+When the window narrows, long tab titles shorten first. If the tabs still need more room, a button such as **5 more ▾** appears at the right of the tab row. The active tab gets first priority, followed by pinned tabs. Open the menu to see the hidden pages by group and select one to bring its tab back onto the strip. Widen the window to reveal the tabs in their original order. In very narrow windows the button shows just the count, and the **…** menu at the right also holds the extra Tools commands.
 
 ![A narrow window with a pinned tab and the active Floor plan tab on the strip. The 5 more menu lists five Workshop pages.](media/tab-overflow.png)
 
 OneNote on Windows 11 can use **Mica** in its navigation area. Windows combines the desktop wallpaper and theme to produce the tint. The color can vary across a single window and can become neutral when OneNote loses focus or transparency effects are turned off. [OneNote's visual refresh](https://techcommunity.microsoft.com/blog/microsoft_365blog/refreshing-the-onenote-app-on-windows/3401914) · [Windows Mica behavior](https://learn.microsoft.com/en-us/windows/apps/design/style/mica)
 
-MoreTabs follows the background OneNote displays. In horizontal view it samples the clear space above the native section tabs and carries the measured colors across the exposed strip. The notebook icon, when visible, sets the left inset of the Bookmarks button. In vertical view MoreTabs samples the visible notebook header. When the native tabs are hidden, it can also read the wallpaper tint along the top of the ribbon and match its edges to the exposed margins nearest the page. If a solid title bar covers that tint, as it does in Colorful, MoreTabs measures both margins at two heights and blends their colors across the strip. If those areas are covered, it keeps the last measurement for the current Office theme. Changing the Office theme discards that measurement and applies the new theme color until OneNote's tint is visible again. The strip checks for changes about every two seconds, including in File and Options. Windows high-contrast colors take precedence.
+MoreTabs follows the background OneNote displays. In horizontal view it samples the clear space above the native section tabs and carries the measured colors across the exposed strip. The notebook icon, when visible, sets the left inset of the MoreTabs button. In vertical view MoreTabs samples the visible notebook header. When the native tabs are hidden, it can also read the wallpaper tint along the top of the ribbon and match its edges to the exposed margins nearest the page. If a solid title bar covers that tint, as it does in Colorful, MoreTabs measures both margins at two heights and blends their colors across the strip. If those areas are covered, it keeps the last measurement for the current Office theme. Changing the Office theme discards that measurement and applies the new theme color until OneNote's tint is visible again. The strip checks for changes about every two seconds, including in File and Options. Windows high-contrast colors take precedence.
 
 ![The same expanded group docked at the bottom. Open Studio is centered above its single tab, and Workshop is centered above its two tabs.](appearance-bottom.png)
 
-The first rounded tab is labeled **Tools**. It holds Bookmarks (the MoreNotes **M**), Add Floatie (the life ring), Settings, Back, Forward, Home, and New note. Open **Bookmarks** to find the **+** page picker. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
+The first rounded tab is labeled **Tools**. By default it holds the MoreTabs menu button, Pick a page, Back, Forward, Home, and New note. The MoreTabs and Pick a page buttons always stay next to each other in this tab. Right-click a movable tool for its single command, **Move to MoreTabs menu**. To return the tool, right-click its icon in the menu pill and choose **Move back to toolstrip**. Right-click the Tools group label or its empty background to change the group color, patterns, or effects. MoreTabs remembers your choices across windows and restarts. Back and Forward use OneNote's own page history in the associated window. **Pinned** appears beside Tools when you pin the first page tab and disappears when you close or unpin the last one. With colored notebook labels on, a small gap separates the groups. Vertical dividers return when you turn off notebook colors, labels, or grouping, or when Windows uses high contrast. With notebook grouping off, unpinned tabs share one group.
 
 ### Bookmarks
 
-Click the **M** in **Tools** to open **Bookmarks**. If you’ve hidden that button, choose **Bookmarks** from **More commands** at the right end of the strip. The **New tab (+)** button at the top of Bookmarks browses all open notebooks. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section’s pages and subpages. Click a page name to open or activate its tab.
+Click the theme icon in **Tools** to open the **MoreTabs** menu. Notebook Colors uses the notebook and plus sign from the MoreTabs logo. The menu header spans the width of the bookmarks, with the theme icon and matching MoreTabs lettering on the left, a panorama fading in beside the lettering, and a translucent tools pill on the right. The tools use a light or dark tint so the artwork shows through while the icons remain readable. Each theme supplies its own artwork independently of the whole-theme effects. Turning themes off restores the original MoreTabs logo and clears the scene. Windows high contrast omits the scene and uses system colors for the lettering. The upright notebook at the right end opens **Pick a page**. The same notebook sits immediately to the right of the MoreTabs button on the toolstrip. The Settings gear starts immediately to its left. Opening Settings keeps MoreTabs visible while you browse categories. Choosing a setting dismisses the menus. Notebook and page bookmarks appear below. The picker icon at the right edge of a notebook heading starts inside that notebook, including its section groups. The matching icon at the right edge of a colored section label opens that section's pages and subpages. Click a page name to open or activate its tab.
 
-Click the star beside a notebook, section group, section, or page to toggle its bookmark. The Bookmarks menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
+Click the star beside a notebook, section group, section, or page to toggle its bookmark. The MoreTabs menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
 
 Bookmarking a page saves its section and notebook too. When you remove the last page bookmark in a section, the section stays and a shrug appears beside its colored label. A section you bookmark on its own starts with a blank page area. Remove the last section and the notebook stays as a rounded pill. When the notebook has bookmarks, its first row sits flush against the heading, and the last row completes the rounded outline.
 
@@ -76,19 +123,19 @@ Removing a bookmark leaves the OneNote content and any open tabs in place. Noteb
 
 ### Floaties
 
-Click the **life ring** in **Tools** to pick a reference page from any open notebook. The saved Floaties sit at the right edge of the **Tools** label. Each starts with a folded-page icon and a ribbon in its section color. Hover over an icon to see the note title. Click it to read the page while keeping your place in the editor. The viewer opens below its icon when the strip is docked at the top and above its icon when docked at the bottom. A short reference takes only the space it needs. A tall Floatie scrolls and leaves the same gap at the far edge of OneNote as the gap between its icon and the flat edge of the card. That gap is eight pixels at 100% scaling. Wide content scrolls horizontally.
+Click the **life ring** at the right end of **Tools** to pin a OneNote page. New and existing life-ring pins open a continuous HTML export made by desktop OneNote. It works with local notebooks and pages already available offline. Select a passage and press **Ctrl+C**, or right-click an embedded picture and choose **Copy image**. Sticky Notes remain available from this picker.
+
+The **triangle** pins pages for the experimental OneNote screen renderer. To try it, display a short text page in OneNote and pin it with the triangle. MoreTabs attempts a capture when you pin the current page and when you open that pin while the page is visible. **OneNote canvas** means the balloon is showing the pixels drawn by desktop OneNote. Drag to select text and copy it as plain text. You can then switch the main window to another page and reopen the pin. MoreTabs keeps the last successful capture in memory and checks the page content, paper and display scale before reusing it.
+
+**HTML fallback** means the triangle opened the complete local HTML export. This happens for pages without an eligible capture, including pages with pictures or tables, and pages with text outside the visible canvas. **Text preview** means the browser or export was unavailable. Each picker keeps its own pins. Both use the page-path pill to open the original page for editing.
+
+Saved pins appear beside their picker in the order you add them. Hover over a pin to see its title. The balloon opens below the strip when docked at the top, and above it when docked at the bottom. Scroll within the balloon to read a longer page.
 
 The frame, inset paper and top-right button use the same corner radius as the tabs. The frame follows the Office theme. The inset page and the pointer leading back to the Floatie icon use the page’s own paper color. Automatic paper follows the Office canvas, including OneNote’s **Switch Background** setting. The button shows the notebook, page title and section in one line. Its top stripe matches the section color. Click the outward arrow to edit the page. MoreTabs activates its existing tab or creates one if needed. The Floatie stays in **Tools**.
 
 The first time you open a Floatie, its source page can stay closed in the editor. If the page XML omits the paper color or reports white, MoreTabs can ask OneNote for a temporary native copy of that page and read its paper setting before showing the viewer. Automatic paper follows the Office canvas. MoreTabs saves a confirmed custom color with the Floatie for later opens. If the native copy is unavailable, it can also use OneNote’s web archive or the source page’s visible canvas. Temporary copies are deleted after reading.
 
-![MoreTabs displaying a synthetic Trail plan XPS in a Floatie. The page includes its title and date, blue headings and three indented tasks with hollow circles.](media/native-floatie.png)
-
-When you open a OneNote Floatie, MoreTabs asks OneNote to publish that page to a temporary XPS document. OneNote lays out the title, date, headings, task tags, pictures and ink. The Floatie trims unused sheet margins, keeps the page's paper color and removes the temporary file when you close it. The export uses OneNote's print layout. Long pages can have print breaks, and the editor's current zoom and interactive controls belong to the main window. [OneNote desktop Publish method](https://learn.microsoft.com/en-us/office/client-developer/onenote/application-interface-onenote#publish-method)
-
-Drag across text and press **Ctrl+C**, or right-click the selection and choose **Copy**. **Ctrl+A** selects all selectable page text. To copy an embedded image, right-click it and choose **Copy image**. If OneNote cannot supply a readable XPS export, MoreTabs uses its XML viewer for text, tables, embedded images, supported handwriting and file attachment names. An object OneNote prints as artwork appears that way in the native preview.
-
-Press **Esc** or click outside the viewer to dismiss it. To change its icon, right-click the Floatie and choose **Change icon…**. Click a suggested emoji to apply it immediately. For another emoji, paste it or press **Windows + period** in the entry field, then choose **Use emoji**. The new icon appears in the Tools label. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. When the Tools label fills up, click **+N** to see the remaining Floaties by page name. The strip's overflow menu also includes **Floaties** when space is tight or labels are hidden.
+Press **Esc** or click outside the viewer to dismiss it. To change its icon, right-click the Floatie and choose **Change icon…**. Click a suggested emoji to apply it immediately. For another emoji, paste it or press **Windows + period** in the entry field, then choose **Use emoji**. The new icon appears in the Tools label. Choose **Use page icon** to restore the original icon, or **Remove Floatie** to remove the reference. The Tools group reserves room for every pinned Floatie when you move or hide tools. If space is tight, the word **Tools** gives way to the icons. If the window is too narrow for one line, the icons wrap in the same order. Widening the window returns the extra space to the editor.
 
 The life-ring picker also supports **Microsoft Sticky Notes**. Choose **Microsoft Sticky Notes (classic Outlook)** to read note text from an account configured in classic Outlook. To use **Synced Microsoft Sticky Notes** directly, install the Graph authentication module once in Windows PowerShell 5.1, then pick that menu item and sign in with the account where your notes sync. MoreTabs requests read access (`ShortNotes.Read`). [Microsoft Sticky Notes sync](https://support.microsoft.com/en-us/windows/apps/stickynotes/see-your-sticky-notes-on-other-devices-and-the-web) · [Microsoft Graph notes permissions](https://learn.microsoft.com/en-us/graph/api/user-list-notes?view=graph-rest-1.0)
 
@@ -98,13 +145,13 @@ Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
 
 ### MoreTabs settings
 
-Click the gear in **Tools**. Each category shows a summary of your current settings. Changes take effect immediately and carry over to your next session.
+Open the **MoreTabs** menu and click the gear, or click the gear in **Tools** if you moved it there. Each category shows a summary of your current settings. Changes take effect immediately and carry over to your next session.
 
 | Category | What you can change |
 | --- | --- |
 | **Appearance** | Choose a theme, apply its pattern and effect together, or turn themes off. |
 | **Tab layout** | Group MoreTabs tabs by notebook, show or hide group labels, and show or hide OneNote's own section tabs. |
-| **Toolbar buttons** | Show or hide Bookmarks, Add Floatie, Back, Forward, Home, and New note individually. The Settings gear stays visible in Tools. |
+| **Toolbar buttons** | Show or hide optional tools individually. The MoreTabs button is always visible. Tool placement is saved separately from visibility. |
 | **Page destinations** | Choose the page Home opens and the section where New note creates pages. |
 
 ![An earlier version of the settings menu with the four categories and Appearance expanded.](media/settings-menu.png)
@@ -123,7 +170,11 @@ Choose **Page destinations → Home page** to pick a page from any open notebook
 
 #### Tab layout and appearance
 
-To give the editor more room, open **Tools gear → Tab layout** and clear **Show OneNote section tabs**. In **Horizontal Tabs**, MoreTabs hides the native section row, including its row buttons, and moves the page list and editor up. A separately pinned notebook pane stays in place. In **Vertical Tabs**, MoreTabs hides the notebook and section column. The separate native page list stays available in either layout.
+Closing the last tab or its group opens the MoreTabs start screen over the current page. Follow **Pick a page** to the notebook button or **Open a bookmark** to the MoreTabs menu. The themed MoreTabs logo, arrows, page picker and bookmark icons occupy a protected area on the covered page. A matching illustration anchors to the upper right. The top band uses the theme color until a page opens. The arrowheads meet the page edge facing the toolstrip and track the buttons when you resize or change docks. To keep a tab open at all times, clear **Show start screen when all tabs are closed** under **Settings → Tab layout**.
+
+![Themed MoreTabs start screen with two arrows ending at the page edge below the MoreTabs menu and the notebook picker](media/empty-start-screen.png)
+
+To give the editor more room, open **Settings → Tab layout** and clear **Show OneNote section tabs**. In **Horizontal Tabs**, MoreTabs hides the native section row, including its row buttons, and moves the page list and editor up. A separately pinned notebook pane stays in place. In **Vertical Tabs**, MoreTabs hides the notebook and section column. The separate native page list stays available in either layout.
 
 With native tabs hidden, a small gap separates the top of the page from the controls above it. Below the gap, a line in the active OneNote section’s color spans the editor and the page list. The line has rounded upper corners and a flat lower edge where the content begins.
 
@@ -131,7 +182,7 @@ As you drag a window border, the strip follows the edge and keeps the existing p
 
 The setting starts checked and is saved across sessions. Check it again to bring native navigation back. Closing MoreTabs also releases the space to OneNote. You can still switch layouts from OneNote's **View → Tabs Layout** while the tabs are hidden. The toggle applies in either MoreTabs dock position and with notebook grouping turned off.
 
-Use **Close prototype** when switching builds. Closing the prototype's console window or pressing Ctrl+C also gives MoreTabs time to return the native controls to OneNote. If the process is forcibly terminated while the tabs are hidden, reopening OneNote recreates those controls.
+In development builds, the bomb in **Tools** is **Close prototype**. Use it when switching builds. Official builds omit the exit control. Closing the prototype's console window or pressing Ctrl+C also gives MoreTabs time to return the native controls to OneNote. If the process is forcibly terminated while the tabs are hidden, reopening OneNote recreates those controls.
 
 Some builds draw vertical navigation in a shared pane. There MoreTabs looks for OneNote's own notebook-list collapse control. If it cannot identify the section area or determine the control's current state, it leaves the pane in place. [Microsoft's guide to Vertical Tabs](https://support.microsoft.com/en-us/onenote/vertical-tabs-in-onenote-for-windows)
 
@@ -143,26 +194,34 @@ Grouping and notebook labels start enabled. When themes and labels are on, each 
 | **Tab layout → Show notebook labels** | Tabs stay grouped. The group buttons and captions disappear, freeing space beside the tabs and returning the caption row to OneNote. |
 | **Appearance → Enable themes** | Notebook bands use plain labels. Tabs and menus return to their standard OneNote colors. Enabling themes again restores your last choice. |
 
-Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf marks the active tab when the title has room, and three falling leaves appear in the free space to the right of the tabs. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
+Open **Settings → Appearance** to choose a theme. **Notebook Colors** is the default. It carries forward your previous colored-label preference and uses the native OneNote notebook and section colors. **Fall** gives notebooks and sections a seasonal palette of maple red, amber, cranberry, persimmon, oak and sage. A maple leaf identifies the MoreTabs menu button, and a covered bridge among autumn maples fills the right-edge panorama. Bookmarks, overflow tabs and all three pickers share the palette. The colors adapt to the host surface, and Windows high contrast uses system colors. Themes also work when notebook labels are hidden.
+
+![MoreTabs toolstrip icons and menu headers for the original eleven themes on light and dark surfaces](media/menu-themes.png)
 
 ![Fall in dark and light OneNote appearances](fall-appearance.png)
 
-Choose **Tools gear → Appearance → Apply whole theme suite** to use the selected theme's pattern and animated effect on **Tools**, **Pinned**, notebook groups, their collapsed lists, and notebook headings in **Bookmarks**. Newly opened notebooks pick up the suite too. Switching themes while this option is checked changes both layers together.
+Choose **Settings → Appearance → Apply whole theme suite** to use the selected theme's pattern and animated effect on **Tools**, **Pinned**, notebook groups, their collapsed lists, and notebook headings in **Bookmarks**. Newly opened notebooks pick up the suite too. Switching themes while this option is checked changes both layers together.
 
 | Theme | Group pattern | Animated effect |
 | --- | --- | --- |
 | Notebook Colors | Pinstripes | Ink Ripple |
 | Fall | Maple leaves | Falling Leaves |
+| Winter | Diamonds | Snowfall |
 | RoboCop | Crosshatch | RoboCop Visor |
 | ALF | Paw prints | Shooting Stars |
 | Christmas | Stars | Snowfall |
 | Racecar | Checks | Speed Trails |
+| Summer | Waves | Ink Ripple |
+| Spring | Polka dots | Drifting Petals |
+| Dream Theater | Diamonds | Shooting Stars |
+| Zappa | Chevrons | Lava Lamp |
+| Marillion | Diamonds | Ink Ripple |
 
-![The six theme suites in motion, with each notebook band showing its own pattern and effect.](media/theme-suites.gif)
+![The original six theme suites in motion, with each notebook band showing its own pattern and effect.](media/theme-suites.gif)
 
 The pattern starts still. To move it, right-click a group and choose **Patterns → Loop pattern**. You can also change either layer for an individual group. Each theme remembers those edits. Choose **Restore suite defaults** in Appearance to reapply that theme's original pair everywhere. Clear **Apply whole theme suite** to return to your usual group artwork with the current theme's colors. Individual page bookmark patterns keep their own settings.
 
-**RoboCop** uses titanium, gunmetal, and icy blue accents across tabs, bookmarks, and pickers. A pixel-art visor marks the active tab. A Detroit skyline appears to the right of the tabs when the strip has room. Both images are bundled with MoreTabs and scale with the display. Windows high contrast uses the system palette and omits the artwork.
+**RoboCop** uses titanium, gunmetal, and icy blue accents across tabs, bookmarks, and pickers. A pixel-art visor identifies the MoreTabs menu button. A nighttime Detroit skyline fills the right-edge panorama. Both images are bundled with MoreTabs and scale with the display. Windows high contrast uses the system palette and omits the artwork.
 
 ![RoboCop on dark and light OneNote surfaces, with the visor and Detroit skyline](robocop-appearance.png)
 
@@ -170,17 +229,17 @@ The RoboCop suite adds a moving red optical scan framed by pale blue brackets an
 
 ![The RoboCop theme on two groups, with a magnified view of the moving visor effect on Metro Archive.](media/robocop-visor-demo.gif)
 
-**ALF** pairs Gordon Shumway's copper fur with seafoam, dusty rose, and amber. His pixel-art profile marks the active tab. A ringed planet and a tiny saucer appear in the space after the tabs. Bookmarks and pickers use the same palette. Windows high contrast uses system colors and omits both sprites.
+**ALF** pairs Gordon Shumway's copper fur with seafoam, dusty rose, and amber. His pixel-art profile identifies the MoreTabs menu button. A ringed planet and a tiny saucer appear in the Melmac panorama behind the tabs. Bookmarks and pickers use the same palette. Windows high contrast uses system colors and omits decorative scenery.
 
-![ALF in dark and light appearances, with Gordon on the active tab and a saucer at the end of the strip](alf-appearance.png)
+![ALF in dark and light appearances, with the Melmac panorama behind the tabs](alf-appearance.png)
 
-**Christmas** uses evergreen, cranberry, candlelight gold, and ice blue. A star-topped tree marks the active page. A snowy village with lit windows appears to its right when there is room beyond the tabs.
+**Christmas** uses evergreen, cranberry, candlelight gold, and ice blue. A star-topped tree identifies the MoreTabs menu button. A snowy village with lit windows fills the right edge.
 
-![Christmas in dark and light appearances, with a tree on the active tab and a snowy village at the end of the strip](christmas-appearance.png)
+![Christmas in dark and light appearances, with the snowy village panorama](christmas-appearance.png)
 
-**Racecar** gives Tools a graphite band and Pinned a racing-red band. A checkered flag marks the active tab. When there is space beyond the tabs, a red open-wheel car appears at the finish line.
+**Racecar** gives Tools a graphite band and Pinned a racing-red band. A checkered flag identifies the MoreTabs menu button. A red open-wheel car rounds a curve in the panorama behind the tabs.
 
-![Racecar in dark and light appearances, with a checkered flag on the active Grid tab and a red car crossing the finish line](racecar-appearance.png)
+![Racecar in dark and light appearances, with a red car crossing the finish line](racecar-appearance.png)
 
 On light Office surfaces, including the Colorful and White themes, inactive page tabs have white faces and section-colored stripes. Hovering adds a light tint. The active tab has a stronger fill in its section color. Dark appearances keep their darker tab faces, and Windows high contrast uses system colors.
 
@@ -188,17 +247,17 @@ With **Notebook Colors** and grouping enabled, each notebook band matches the co
 
 The notebook color spans the caption and the space behind its visible tabs. The band extends one normal tab gap beyond the last tab. A thin, darker outline separates each page tab from the band. The notebook name is vertically centered in the caption, with black or white text chosen for contrast. The band is rounded along the edge facing the page, below the tabs when docked at the top and above them when docked at the bottom. Each visible group reserves enough room for its full notebook names. When a group cannot fit, its pages are available in the overflow list.
 
-Each notebook group has an **X** above its pushpin. Click the X to close every tab in the group, including tabs hidden in the list or overflow. For a combined group, this closes the tabs from all its member notebooks. Individually pinned tabs stay in **Pinned**, and the pages remain in OneNote. The first pinned tab starts at the left of the **Pinned** band.
+Each notebook group has an **X** above its pushpin. Click the X to close every tab in the group, including tabs hidden in the list or overflow. For a combined group, this closes the tabs from all its member notebooks. Individually pinned tabs stay in **Pinned**, and the pages remain in OneNote. The **Pinned** group has the same toolbox. Its pin stays on because the group always comes first. Its X closes all individually pinned tabs. If closing any group would leave the strip empty, the page already in view receives a fresh, unpinned tab.
 
 The toolbox uses a solid shade of the group color, with a rounded outer corner and a straight right edge. Combined groups use the leftmost notebook's color for the toolbox, even when a page from another notebook is active. In either dock position, a normal tab gap separates the toolbox from the first tab, and the page tabs and list button meet the top edge of the tab row. In an expanded combined group, each notebook's color spans its own visible tabs. Its name aligns left, center, or right within that span. The labels start left-aligned. Left-click any notebook name, **Tools**, or **Pinned** to center all labels. Click again to align them right, then again to return them to the left. MoreTabs remembers the alignment across windows and restarts.
 
-The Tools buttons share the outline of an inactive page tab. With **Notebook Colors**, the default Tools band is neutral gray, and **Pinned** is gold in light themes and amber in dark themes. The Tools band fits the visible buttons. Its outer left edge lines up with the ribbon in the bottom dock, and its first icon lines up with the notebook icon in the top dock. Each pinned tab retains its page's section stripe.
+The Tools buttons share a single page-tab outline and height. Its stripe follows the Tools group color, and the command and Floatie icons use the same drawing size as the notebook detach icon. With **Notebook Colors**, the default Tools band is neutral gray, and **Pinned** is gold in light themes and amber in dark themes. The Tools band fits the visible buttons. Its outer left edge lines up with the ribbon in the bottom dock, and its first icon lines up with the notebook icon in the top dock. Each pinned tab retains its page's section stripe.
 
 To change the color of **Tools** or **Pinned**, right-click its label or exposed band and choose **Group color**. Pick a named color, choose **Custom color...** for a specific shade, or choose **Default** to follow the theme again. Each group remembers its own choice. Windows high contrast uses system colors.
 
 Click the outlined pushpin at the left of a notebook group to pin the entire group. The pin becomes solid and upright. Individually pinned pages stay under **Pinned**, immediately after **Tools**. Pinned notebooks come next, in the order you pinned them. Click a solid pin to return the notebook to its usual position among the remaining groups, which are ordered by their first open tab. Tabs within each notebook keep their saved order.
 
-Choose a page with **+** in **Bookmarks** and MoreTabs activates its existing tab or opens a new tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a new Workshop page tab goes straight into that combined group. With notebook grouping off, a new tab joins the unpinned tabs.
+Choose a page with **Pick a page** on the toolstrip or in the **MoreTabs** menu and MoreTabs activates its existing tab or opens a new tab under the notebook that owns the page. For example, the first open Workshop page creates a **Workshop** group. Further Workshop pages join it. If you have already combined **Open Studio / Workshop**, a new Workshop page tab goes straight into that combined group. With notebook grouping off, a new tab joins the unpinned tabs.
 
 Right-click the group name or its exposed band to open **Patterns** and **Effects**. This works for individual notebooks, combined groups, **Tools**, and **Pinned**. Each menu marks the current choice. Choose **None** to clear that layer. When labels are hidden, a collapsed group's tab list also offers these commands.
 
@@ -222,9 +281,9 @@ Patterns and effects start off. The artwork shows behind the group name and in t
 
 MoreTabs remembers the notebook pin when you restart or close the notebook's last tab. Opening a tab from that notebook brings its pinned group back. Turning notebook grouping off suspends the group ordering and preserves the pins for when you turn it on again.
 
-When a notebook group, a combined group, or **Pinned** contains two or more tabs, click the **left arrow** before the first visible tab’s title to collapse the group. The **right arrow** on the last preview, immediately beside the list icon, expands the tabs in their saved order. Expanding a combined group keeps its notebooks together. A group with a single tab shows the page directly.
+When a notebook group, a combined group, or **Pinned** contains two or more tabs, click the **left-arrow partial tab** immediately before the first visible page tab to collapse the group. The **right arrow** on the last preview, immediately beside the list icon, expands the tabs in their saved order. Expanding a combined group keeps its notebooks together. A group with a single tab shows the page directly.
 
-![Atlas expanded with the collapse arrow before the pin and star on Trail plan, then collapsed with the expand arrow beside the list. Packing list keeps its filled bookmark star in both views.](media/tab-group-arrows.png)
+![Orange Tools stripe, saved Floaties, and the life ring at the right end of the Tools label beside Workshop. The expanded group has a left-arrow partial tab before Bench build. The collapsed group has a matching right-arrow partial tab beside its list button.](media/tab-group-arrows.png)
 
 Click the list icon to choose a page. Its button uses a darker shade of the group color, taken from the rightmost notebook in a combined group. As in Bookmarks, each notebook heading and its rows form a single pill. Titles line up on the left, and section names share a colored column on the right. The list inherits the tab group's pattern and effect. Both span the notebook headings and section labels across the full list, including when several notebooks share the group.
 
@@ -260,22 +319,22 @@ On the 64-bit Windows desktop host with OneNote build `16.0.20719.20000` at 96 D
 
 Each OneNote page can have one open tab, pinned or unpinned. Following the page list, a link, or Back to a page that already has a tab activates that tab and preserves the page you came from. When the destination has no tab, the active tab follows the navigation. An unpinned tab moves to the destination notebook’s group. A pinned tab stays under **Pinned**. Distinct pages with the same title can each have a tab.
 
-Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop PowerShell. On first use, the strip starts with the displayed page. Subsequent runs restore the saved tab order, including an intentionally empty row. If an older session has several tabs for one page, MoreTabs keeps the first saved position and preserves the pin if any copy was pinned. OneNote chooses its opening page. A matching tab highlights automatically.
+Start `Run-MoreTabs.cmd` from the build output or use `-Mode Run` from desktop PowerShell. At startup, the strip restores its saved tab order and selects the page OneNote is showing. If the last tab was deliberately closed, the start screen returns. Otherwise, MoreTabs adds a standard tab for the visible page if it has no saved tab. If an older session has several tabs for one page, MoreTabs keeps the first saved position and preserves the pin if any copy was pinned. OneNote chooses its opening page. A matching tab highlights automatically.
 
-- Open **Bookmarks** and click **New tab (+)** to choose a page from any open notebook. Click the page name to open or focus its tab. The Home page and New note location pickers also start with the open notebooks.
+- Click the upright notebook on the toolstrip or in the **MoreTabs** menu to browse OneDrive and local notebooks. Click a page name to open or focus its tab. The Home page and New note location pickers start with the notebooks already open in OneNote.
 - Section groups have a folder icon. Each section has a notched marker in the same section color used on its MoreTabs tab. Windows high contrast uses system colors. **New note location** ends at the section you select.
-- In **+** and **Home page**, subpages stay directly below their parent in OneNote order, with one indent per level. Click any page, including a parent, or highlight it and press **Enter**. Hover over a subpage to see its parent path when two pages have the same title.
-- The **+** menu also offers **New Quick Note** to create a page in your configured Quick Notes section and **Keep current page in a tab** to keep the page on screen.
-- Click **×** at the right edge of a page tab to close it, including pinned tabs and tabs in the overflow menu. You can also middle-click a tab or press **Delete** while a page tab has keyboard focus. Closing a tab leaves the page in OneNote and preserves its bookmark.
-- In OneNote's page list, right-click a page title and open **MoreTabs** just above **Rename**. Choose **Open in new tab** to create an unpinned tab or activate the page’s existing tab. Choose **Pin tab** to open or select the page under **Pinned**. When you right-click page text or the page-list background, both actions apply to the current page.
+- In **Pick a page** and **Home page**, subpages stay directly below their parent in OneNote order, with one indent per level. Click any page, including a parent, or highlight it and press **Enter**. Hover over a subpage to see its parent path when two pages have the same title.
+- The page picker also offers **New Quick Note** to create a page in your configured Quick Notes section and **Keep current page in a tab** to keep the page on screen.
+- Click **×** at the right edge of a page tab, middle-click it, or press **Delete** while it has keyboard focus. Closing the active tab returns the editor to the last tab you used that is still open. With no visit history in this window, MoreTabs selects a neighboring tab. Closing a background tab keeps your place. By default, the final page tab and its group each retain a working X, including in the Pinned group. Closing either one shows the start screen. With the start screen turned off, the final ordinary tab and group hide their X buttons, and the last pinned tab disables its own X. Closing tabs preserves the notebook pages and bookmarks.
+- In OneNote's page list, right-click a page title and open **MoreTabs** just above **Rename**. Choose **Open in new tab** to create an unpinned tab or activate the page’s existing tab. Choose **Pin tab** to open or select the page under **Pinned**. On a page hyperlink in the editor, both commands act on the linked page and keep the source tab. MoreTabs checks the page identifier against OneNote before navigating. The destination notebook must be open in desktop OneNote. If the link is ambiguous, unsupported or unavailable, MoreTabs leaves the tabs alone. Ordinary text and the page-list background act on the current page.
 - To check which page the menu acts on, start on page A and right-click page B. Choose **MoreTabs → Pin tab**. B should be active under **Pinned**, and clicking the original tab should take you back to A. Choosing **MoreTabs → Open in new tab** for B should return to its pinned tab.
-- Click the **pin** at the left of a page tab to move it into **Pinned**. On the first tab in an expanded group, the collapse arrow comes first, followed by the pin and the bookmark star. On a collapsed group's visible tab, the pin comes first. A pinned tab shows a filled pin. Click it again to return the tab to its saved order among regular tabs.
+- Click the **pin** at the left of a page tab to move it into **Pinned**. The pin and bookmark star stay on the page face when you expand or collapse the group. A pinned tab shows a filled pin. Click it again to return the tab to its saved order among regular tabs.
 - Click the **star** just to the right of the pin to bookmark the page. A filled star means the page is already bookmarked, including when you reopen its tab. Click the filled star to remove the bookmark. With a page tab or a tab-list row focused, **Ctrl+P** toggles its pin and **Ctrl+D** toggles its bookmark.
 - Leave the prototype running when closing OneNote. When OneNote reopens, MoreTabs restores the tabs, checks the tab row's visibility and position, and reconnects the page menu. To switch to an updated prototype, exit the running MoreTabs instance once and start the updated `Run-MoreTabs.cmd`. After a Windows restart, launch MoreTabs again.
 
 Tabs, bookmarks and Floaties share one user-local file at `%LOCALAPPDATA%\MoreNotes\MoreTabs\working-set.xml`. Each edit saves the reference ID, caption and OneNote desktop hyperlink when available. Floatie contents are read into memory when opened. File updates merge under a short write lock and replace the prior version atomically. Separate attached windows use the same saved working set. The saved file contains notebook metadata and belongs outside public diagnostics.
 
-The launcher registers the page-menu helper for the current user. Each build has its own COM class and assembly identity. MoreTabs checks for confirmation from the registered build after OneNote starts. If Office reports a connection while that confirmation is missing, MoreTabs asks it to reload the helper once. The launcher prints **OneNote initialized this build's MoreTabs page menu** when the current helper confirms it loaded. For a manual check use the MoreTabs **gear → Connect OneNote page menu**. If OneNote has disabled the add-in, its status is available under **File → Options → Add-ins**. From the checkout, `& .\addins\page-tabs\tools\Set-MoreTabsPageMenu.ps1 -Mode Status` checks registration and ribbon initialization. Use `-Mode Remove` to unregister the helper.
+The launcher registers the page-menu helper for the current user. Each build has its own COM class and assembly identity. MoreTabs checks the menu when it attaches to a visible editor. A connected menu stays loaded for the Office session, including through MoreTabs updates. An updated menu loads on the next normal OneNote start. The launcher prints **OneNote initialized this build's MoreTabs page menu** when the current helper confirms it loaded. MoreTabs waits for an available editor, retries when Office is busy and checks the loaded menu automatically. If OneNote has disabled the add-in, its status is available under **File → Options → Add-ins**. From the checkout, `& .\addins\page-tabs\tools\Set-MoreTabsPageMenu.ps1 -Mode Status` checks registration and ribbon initialization. Use `-Mode Remove` to unregister the helper.
 
 MoreTabs first navigates using the saved page ID. If OneNote rejects it, MoreTabs tries the saved OneNote link in the same window. An unavailable page stays in the list for retry or removal. Restoring caret position, selection and scroll offset remains unverified.
 
@@ -286,7 +345,7 @@ Run the launcher with `-Mode HandsOn` in a desktop PowerShell window. Wait for t
 1. From Dashboard in MoreTabs A, click **Schedule** in OneNote's own page list. The same tab should keep its colored bar and become Schedule, alongside the original Schedule tab. Use **Back** and watch the first tab return to Dashboard. Choose **+ → New Quick Note**, name it in its title field, and check that its active tab adopts the title.
 2. From **Dashboard / MoreTabs A**, put the caret in the page body and press **Ctrl+Alt+F6** to focus the active page tab. Press **Right** twice and **Enter** to open Dashboard in MoreTabs B. Without clicking, type `MoreTabs focus OK`. Try **Ctrl+Alt+F6** followed by **Escape** to return without navigating. The interactive prototype requests the shortcut while its editor is in the foreground and reports any registration conflict. Left and Right select a strip item, Enter activates it, and Escape exits the strip.
 3. In each dock position, drag a side, the bottom edge and a corner of the window. Watch the strip during the drag and while holding the edge still before releasing it. Check that it stays visible in the selected dock and that the adjacent native controls remain usable. Maximize and restore the window, then collapse and expand the ribbon. If available, move the window to a display with a different scale setting.
-4. Open **…** at the right end of the strip and choose **Close prototype**. The output reports displayed test pages, highlighting, sampled layout changes, DPI and whether the B page body contains the marker. The operator supplies the observations about input method and focus. A normal exit alone does not establish that each step was exercised.
+4. Click the **Close prototype** bomb in **Tools**. The output reports displayed test pages, highlighting, sampled layout changes, DPI and whether the B page body contains the marker. The operator supplies the observations about input method and focus. A normal exit alone does not establish that each step was exercised.
 
 ### Live desktop verification
 
@@ -314,6 +373,14 @@ In the first hands-on run, the native page-list and Back sequence displayed Sche
 
 The revised prototype provides Ctrl+Alt+F6 as a direct keyboard entry point. A controlled window test starts in an editor field, focuses the strip, selects an adjacent tab with Right and Enter, then verifies Escape returns without navigating. Live keyboard results require the desktop retest.
 
+### Native editor hosting trial for the triangle Floatie
+
+On December 3, 2026, the [native Floatie hosting probe](tools/Test-MoreTabsNativeFloatieHost.ps1) ran against desktop OneNote 16.0.20729.20000 x64 on Windows 26300.10075 at 96 DPI. With a page selected, the test attempted to activate the registered OneNote application inside a Windows Forms ActiveX host. Activation returned `REGDB_E_CLASSNOTREG` (`0x80040154`) before an editor appeared. OneNote reported one window before and after the test and retained the selected page.
+
+Both live automation objects (application and window) answered the identity query and returned `E_NOINTERFACE` for `IOleObject`, `IOleInPlaceObject`, and `IOleDocument`. The frame contained one native page canvas. Asking that canvas for an Office native object model returned `E_FAIL`. The section file class registered shell commands and an icon. These paths produced no independent editor for the balloon, so native typing, focus, and dismissal could not be tested. At the time of this trial, the triangle balloon used a separate MoreTabs text editor.
+
+On the same desktop build, OneNote exported a synthetic page from an inactive local notebook as MHTML. The active page and window count were the same before and after export. The 0.2.28 balloon displayed both positioned outlines, bold and italic text, and the embedded 24 × 16 picture. Ctrl+C placed the selected phrase and HTML on the Windows clipboard; pasting into a native text field reproduced the phrase. The app reads the exported HTML and pictures into memory and deletes the temporary archive. Each open requests a fresh export. Changes made elsewhere while the balloon is open appear when it is reopened.
+
 ### Earlier measurements and controlled tests
 
 The Floatie paper reader was checked against 114 pages in the five English stationery files shipped with OneNote 16.0.20719.20000 x64 on Windows build 26300. Each check isolated one page in memory while retaining its original revision and property data. The reader recovered all 16 custom colors, including the green template’s `#ECF0E5`, and identified the 98 automatic pages. A separate Windows viewer test verified the green content and pointer on the first click with another page active and no previously saved paper color.
@@ -335,7 +402,7 @@ Prove same-window navigation and the requested placement on Windows desktop. Use
 | Test | Acceptance criteria |
 | --- | --- |
 | Placement | With the Quick Access Toolbar below the ribbon and horizontal section tabs active, the new strip occupies its own row directly between the toolbar and native notebook/section row. Both native rows and the editor remain fully visible and clickable. Capture before and after views of test content. |
-| New tab and navigation | Open **Bookmarks → New tab (+)** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
+| New tab and navigation | Open **MoreTabs → +** and dismiss it. The page and tab count should stay the same. Reopen it, pick a page in another notebook, and check that it opens in a separate focused tab. Return to the original tab to check its page. Choose **+ → New Quick Note** to verify the configured Quick Notes destination. |
 | Native navigation | Use the page list, section navigation or Back to visit a page with no open tab. The active tab follows it. Visit a page that already has a tab and verify it becomes active, retains its pin state and leaves the previous tab pointing to its original page. |
 | Layout | Resize and maximize/restore the window. Collapse/expand the ribbon. Check at 100% and 150% scaling and across monitors with different scaling when available. Verify alignment, click targets, native controls and page content each time. Record unavailable configurations as untested. |
 | Keyboard focus | Navigate and activate tabs with the keyboard, return focus to the page, and type into a test page. Repeat after using native navigation. No stolen keystrokes, unexpected window activation or focus trap. |

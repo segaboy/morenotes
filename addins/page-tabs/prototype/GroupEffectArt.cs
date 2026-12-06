@@ -10,34 +10,49 @@ internal static class GroupEffectArt
     private static readonly Color[] leaves = { Color.FromArgb(186, 220, 102, 39), Color.FromArgb(188, 246, 178, 50),
         Color.FromArgb(176, 179, 66, 57), Color.FromArgb(174, 203, 154, 69) };
 
-    internal static void DrawFalling(Graphics g, double progress, bool foliage)
+    internal static void DrawFalling(Graphics g, double progress, GroupEffect kind)
     {
         // Fixed starting positions keep particles continuous across frames. The
         // travel wraps just outside the row so a flake or leaf can enter gradually.
-        int count = foliage ? 9 : 26;
+        bool drifting = kind != GroupEffect.Snowfall;
+        int count = drifting ? 9 : 26;
         for (int i = 0; i < count; i++)
         {
             double phase = 2 * Math.PI * progress + i * 2.4;
             int laps = i % 4 == 0 ? 2 : 1;
-            float x = (float)((i * 67 + 13) % Width + (foliage ? 10 : 4) * Math.Sin(phase));
+            float x = (float)((i * 67 + 13) % Width + (drifting ? 10 : 4) * Math.Sin(phase));
             float y = (float)(((progress * laps + i * .618034 + .14) % 1) * 58 - 9);
-            DrawParticle(g, x, y, i, phase, foliage);
-            if (x < 9) DrawParticle(g, x + Width, y, i, phase, foliage);
-            else if (x > Width - 9) DrawParticle(g, x - Width, y, i, phase, foliage);
+            DrawParticle(g, x, y, i, phase, kind);
+            if (x < 9) DrawParticle(g, x + Width, y, i, phase, kind);
+            else if (x > Width - 9) DrawParticle(g, x - Width, y, i, phase, kind);
         }
     }
 
-    private static void DrawParticle(Graphics g, float x, float y, int i, double phase, bool foliage)
+    private static void DrawParticle(Graphics g, float x, float y, int i, double phase, GroupEffect kind)
     {
-        if (foliage)
+        if (kind != GroupEffect.Snowfall)
         {
             var saved = g.Save();
             g.TranslateTransform(x, y);
             g.RotateTransform((float)(i * 47 + 46 * Math.Sin(phase)));
             g.ScaleTransform(.42f + .58f * (float)Math.Abs(Math.Cos(phase)), 1);
             float size = .57f + .11f * (i % 4);
-            FallPalette.DrawLeaf(g, 0, .65f, size, 0, Color.FromArgb(75, 90, 49, 38));
-            FallPalette.DrawLeaf(g, 0, 0, size, 0, leaves[i % leaves.Length]);
+            if (kind == GroupEffect.DriftingPetals)
+            {
+                g.ScaleTransform(size, size);
+                using (var petal = new GraphicsPath())
+                using (var pink = new SolidBrush(i % 2 == 0 ? Color.FromArgb(210, 251, 180, 202) : Color.FromArgb(210, 233, 134, 177)))
+                {
+                    petal.AddBezier(0, 5, -8, 1, -6, -6, -1, -4);
+                    petal.AddBezier(-1, -4, 3, -8, 6, -2, 0, 5);
+                    g.FillPath(pink, petal);
+                }
+            }
+            else
+            {
+                FallPalette.DrawLeaf(g, 0, .65f, size, 0, Color.FromArgb(75, 90, 49, 38));
+                FallPalette.DrawLeaf(g, 0, 0, size, 0, leaves[i % leaves.Length]);
+            }
             g.Restore(saved);
             return;
         }

@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Xml.Linq;
 
 internal static class SavedSessionTests
 {
@@ -17,7 +18,7 @@ internal static class SavedSessionTests
         internal bool reopened;
         public string Current { get; private set; }
         public string SelectedPage(string sourceId) { return Current; }
-        public IEnumerable<System.Xml.Linq.XElement> PickerChildren(string parentId) { return Enumerable.Empty<System.Xml.Linq.XElement>(); }
+        public IEnumerable<XElement> PickerChildren(string parentId) { return Enumerable.Empty<XElement>(); }
         public Color SectionColor(string id) { return id == "a2" ? Color.Gold : Color.Indigo; }
         public Dictionary<string, BookmarkLocation> PageLocations(IEnumerable<string> ids, bool refresh = false)
         {
@@ -74,6 +75,28 @@ internal static class SavedSessionTests
             ExerciseDuplicateMigration(Path.Combine(directory, "duplicate-tabs.xml"));
             ExerciseFloatieReferences(Path.Combine(directory, "floaties.xml"));
             BookmarkTreeTests.Run(Path.Combine(directory, "bookmark-tree.xml"));
+            string toolsPath = Path.Combine(directory, "tools.xml");
+            File.WriteAllText(toolsPath, "<workingSet version='5' revision='old'><options/><tabs/><bookmarks/><floaties/></workingSet>");
+            var placements = new SessionStore(toolsPath);
+            Check(placements.Read().MenuTools.SequenceEqual(new[] { "Settings" }), "Legacy sessions must put Settings in the menu.");
+            placements.Change(s => s.PlaceTool("Settings", false));
+            Check(new SessionStore(toolsPath).Read().MenuTools.Count == 0, "An explicitly empty menu regained Settings after restart.");
+            Parallel.ForEach(new[] { "Home", "Forward" }, id => new SessionStore(toolsPath).Change(s => s.PlaceTool(id, true)));
+            var order = placements.Read().MenuTools;
+            placements.Change(s => s.PlaceTool(order[0], true));
+            Check(order.Count == 2 && order.Contains("Home") && order.Contains("Forward") &&
+                new SessionStore(toolsPath).Read().MenuTools.SequenceEqual(order), "Concurrent or repeated moves lost a tool or changed its order.");
+            var oldLayout = XElement.Load(toolsPath);
+            var options = oldLayout.Element("options");
+            options.Element("menuTools").Add(XElement.Parse("<tool id='Bookmarks'/>"));
+            options.Element("menuTools").Add(XElement.Parse("<tool id='NewTab'/>"));
+            options.Add(XElement.Parse("<hiddenTool id='NewTab'/>"));
+            options.Add(XElement.Parse("<hiddenTool id='Bookmarks'/>"), XElement.Parse("<hiddenTool id='Back'/>"));
+            oldLayout.Save(toolsPath);
+            var repaired = new SessionStore(toolsPath).Read();
+            Check(repaired.MenuTools.SequenceEqual(order) && repaired.HiddenTools.SetEquals(new[] { "Back" }) &&
+                !XElement.Load(toolsPath).Descendants().Any(e => WorkingSet.IsFixedTool((string)e.Attribute("id"))),
+                "Restoring the two permanent buttons must repair the saved layout and preserve other tool choices.");
             string path = Path.Combine(directory, "race.xml");
             Parallel.For(0, 8, i => new SessionStore(path).Change(s =>
                 WorkingSet.Keep(s.Bookmarks, new SavedPage(i.ToString(), "Duplicate title", ""))));
@@ -125,14 +148,14 @@ internal static class SavedSessionTests
             reference.PaperColor.ToArgb() == green.ToArgb() && reference.PaperRevision == paperRevision &&
             reopened.Floaties[1].PaperColor.IsEmpty && reopened.Tabs[0].Page.PaperColor.IsEmpty && reopened.Bookmarks[0].PaperColor.IsEmpty,
             "A restart or new runtime page ID lost confirmed paper or applied it to another reference.");
-        var savedXml = System.Xml.Linq.XElement.Load(path);
+        var savedXml = XElement.Load(path);
         Check((string)savedXml.Element("floaties").Element("page").Attribute("paperColor") == "#32CD32" &&
             savedXml.Descendants("page").Count(p => p.Attribute("paperColor") != null) == 1, "Only the matching Floatie should store paper.");
         const string newerRevision = "2026-02-12T09:00:00.000Z";
         var newer = otherWindow.Change(s => s.SetFloatiePaper(observed.Floaties[0], Color.Orchid, newerRevision));
         var defaultIcon = store.Change(s => s.SetFloatieEmoji(first, null));
         Check(defaultIcon.Floaties[0].FloatieEmoji == null && defaultIcon.Floaties[0].PaperColor.ToArgb() == Color.Orchid.ToArgb() &&
-            System.Xml.Linq.XElement.Load(path).Descendants("page").All(p => p.Attribute("emoji") == null),
+            XElement.Load(path).Descendants("page").All(p => p.Attribute("emoji") == null),
             "Resetting a Floatie icon overwrote a concurrent change to its paper or left the emoji behind.");
         var delayed = store.Change(s => s.SetFloatiePaper(reference, Color.Empty, paperRevision));
         Check(newer.Floaties[0].Id == "a2" && delayed.Revision == defaultIcon.Revision &&
@@ -153,7 +176,7 @@ internal static class SavedSessionTests
 
     private static void ExerciseLegacyTabs(string path)
     {
-        var hierarchy = System.Xml.Linq.XElement.Parse(
+        var hierarchy = XElement.Parse(
             "<Notebooks xmlns='urn:test'><Notebook ID='a' name='Shared' nickname='Field book' color='#2468AC'>" +
             "<SectionGroup ID='g' name='Projects'><SectionGroup ID='h' name='Studio'><Section ID='s1' name='Drawings' color='#FFFFFF'/>" +
             "<Section ID='s3' name='Weekly'/></SectionGroup><Section ID='s4' name='Weekly'/></SectionGroup>" +
@@ -246,7 +269,7 @@ internal static class SavedSessionTests
             repaired.CollapsedGroups[WorkingSet.PinnedGroupKey] == survivor.Key && repaired.CombinedGroups.Single().SelectedTab == "same-title" &&
             repaired.Bookmarks.Single().Id == "unrelated" && repaired.Floaties.Single().Id == "old",
             "Repair lost tab order, pin state, durable references, group selections, or distinct pages with the same title.");
-        var saved = System.Xml.Linq.XElement.Load(path);
+        var saved = XElement.Load(path);
         Check(saved.Element("tabs").Elements("page").Count() == 2 && repaired.Revision != "old" &&
             store.Read().Revision == repaired.Revision, "Duplicate repair was not persisted exactly once.");
 
@@ -301,7 +324,7 @@ internal static class SavedSessionTests
                 {
                     strip.Attach(layout.Reserve(false, false), layout);
                     strip.RestoreOrSeed();
-                    Check(strip.TabCount == 1 && strip.IsSelected("a1") == (attachment == 0), "New editor lost the prior working set.");
+                    Check(strip.TabCount == (attachment == 0 ? 1 : 2) && strip.IsSelected(source.Current), "New editor lost the prior working set.");
                     if (attachment == 1)
                     {
                         PrototypeTests.CheckReattachedTabRow(strip, layout);
@@ -366,11 +389,17 @@ internal static class SavedSessionTests
                         }
                         resumed &= strip.Visible && strip.Host.Enabled && layout.StillReserved(strip.Host.StripBounds) &&
                             strip.ActiveTabKey == selected && layout.AtBottom == (attachment == 1);
-                        closeHost.Stop();
-                        frame.Close();
+                        if (attachment == 1 && frame.Visible)
+                        {
+                            frame.Hide(); // A closing OneNote frame can remain alive during background cleanup.
+                            closeHost.Interval = 2000;
+                        }
+                        else { closeHost.Stop(); frame.Close(); }
                     };
                     closeHost.Start();
                     Check(Program.RunInteractive(layout, strip, null), "Losing the host did not request reattachment.");
+                    if (attachment == 1)
+                        Check(!frame.Visible && frame.IsHandleCreated, "MoreTabs must detach while the hidden editor is still alive.");
                     Check(hidden && backstage && modal && resumed && reusedDocument, String.Format(
                         "File/Options dock {0}: hidden navigation {1}, Backstage {2}, modal {3}, returned {4}, reused document {5}.",
                         attachment, hidden, backstage, modal, resumed, reusedDocument));
@@ -452,7 +481,8 @@ internal static class SavedSessionTests
                     Check(b.Id == "b1" && b.Link == PageLink, "The tab's star did not bookmark the displayed page.");
                     store.Change(s => { s.HomePage = b; s.NewNoteSectionId = "section-b"; s.NewNoteSectionName = "B & C / Projects"; return true; });
                     strip.CloseTab(store.Read().Tabs.Single(t => t.Page.Matches(b)));
-                    Check(strip.TabCount == 2 && source.Current == "b1", "Closing a tab navigated or changed the wrong tab.");
+                    Check(strip.TabCount == 2 && source.Current == "a2" && strip.IsSelected("a2"),
+                        "Closing the active tab must restore the previously used pinned page in the editor.");
                     var pinnedCaption = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Pinned);
                     Check(pinnedCaption.Visible, "Pinned must be visible with an individually pinned tab.");
                     PrototypeTests.ClickCaption(pinnedCaption);
@@ -491,15 +521,17 @@ internal static class SavedSessionTests
                     var themeSummary = ((TabRenderer)strip.Renderer).HighContrast ? "Windows high contrast" : "Fall";
                     Check(PrototypeTests.Option(strip, "Appearance").AccessibleDescription == themeSummary &&
                         PrototypeTests.Option(strip, "Tab layout").AccessibleDescription == "Notebook grouping off" &&
-                        PrototypeTests.Option(strip, "Toolbar buttons").AccessibleDescription == "5 of 6 visible" &&
+                        PrototypeTests.Option(strip, "Toolbar buttons").AccessibleDescription == String.Format("{0} of {1} visible",
+                            PrototypeTests.Option(strip, "Toolbar buttons").DropDownItems.Count - 1,
+                            PrototypeTests.Option(strip, "Toolbar buttons").DropDownItems.Count) &&
                         PrototypeTests.Option(strip, "Page destinations").AccessibleDescription == "Home set · Custom section",
                         "The four category summaries must reflect the settings from the prior process.");
                     var pinned = strip.Items.OfType<PageTabButton>().First();
                     Check(((SavedTab)pinned.Tag).Pinned && ((SavedTab)pinned.Tag).Page.Id == "a2", "Pinned group did not survive restart.");
                     AppearanceTests.CheckGroupDividers(strip, 2);
-                    Check(strip.TabCount == 2 && stored.Tabs.Select(t => t.Page.Id).SequenceEqual(new[] { "a1", "a2" }) &&
-                        source.Current == "untracked" && !strip.IsSelected("a1"), "Restoration changed the page or lost the tab order.");
-                    Check(strip.Items.OfType<PageTabButton>().All(t => !t.Checked && t.SectionColor == source.SectionColor(((SavedTab)t.Tag).Page.Id)),
+                    Check(strip.TabCount == 3 && stored.Tabs.Select(t => t.Page.Id).SequenceEqual(new[] { "a1", "a2", "untracked" }) &&
+                        source.Current == "untracked" && strip.IsSelected("untracked"), "Restoration changed the page or lost the tab order.");
+                    Check(strip.Items.OfType<PageTabButton>().All(t => t.Checked == (((SavedTab)t.Tag).Page.Id == source.Current) && t.SectionColor == source.SectionColor(((SavedTab)t.Tag).Page.Id)),
                         "An inactive tab was restored without its section stripe.");
                     var saved = stored.Bookmarks.Single();
                     Check(saved.Caption == "Dashboard / B & C", "Bookmark caption did not round trip.");
@@ -524,41 +556,41 @@ internal static class SavedSessionTests
                     PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.CloseBounds, false);
                     PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds, false);
                     Check(dropdown.DropDown.Visible && store.Read().Bookmarks.Count == 1 && source.Current == "untracked" &&
-                        strip.TabCount == 2, "Dragging off a bookmark icon removed, opened, or pinned it.");
+                        strip.TabCount == 3, "Dragging off a bookmark icon removed, opened, or pinned it.");
                     PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds);
                     var opened = strip.Items.OfType<PageTabButton>().Single(t => t.Checked);
-                    Check(source.Current == "b2" && strip.TabCount == 3 && strip.IsSelected("b2") &&
+                    Check(source.Current == "b2" && strip.TabCount == 4 && strip.IsSelected("b2") &&
                         opened.Bookmarked && ((SavedTab)opened.Tag).Pinned && store.Read().Bookmarks.Count == 1,
                         "Pinning a closed bookmark must resolve its changed ID and activate a single pinned, bookmarked tab.");
                     dropdown.ShowDropDown();
                     offlineRow = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
                     Check(offlineRow.Pinned, "A pinned bookmark must show the filled pin when the menu opens.");
                     PrototypeTests.ClickInlineTarget(offlineRow, offlineRow.PinBounds);
-                    Check(strip.TabCount == 3 && ((SavedTab)opened.Tag).Pinned && opened.Checked,
+                    Check(strip.TabCount == 4 && ((SavedTab)opened.Tag).Pinned && opened.Checked,
                         "Clicking an already-pinned bookmark must focus its tab and retain its pin.");
                     dropdown.ShowDropDown();
                     PrototypeTests.LeftClickItem(dropdown.DropDownItems.OfType<PageMenuRow>().Single());
-                    Check(source.Current == "b2" && opened.Checked && strip.TabCount == 3, "Activating a bookmark title changed its tab identity.");
+                    Check(source.Current == "b2" && opened.Checked && strip.TabCount == 4, "Activating a bookmark title changed its tab identity.");
                     strip.ClickKeepCurrent();
-                    Check(strip.TabCount == 3 && strip.IsSelected("b2"), "Changed runtime ID created a duplicate tab.");
+                    Check(strip.TabCount == 4 && strip.IsSelected("b2"), "Changed runtime ID created a duplicate tab.");
                     var gone = new SavedPage("missing", "Unavailable page", "onenote:missing");
                     strip.SaveBookmark(gone);
-                    Check(!strip.OpenSaved(gone) && strip.TabCount == 3 && store.Read().Bookmarks.Count == 2, "Failed navigation lost a bookmark.");
+                    Check(!strip.OpenSaved(gone) && strip.TabCount == 4 && store.Read().Bookmarks.Count == 2, "Failed navigation lost a bookmark.");
                     dropdown.ShowDropDown();
                     var missing = dropdown.DropDownItems.OfType<PageMenuRow>().Single(i => i.Text == "Unavailable page");
                     PrototypeTests.ClickInlineTarget(missing, missing.PinBounds);
-                    Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 2 && source.Current == "b2",
+                    Check(strip.TabCount == 4 && store.Read().Bookmarks.Count == 2 && source.Current == "b2",
                         "An unavailable bookmark acquired a phantom pin or changed the editor.");
                     if (!dropdown.DropDown.Visible) dropdown.ShowDropDown();
                     missing = dropdown.DropDownItems.OfType<PageMenuRow>().Single(i => i.Text == "Unavailable page");
                     PrototypeTests.ClickInlineTarget(missing, missing.CloseBounds);
-                    Check(store.Read().Bookmarks.Single().Matches(saved) && source.Current == "b2" && strip.TabCount == 3,
+                    Check(store.Read().Bookmarks.Single().Matches(saved) && source.Current == "b2" && strip.TabCount == 4,
                         "The bookmark X must remove exactly the clicked reference and preserve the editor and tabs.");
                     dropdown.HideDropDown();
                     dropdown.ShowDropDown();
                     var last = dropdown.DropDownItems.OfType<PageMenuRow>().Single(r => r.HasPage);
                     PrototypeTests.ClickInlineTarget(last, last.CloseBounds);
-                    Check(strip.TabCount == 3 && store.Read().Bookmarks.Count == 0 && !opened.Bookmarked &&
+                    Check(strip.TabCount == 4 && store.Read().Bookmarks.Count == 0 && !opened.Bookmarked &&
                         opened.Checked && ((SavedTab)opened.Tag).Pinned, "Removing the bookmark must clear its star while keeping the active pinned tab.");
                     dropdown.ShowDropDown();
                     var emptySection = dropdown.DropDownItems.OfType<PageMenuRow>().Single();
@@ -572,28 +604,29 @@ internal static class SavedSessionTests
                     Check(dropdown.DropDownItems.Count == 1 && dropdown.DropDownItems[0].Name == "NewTab",
                         "Removing the remaining notebook bookmarks must empty the list.");
                     dropdown.HideDropDown();
-                    foreach (var tab in store.Read().Tabs) strip.CloseTab(tab);
+                    // Reproduce an empty working set written by an older version.
+                    store.Change(s => { s.Tabs.Clear(); return true; });
                     PrototypeTests.Option(strip, "Appearance", "RoboCop").PerformClick();
                     break;
                 case "empty":
-                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.RoboCop,
+                    Check(((TabRenderer)strip.Renderer).Theme.Id == "robocop",
                         "A fresh process did not restore the RoboCop theme.");
-                    Check(strip.TabCount == 0 && store.Read().Bookmarks.Count == 0, "An intentionally empty session was reseeded.");
-                    AppearanceTests.CheckGroupDividers(strip, 0);
+                    Check(strip.TabCount == 1 && strip.IsSelected("untracked") && store.Read().Bookmarks.Count == 0, "A legacy empty session must give the visible page one active tab.");
+                    AppearanceTests.CheckGroupDividers(strip, 1);
                     PrototypeTests.Option(strip, "Appearance", "ALF").PerformClick();
                     break;
                 case "alf-restart":
-                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.ALF && strip.TabCount == 0,
+                    Check(((TabRenderer)strip.Renderer).Theme.Id == "alf" && strip.TabCount == 1 && strip.IsSelected("untracked"),
                         "The ALF theme did not survive a restart.");
                     PrototypeTests.Option(strip, "Appearance", "Christmas").PerformClick();
                     break;
                 case "christmas-restart":
-                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Christmas && strip.TabCount == 0,
+                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Christmas && strip.TabCount == 1 && strip.IsSelected("untracked"),
                         "The Christmas theme did not survive a restart.");
                     PrototypeTests.Option(strip, "Appearance", "Racecar").PerformClick();
                     break;
                 case "racecar-restart":
-                    Check(((TabRenderer)strip.Renderer).Theme == MoreTabsTheme.Racecar && strip.TabCount == 0,
+                    Check(((TabRenderer)strip.Renderer).Theme.Id == "racecar" && strip.TabCount == 1 && strip.IsSelected("untracked"),
                         "The Racecar theme did not survive a restart.");
                     break;
                 default: throw new ArgumentException("Unknown session fixture phase.");

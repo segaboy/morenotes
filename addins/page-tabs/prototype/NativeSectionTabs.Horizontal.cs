@@ -48,6 +48,7 @@ internal sealed partial class NativeLayout
 
         int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
         plan.Header = Rectangle.FromLTRB(columns[0].Value.Left, body.Top, right, top);
+        plan.HeaderBackdropLeft = band.Left;
         int nativeTop = columns[0].Value.Top;
         if ((band.Left == body.Left || PinnedNavigationPane != IntPtr.Zero) &&
             columns.TrueForAll(column => column.Value.Top == nativeTop))

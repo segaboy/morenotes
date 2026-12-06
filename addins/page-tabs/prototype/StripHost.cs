@@ -4,11 +4,10 @@ using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// The arrow has its own column to the right of the ToolStrip's built-in overflow menu.
 internal sealed class StripHost : Panel
 {
     private readonly IntPtr frame;
-    private readonly ToolStrip tabRow;
+    private readonly PageStrip tabRow;
     private Rectangle reservedRow;
     private bool settingBounds;
     private NavigationBackdrop backdrop;
@@ -38,23 +37,22 @@ internal sealed class StripHost : Panel
     {
         Padding = new Padding(Padding.Left, top, Padding.Right, 0);
     }
-    internal readonly Panel Captions = new Panel { TabStop = false };
-    internal readonly DockArrow MoveButton = new DockArrow {
-        Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false, UseMnemonic = false
-    };
-    internal StripHost(IntPtr frame, ToolStrip strip)
+    private sealed class CaptionPanel : Panel
+    {
+        internal CaptionPanel() { DoubleBuffered = true; TabStop = false; }
+    }
+    internal readonly Panel Captions = new CaptionPanel();
+    internal StripHost(IntPtr frame, PageStrip strip)
     {
         this.frame = frame;
         tabRow = strip;
         SetStyle(ControlStyles.ResizeRedraw, true);
         Text = PageMenuCommand.HostName;
         Visible = false;
-        MoveButton.FlatAppearance.BorderSize = 0;
         strip.Dock = DockStyle.Fill;
         Controls.Add(strip);
         Controls.Add(Captions);
-        Controls.Add(MoveButton);
-        Captions.Paint += delegate(object sender, PaintEventArgs e) { PaintBackdrop(e.Graphics, e.ClipRectangle, Captions.Left); };
+        Captions.Paint += delegate(object sender, PaintEventArgs e) { PaintTabBackdrop(e.Graphics, e.ClipRectangle, Captions.Location); };
     }
 
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -67,7 +65,6 @@ internal sealed class StripHost : Panel
         // The captions and grids are sibling windows. They can survive an Office startup
         // layout that hid, froze or resized just the ToolStrip inside the reserved host.
         var area = DisplayRectangle;
-        area.Width = Math.Max(0, area.Width - MoveButton.Width);
         if (Captions.Visible)
         {
             area.Height = Math.Max(0, area.Height - Captions.Height);
@@ -110,6 +107,12 @@ internal sealed class StripHost : Panel
         backdrop.Paint(graphics, area, backdropLeft - offsetX, backdropWidth);
         return true;
     }
+    // Each native child samples the same material and panorama at its offset in the host.
+    internal void PaintTabBackdrop(Graphics graphics, Rectangle clip, Point origin)
+    {
+        PaintBackdrop(graphics, clip, origin.X);
+        tabRow.PaintEdgeScene(graphics, clip, origin);
+    }
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         base.OnPaintBackground(e);
@@ -151,6 +154,10 @@ internal sealed class StripHost : Panel
     protected override void WndProc(ref Message message)
     {
         if (!Disposing && HoldFrameReservation(ref message, reservedRow, settingBounds)) return;
+        // An unhandled mouse context request from either background window arrives here before reaching OneNote.
+        if (message.Msg == 0x007B && message.LParam != new IntPtr(-1) && Visible && Enabled &&
+            tabRow.ShowStripImageMenu(Control.FromHandle(message.WParam), new Point(unchecked((int)message.LParam.ToInt64()))))
+            return;
         if (message.Msg == 0x0084 && Padding.Horizontal != 0) // WM_NCHITTEST
         {
             int x = PointToClient(new Point(unchecked((int)message.LParam.ToInt64()))).X;
@@ -173,40 +180,14 @@ internal sealed class StripHost : Panel
         }
         base.WndProc(ref message);
     }
+    internal void SetCaptionRows(uint dpi, int extraHeight)
+    {
+        int height = HostChrome.CaptionRowHeight(dpi) + extraHeight;
+        if (Captions.Height != height) Captions.Height = height;
+    }
     internal void Style(TabRenderer palette)
     {
-        BackColor = MoveButton.BackColor = palette.Surface;
+        BackColor = palette.Surface;
         Captions.BackColor = palette.Surface;
-        // Center the names in all of the space between the tab edge and the edge of the band.
-        Captions.Height = HostChrome.CaptionHeight(palette.Dpi) + HostChrome.Px(3, palette.Dpi);
-        MoveButton.ForeColor = palette.Ink;
-        MoveButton.FlatAppearance.MouseOverBackColor = palette.Hover;
-        MoveButton.FlatAppearance.MouseDownBackColor = palette.Active;
-        MoveButton.Width = HostChrome.Px(32, palette.Dpi);
-    }
-}
-
-internal sealed class DockArrow : Button
-{
-    internal bool PointsUp;
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        float scale = Width / 32f;
-        float x = Width / 2f, y = Height / 2f, step = (PointsUp ? -1 : 1) * scale;
-        bool hovered = ClientRectangle.Contains(PointToClient(Cursor.Position));
-        bool highlighted = SystemInformation.HighContrast && hovered;
-        var host = Parent as StripHost;
-        if (host != null && !hovered && host.PaintBackdrop(e.Graphics, e.ClipRectangle, Left) && Focused && ShowFocusCues)
-            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2), ForeColor, BackColor);
-        using (var pen = new Pen(highlighted ? SystemColors.HighlightText : ForeColor, 1.6f * scale))
-        {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            pen.StartCap = pen.EndCap = LineCap.Round;
-            pen.LineJoin = LineJoin.Round;
-            e.Graphics.DrawLine(pen, x, y - 5 * step, x, y + 5 * step);
-            e.Graphics.DrawLines(pen, new[] { new PointF(x - 4 * scale, y + step), new PointF(x, y + 5 * step),
-                new PointF(x + 4 * scale, y + step) });
-        }
     }
 }

@@ -26,8 +26,8 @@ internal abstract class BookmarkScopeItem : ToolStripMenuItem
             if (header != null) header.LastItem = member;
         }
     }
-    private bool RoundTop { get { return this is BookmarkHeader; } }
-    private bool RoundBottom { get { return this == GroupLast; } }
+    private bool RoundTop { get { return this is BookmarkHeader || this is MenuToolsRow; } }
+    private bool RoundBottom { get { return this == GroupLast || this is MenuToolsRow; } }
     internal int TopInset(uint dpi) { return GroupHeader == null || RoundTop ? HostChrome.Px(2, dpi) : 0; }
     internal int BottomInset(uint dpi) { return GroupHeader == null || RoundBottom ? HostChrome.Px(2, dpi) : 0; }
     protected int RowHeight(uint dpi)
@@ -42,20 +42,25 @@ internal abstract class BookmarkScopeItem : ToolStripMenuItem
         int left = face.Left + inset, right = face.Right - inset;
         int top = face.Top + (RoundTop ? inset : 0);
         int bottom = face.Bottom - (GroupHeader == null || RoundBottom ? inset : 0);
-        int diameter = Math.Min(2 * (TabRenderer.CornerRadius(dpi) - inset), Math.Min(right - left, bottom - top));
+        return FaceOutline(Rectangle.FromLTRB(left, top, right, bottom), TabRenderer.CornerRadius(dpi) - inset, RoundTop, RoundBottom);
+    }
+    internal static GraphicsPath FaceOutline(Rectangle face, int radius, bool roundTop, bool roundBottom)
+    {
+        int left = face.Left, top = face.Top, right = face.Right, bottom = face.Bottom;
+        int diameter = Math.Min(2 * radius, Math.Min(face.Width, face.Height));
         var path = new GraphicsPath();
         if (right <= left || bottom <= top) return path;
-        if (diameter <= 0 || !RoundTop && !RoundBottom)
+        if (diameter <= 0 || !roundTop && !roundBottom)
             path.AddRectangle(Rectangle.FromLTRB(left, top, right, bottom));
         else
         {
-            if (RoundTop)
+            if (roundTop)
             {
                 path.AddArc(left, top, diameter, diameter, 180, 90);
                 path.AddArc(right - diameter, top, diameter, diameter, 270, 90);
             }
             else path.AddLine(left, top, right, top);
-            if (RoundBottom)
+            if (roundBottom)
             {
                 path.AddArc(right - diameter, bottom - diameter, diameter, diameter, 0, 90);
                 path.AddArc(left, bottom - diameter, diameter, diameter, 90, 90);
@@ -113,6 +118,9 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
     private BookmarkScopeItem contextItemPressed;
     private PageMenuAction pressedAction;
     private bool canceledPress;
+    private string pressedTool;
+    private MenuToolsRow pressedToolRow;
+    private MouseButtons toolPressButton;
 
     private static PageMenuAction ActionAt(ToolStripItem item, Point point)
     {
@@ -141,6 +149,14 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        pressedToolRow = GetItemAt(e.Location) as MenuToolsRow;
+        if (pressedToolRow != null)
+        {
+            pressedTool = pressedToolRow.ToolAtMenuPoint(e.Location);
+            toolPressButton = e.Button;
+            canceledPress = false;
+            return;
+        }
         if (e.Button == MouseButtons.Right) { contextItemPressed = BookmarkContextAt(e.Location); return; }
         if (e.Button != MouseButtons.Left) return;
         canceledPress = false;
@@ -150,6 +166,19 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        var tools = GetItemAt(e.Location) as MenuToolsRow;
+        var started = pressedToolRow;
+        pressedToolRow = null;
+        if (started != null || tools != null)
+        {
+            if (!canceledPress && tools != null && tools == started && toolPressButton == e.Button &&
+                pressedTool != null && tools.ToolAtMenuPoint(e.Location) == pressedTool)
+            {
+                if (e.Button == MouseButtons.Left) tools.Activate(pressedTool, false);
+                else if (e.Button == MouseButtons.Right) tools.Context(pressedTool, e.Location);
+            }
+            return;
+        }
         if (e.Button == MouseButtons.Right)
         {
             var itemPressed = contextItemPressed;
@@ -184,12 +213,14 @@ internal sealed partial class PageActionMenu : ToolStripDropDownMenu
     }
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
-        if (!Capture && pressedItem != null) canceledPress = true;
+        if (!Capture && (pressedItem != null || pressedToolRow != null)) canceledPress = true;
         base.OnMouseCaptureChanged(e);
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
         var selected = Items.Cast<ToolStripItem>().FirstOrDefault(item => item.Selected && item.Enabled);
+        var tools = selected as MenuToolsRow;
+        if (tools != null && tools.HandleKey(keys)) return true;
         var header = selected as BookmarkHeader;
         var row = selected as PageMenuRow;
         if (selected != null && (keys == Keys.Apps || keys == (Keys.Shift | Keys.F10)) &&
@@ -245,7 +276,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
     internal readonly bool HasPage;
     private readonly bool showShrug;
     internal bool Pinned, Bookmarked;
-    internal GroupPattern BookmarkPattern;
+    internal ArtChoice<GroupPattern> BookmarkPattern;
     internal bool BookmarkPatternAnimated;
     internal Func<ToolStripMenuItem> CreatePatternMenu;
     internal Rectangle PageFace
@@ -283,7 +314,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             showShrug ? SectionName + " has no bookmarked pages" : SectionName;
         AccessibleDescription = description + (bookmark == null ?
             ". Delete removes the bookmark. Ctrl+P opens it as a pinned tab." :
-            ". Delete closes the tab. Ctrl+P toggles its pin. Ctrl+D toggles its bookmark.");
+            (close == null ? ". Last open tab. " : ". Delete closes the tab. ") + "Ctrl+P toggles its pin. Ctrl+D toggles its bookmark.");
         ToolTipText = description;
     }
 
@@ -420,7 +451,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             layer = g.Save();
             g.SetClip(pageFace, CombineMode.Intersect);
             g.FillPath(body, shape);
-            if (BookmarkPattern != GroupPattern.None && !palette.HighContrast)
+            if (BookmarkPattern != GroupPattern.None && !palette.HighContrast && !palette.SuppressDecorations)
             {
                 g.SetClip(shape, CombineMode.Intersect);
                 var menu = Owner as PageActionMenu;
@@ -445,6 +476,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
         }
         g.Restore(saved);
         if (close != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+        else if (bookmark != null && Pinned) palette.PaintCloseGlyph(g, ButtonBounds(0), SystemColors.GrayText, fill, false);
         if (pin != null) palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
         if (bookmark != null) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, fill, Bookmarked, hovered == PageMenuAction.Bookmark);
         int titleLeft = face.Left + ActionsWidth + Px(22);

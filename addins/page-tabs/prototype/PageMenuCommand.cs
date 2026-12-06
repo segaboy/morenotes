@@ -34,6 +34,7 @@ internal static class PageMenuCommand
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -45,29 +46,53 @@ internal static class PageMenuCommand
     // Keep the same receiver name so older helpers loaded in OneNote can still open tabs.
     internal static void AdvertisePin(IntPtr window, bool available)
     {
-        if (available) SetProp(window, PinCapability, (IntPtr)1);
+        if (available) SetProp(window, PinCapability, (IntPtr)2);
         else RemoveProp(window, PinCapability);
     }
 
     internal static IntPtr ForegroundEditor()
     {
-        var foreground = GetForegroundWindow();
-        var root = GetAncestor(foreground, 2); // GA_ROOT
-        if (root != IntPtr.Zero && FindWindowEx(root, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero) return root;
-        var owner = GetAncestor(foreground, 3); // GA_ROOTOWNER for a native popup.
-        return owner != IntPtr.Zero && FindWindowEx(owner, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero ? owner : IntPtr.Zero;
+        return EditorFrame(GetForegroundWindow());
     }
 
-    internal static bool Request(IntPtr window, bool pageList, bool pin = false)
+    private static IntPtr EditorFrame(IntPtr window)
     {
-        var frame = GetAncestor(window, 2);
-        if (frame == IntPtr.Zero) return false;
-        var host = FindWindowEx(frame, IntPtr.Zero, null, HostName);
-        if (host == IntPtr.Zero || !IsWindowVisible(host) || !IsWindowEnabled(host)) return false;
-        // Only updated strips expose this receiver. Never wait on a UI thread that may be calling OneNote.
-        var target = FindWindowEx(host, IntPtr.Zero, null, ReceiverName);
-        if (target == IntPtr.Zero || (pin && GetProp(target, PinCapability) == IntPtr.Zero)) return false;
-        return PostMessage(target, pin ? PinFromMenu : OpenFromMenu, pageList ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
+        // A ribbon context can identify a child or an owned popup. Stop at the first
+        // editor even when its strip has not attached. Never route into another editor.
+        for (var root = GetAncestor(window, 2); root != IntPtr.Zero; root = GetAncestor(GetWindow(root, 4), 2))
+            if (FindWindowEx(root, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero ||
+                FindWindowEx(root, IntPtr.Zero, null, HostName) != IntPtr.Zero) return root;
+        return IntPtr.Zero;
+    }
+
+    internal static bool Request(IntPtr window, bool pageList, bool pin = false, bool background = false)
+    {
+        return TryRequest(window, pageList, pin, background) == null;
+    }
+
+    // On failure, tell the caller which part of the route was unavailable.
+    internal static string TryRequest(IntPtr window, bool pageList, bool pin, bool background)
+    {
+        var frame = EditorFrame(window);
+        if (frame == IntPtr.Zero) return "Open the MoreTabs page menu in the OneNote window containing the tab strip.";
+        var host = IntPtr.Zero;
+        string reason = "The MoreTabs strip has not attached to this OneNote window. Open the page menu again once the strip appears.";
+        while ((host = FindWindowEx(frame, host, null, HostName)) != IntPtr.Zero)
+        {
+            if (!IsWindowVisible(host) || !IsWindowEnabled(host)) continue;
+            var target = FindWindowEx(host, IntPtr.Zero, null, ReceiverName);
+            if (target == IntPtr.Zero) continue;
+            var capability = GetProp(target, PinCapability);
+            if (pin && capability == IntPtr.Zero)
+            {
+                reason = "The strip in this window supports opening tabs. Update MoreTabs to use Pin tab.";
+                continue;
+            }
+            int kind = pageList ? 1 : background && capability == (IntPtr)2 ? 2 : 0;
+            if (PostMessage(target, pin ? PinFromMenu : OpenFromMenu, (IntPtr)kind, IntPtr.Zero)) return null;
+            reason = "Windows could not deliver the command to the MoreTabs strip. Reopen the page menu and try again.";
+        }
+        return reason;
     }
 
     // Older helpers can stay loaded in OneNote until it restarts and still send an explicit page ID.

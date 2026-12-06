@@ -26,7 +26,8 @@ internal static class FloatieTests
         CheckPaperResolver();
         CheckAnchorLimits();
         CheckPageColors();
-        CheckToolsFloatieOverflow();
+        CheckPinnedFloatieLayout();
+        CheckWrappedFloatieReservation();
         string path = Path.Combine(Path.GetTempPath(), "MoreTabs-floaties-" + Guid.NewGuid().ToString("N") + ".xml");
         try
         {
@@ -39,34 +40,6 @@ internal static class FloatieTests
             File.Delete(path + ".lock");
         }
         Console.WriteLine("PASS Floaties: saved references, custom and automatic paper, inset callouts at both docks, scrolling, copying and opening a new active tab from the bookmark button.");
-    }
-
-    private static void CheckNativeExport(PrototypeTests.TestPages pages, FloatiePageButton icon, PageStrip strip, bool bottom)
-    {
-        string existingPage = pages.Current, activeTab = strip.ActiveTabKey;
-        string exportPath = null;
-        int binaryReads = pages.FloatieBinaryReads;
-        pages.FloatiePublisher = (page, path) => {
-            Check(page.Matches((SavedPage)icon.Tag) && !File.Exists(path), "The wrong page or a reused file was passed to Publish.");
-            exportPath = path;
-            if (bottom) File.WriteAllText(path, "incomplete export");
-            else FloatieFixedDocumentTests.WriteSample(path);
-        };
-        try
-        {
-            Click(icon);
-            using (var viewer = Application.OpenForms.OfType<FloatieViewer>().Single())
-            {
-                Check((viewer.Viewport == null) == !bottom && viewer.OpenTabButton != null &&
-                    pages.FloatieBinaryReads == binaryReads + (bottom ? 1 : 0),
-                    "The Floatie must prefer the native layout and only read embedded XML objects after export failure.");
-                Check(viewer.Visible && !viewer.Bounds.IntersectsWith(icon.RectangleToScreen(icon.ClientRectangle)) &&
-                    strip.ActiveTabKey == activeTab && pages.Current == existingPage, "Opening a native preview moved or covered its source.");
-                viewer.Close();
-            }
-            Check(exportPath != null && !File.Exists(exportPath), "The Floatie retained its temporary export after closing.");
-        }
-        finally { pages.FloatiePublisher = null; }
     }
 
     private static void CheckPaperResolver()
@@ -211,12 +184,16 @@ internal static class FloatieTests
         }
     }
 
-    private static void CheckToolsFloatieOverflow()
+    private static void CheckPinnedFloatieLayout()
     {
         var store = new SessionStore(null);
         const int total = 25;
         store.Change(s => {
+            foreach (string id in new[] { "Bookmarks", "Back", "Forward", "Home", "NewNote" }) s.PlaceTool(id, true);
             for (int n = 1; n <= total; n++) s.Floaties.Add(new SavedPage("ref/" + n, "Reference " + n, ""));
+            s.SetFloatieEmoji(s.Floaties[0], "\u2757");
+            s.SetFloatieEmoji(s.Floaties[1], "\U0001F4A1");
+            s.SetGroupColor(WorkingSet.ToolsGroupKey, Color.FromArgb(44, 50, 127));
             return true;
         });
         var source = new PrototypeTests.TestPages();
@@ -230,19 +207,133 @@ internal static class FloatieTests
             strip.RestoreOrSeed();
             var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
             var visible = tools.Controls.OfType<FloatiePageButton>().Where(b => b.Visible && b.Tag is SavedPage).OrderBy(b => b.Left).ToArray();
-            var more = tools.Controls.OfType<FloatiePageButton>().Single(b => b.AccessibleName == "More Floaties");
-            Check(visible.Length > 0 && more.Visible && more.Text == "+" + (total - visible.Length) &&
-                visible.Last().Right <= more.Left && more.Right <= tools.ClientSize.Width - tools.Padding.Right,
-                "Tools must keep its last slot for a count of the remaining Floaties.");
-            strip.Host.Width = 170;
-            Application.DoEvents();
-            var fallback = strip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Floaties");
-            Check(fallback.Placement == ToolStripItemPlacement.Overflow, "Narrow Tools lost its Floaties overflow menu.");
-            fallback.ShowDropDown();
-            Check(fallback.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text)
-                .SequenceEqual(new[] { "Add Floatie" }.Concat(store.Read().Floaties.Select(p => p.BookmarkTitle))),
-                "An overflow menu omitted saved references or changed their order.");
-            fallback.HideDropDown();
+            var ring = tools.Controls.OfType<FloatiePicker>().Single();
+            Check(visible.Length == total && visible.Last().Right == ring.Left && ring.Right == tools.Width - tools.Padding.Right,
+                "An empty toolstrip must reserve space for every pinned Floatie and the right-aligned picker.");
+            foreach (uint dpi in new uint[] { 96, 120, 144, 168, 192 })
+            foreach (bool contrast in new[] { false, true })
+            {
+                strip.Attach(new Rectangle(0, 0, HostChrome.Px(800, dpi), HostChrome.StripHeight(dpi)));
+                strip.ApplyAppearance(new HostChrome { Dpi = dpi, Surface = SystemColors.Window, HighContrast = contrast });
+                CheckFloatieTargets(tools, total, true, 1);
+                var mark = PaintedRows(visible[0]);
+                var bulb = PaintedRows(visible[1]);
+                foreach (var icon in new[] { visible[2], ring })
+                {
+                    var art = PaintedRows(icon);
+                    Check(art.Top >= Math.Min(mark.Top, bulb.Top) - 1 && art.Top <= Math.Max(mark.Top, bulb.Top) + 1 &&
+                        art.Bottom >= Math.Min(mark.Bottom, bulb.Bottom) - 1 && art.Bottom <= Math.Max(mark.Bottom, bulb.Bottom) + 1,
+                        String.Format("{0} paints rows {1}..{2}, exclamation {3}..{4}, bulb {5}..{6} at {7} DPI (contrast={8}).",
+                        icon.AccessibleName, art.Top, art.Bottom - 1, mark.Top, mark.Bottom - 1, bulb.Top, bulb.Bottom - 1, dpi, contrast));
+                }
+            }
+            Console.WriteLine("PASS default Floatie page and picker artwork align with the exclamation and lightbulb at five scales in color and high contrast.");
+            Check(!strip.OverflowButton.Visible && !strip.Items.OfType<ToolStripMenuItem>().Any(i => i.Text == "Floaties"),
+                "Floaties must not force an overflow button at the right edge of the strip.");
+        }
+    }
+
+    private static void CheckFloatieTargets(NotebookTabLabel tools, int count, bool showPicker, int minimumRows)
+    {
+        var pins = tools.Controls.OfType<FloatiePageButton>().Where(b => b.Tag is SavedPage).ToArray();
+        var ring = tools.Controls.OfType<FloatiePicker>().Single();
+        var buttons = pins.Concat(showPicker ? new[] { ring } : new FloatiePageButton[0]).ToArray();
+        var cells = buttons.Select(b => b.Bounds).ToArray();
+        Check(pins.Length == count && ring.Visible == showPicker && cells.Select(r => r.Top).Distinct().Count() >= minimumRows,
+            "Tools lost a pinned Floatie, picker preference or wrapped row.");
+        Check(cells.SequenceEqual(cells.OrderBy(r => r.Top).ThenBy(r => r.Left)), "Wrapping changed the order of the pinned Floaties.");
+        foreach (var b in buttons)
+        {
+            var center = new Point(b.Left + b.Width / 2, b.Top + b.Height / 2);
+            Check(b.Visible && tools.ClientRectangle.Contains(b.Bounds) && tools.GetChildAtPoint(center, GetChildAtPointSkip.Invisible) == b &&
+                tools.Parent.ClientRectangle.Contains(new Rectangle(tools.Left + b.Left, tools.Top + b.Top, b.Width, b.Height)),
+                "An icon was hidden, clipped or covered: " + b.AccessibleName + " " + b.Bounds + " in " + tools.Bounds + " caption " + tools.Parent.ClientRectangle + ", visible=" + b.Visible);
+        }
+        Check(cells.All(cell => cells.Count(cell.IntersectsWith) == 1) &&
+            cells.Last().Right == tools.Width - tools.Padding.Right, "Floatie hit targets overlap or lost their right alignment.");
+    }
+
+    private static void CheckWrappedFloatieReservation()
+    {
+        var store = new SessionStore(null);
+        var source = new PrototypeTests.TestPages();
+        source.Navigate("a/1");
+        store.Change(s => {
+            foreach (var id in new[] { "Bookmarks", "Back", "Forward", "Home", "NewNote" }) s.PlaceTool(id, true);
+            for (int i = 0; i < 20; i++) s.Floaties.Add(new SavedPage("pin/" + i, "Pin " + i, ""));
+            s.Tabs.Add(new SavedTab("a/1", new SavedPage("a/1", "Dashboard", "")));
+            return true;
+        });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(260, 480) })
+        using (var ribbon = new Panel { Bounds = new Rectangle(0, 0, 260, 50) })
+        using (var document = new Panel { Bounds = new Rectangle(0, 50, 260, 430) })
+        using (var nav = new Panel { Dock = DockStyle.Top, Height = 32 })
+        {
+            frame.Controls.Add(ribbon);
+            frame.Controls.Add(document);
+            document.Controls.Add(nav);
+            frame.Show();
+            using (var layout = new NativeLayout(frame.Handle, document.Handle, ribbon.Handle, nav.Handle))
+            using (var strip = new PageStrip(frame.Handle, source, delegate {}, e => { throw e; }, store))
+            {
+                layout.ExtraCaptionHeight = strip.ExtraFloatieHeight;
+                var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
+                foreach (var bottom in new[] { false, true })
+                {
+                    var slot = layout.Reserve(false, bottom);
+                    strip.Attach(slot, layout);
+                    CheckFloatieTargets(tools, 20, true, 2);
+                    Check(layout.StillReserved(slot) && slot.Height > HostChrome.StripHeight(layout.Dpi, true, bottom) &&
+                        strip.Height > HostChrome.Px(16, layout.Dpi), "Wrapped Floaties must reserve height without covering the editor or toolstrip.");
+                    Check(tools.Width - tools.Padding.Horizontal - tools.FloatieInset <
+                        TextRenderer.MeasureText(tools.Text, tools.Font, Size.Empty, TextFormatFlags.NoPadding).Width,
+                        "The Tools title must give way to pinned icons on a cramped strip.");
+                    foreach (int width in new[] { 800, 260 })
+                    {
+                        frame.ClientSize = new Size(width, frame.ClientSize.Height);
+                        ribbon.Width = document.Width = width;
+                        var resized = layout.Reserve(false, resizing: true);
+                        strip.FollowResize(resized, layout);
+                        CheckFloatieTargets(tools, 20, true, width == 800 ? 1 : 2);
+                        Check((resized.Height == HostChrome.StripHeight(layout.Dpi, true, bottom)) == (width == 800) &&
+                            layout.StillReserved(resized), "Resizing must wrap and unwrap the shelf together with the editor reservation.");
+                    }
+                }
+                PrototypeTests.Option(strip, "Toolbar buttons", "Add Floatie").PerformClick();
+                CheckFloatieTargets(tools, 20, false, 2);
+                store.Change(s => { s.Floaties.RemoveRange(3, 17); return true; });
+                strip.RefreshActive();
+                CheckFloatieTargets(tools, 3, false, 1);
+                Check(strip.Host.Height == HostChrome.StripHeight(layout.Dpi, true, true) && layout.StillReserved(strip.Host.StripBounds),
+                    "Removing pins must return the extra caption height to the editor.");
+            }
+        }
+        Console.WriteLine("PASS direct pinned Floatie targets with every tool moved, wrapping at both docks and reclaiming editor space.");
+    }
+
+    private static Rectangle PaintedRows(FloatiePageButton icon)
+    {
+        Check(icon.Visible, "The alignment fixture requires a visible caption icon.");
+        using (var image = new Bitmap(icon.Width, icon.Height))
+        {
+            icon.DrawToBitmap(image, icon.ClientRectangle);
+            int top = image.Height, bottom = 0;
+            for (int y = 0; y < image.Height; y++)
+            {
+                var background = image.GetPixel(0, y);
+                for (int x = 1; x < image.Width; x++)
+                {
+                    var pixel = image.GetPixel(x, y);
+                    if (Math.Max(Math.Abs(pixel.R - background.R), Math.Max(Math.Abs(pixel.G - background.G),
+                        Math.Abs(pixel.B - background.B))) < 48) continue;
+                    top = Math.Min(top, y);
+                    bottom = y + 1;
+                    break;
+                }
+            }
+            Check(bottom > top, "No visible artwork in " + icon.AccessibleName);
+            return Rectangle.FromLTRB(0, top, image.Width, bottom);
         }
     }
 
@@ -273,23 +364,23 @@ internal static class FloatieTests
                 var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(l => l.Text == "Tools");
                 Func<NotebookTabLabel> pinned = () => strip.Host.Captions.Controls.OfType<NotebookTabLabel>()
                     .SingleOrDefault(l => l.Pinned && l.Visible);
-                var picker = strip.Items.OfType<FloatiePicker>().Single();
-                Check(strip.AtBottom == bottom && tools.Visible && picker.Placement == ToolStripItemPlacement.Main &&
-                    strip.MenuTabBounds.Contains(picker.Bounds) && pinned() == null && !store.Read().Tabs.Any(t => t.Pinned),
+                var picker = tools.Controls.OfType<FloatiePicker>().Single();
+                Check(strip.AtBottom == bottom && tools.Visible && picker.Visible &&
+                    picker.Right == tools.Width - tools.Padding.Right && tools.GetChildAtPoint(new Point(picker.Left + picker.Width / 2, picker.Height / 2)) == picker && pinned() == null && !store.Read().Tabs.Any(t => t.Pinned),
                     "The Tools ring must be available when the Pinned group is empty.");
                 // Examine the click before an offscreen owner loses its popup to desktop activation.
                 int beforePicker = store.Read().Floaties.Count;
-                PrototypeTests.LeftClickItem(picker, false);
-                Check(picker.DropDown.Visible && Screen.FromControl(frame).WorkingArea.Contains(picker.DropDown.Bounds),
+                Click(picker, processEvents: false);
+                Check(picker.Choices.Visible && Screen.FromControl(frame).WorkingArea.Contains(picker.Choices.Bounds),
                     "The float ring did not open its picker inside the working area.");
-                picker.HideDropDown();
+                picker.Choices.Close();
                 Check(store.Read().Floaties.Count == beforePicker, "Canceling the Floatie picker changed the saved references.");
                 if (!bottom)
                 {
                     foreach (string id in new[] { "b/1", "b/grand", "b/1" })
                     {
-                        PrototypeTests.LeftClickItem(picker, false);
-                        PrototypeTests.PickWorkshopPage(picker, id);
+                        Click(picker, processEvents: false);
+                        PrototypeTests.PickWorkshopPage(picker.Choices.Items, id);
                     }
                 }
                 var expected = new[] { "b/1", "b/grand" };
@@ -297,9 +388,9 @@ internal static class FloatieTests
                 Check(saved.Floaties.Select(p => p.Id).SequenceEqual(expected) && source.FloatieReads.Count == 0 &&
                     saved.Tabs.Count == 1 && !saved.Tabs[0].Pinned && saved.Bookmarks.Count == 0,
                     "Picking, re-picking or restoring a Floatie changed the working set or eagerly read page content.");
-                var icons = tools.Controls.OfType<FloatiePageButton>().Where(i => i.Visible).OrderBy(i => i.Left).ToArray();
+                var icons = tools.Controls.OfType<FloatiePageButton>().Where(i => i.Visible && i.Tag is SavedPage).OrderBy(i => i.Left).ToArray();
                 Check(pinned() == null && icons.Length == 2 && icons.Select(i => ((SavedPage)i.Tag).Id).SequenceEqual(expected) &&
-                    icons[0].Right <= icons[1].Left && tools.ClientSize.Width - icons[1].Right < icons[1].Width &&
+                    icons[0].Right == icons[1].Left && icons[1].Right == picker.Left && icons[1].Size == picker.Size &&
                     icons[0].AccessibleName.Contains("Dashboard"), "Floatie icons lost order, accessible titles or right alignment.");
                 CheckFloatieIconCommands(strip, layout, store, icons[0], icons[1]);
                 foreach (var surface in new[] { Color.WhiteSmoke, Color.FromArgb(25, 25, 25), SystemColors.Window })
@@ -313,7 +404,7 @@ internal static class FloatieTests
                 if (!bottom)
                 {
                     AppearanceTests.TogglePin(strip, current, true);
-                    Check(current.Group == pinned() && current.Group.Buttons == null && picker.Visible &&
+                    Check(current.Group == pinned() && current.Group.Pin.Checked && current.Group.Buttons.Visible && picker.Visible &&
                         icons.All(i => i.Visible && i.Parent == tools) && active == strip.ActiveTabKey,
                         "Pinning a page hid the Floaties or replaced the active tab.");
                 }
@@ -375,7 +466,6 @@ internal static class FloatieTests
                 Check(source.FloatieReads.SequenceEqual(new[] { "b/1" }) && navigations == 0 && source.Current == "a/1" &&
                     strip.ActiveTabKey == active && source.NotesCreated == 0 &&
                     !File.ReadAllText(path).Contains("fixture-only reference"), "Viewing a Floatie changed pages or saved page content.");
-                CheckNativeExport(source, icons[1], strip, bottom);
                 CheckPaperAcrossRestart(path, strip, source, icons[1], bottom);
                 if (!bottom)
                 {
@@ -385,13 +475,8 @@ internal static class FloatieTests
                         "Unpinning the last page must hide Pinned and leave the Floaties in Tools.");
                     var labels = PrototypeTests.Option(strip, "Tab layout", "Show notebook labels");
                     labels.PerformClick();
-                    var fallback = strip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Floaties");
-                    fallback.ShowDropDown();
-                    Check(!tools.Visible && fallback.Placement == ToolStripItemPlacement.Overflow &&
-                        fallback.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text)
-                            .SequenceEqual(new[] { "Add Floatie", "Dashboard", "Details" }),
-                        "The overflow menu lost the Floaties when notebook labels were hidden.");
-                    fallback.HideDropDown();
+                    Check(!tools.Visible && !strip.Items.OfType<ToolStripMenuItem>().Any(i => i.Text == "Floaties"),
+                        "Hiding notebook labels brought back the extra Floaties menu.");
                     labels.PerformClick();
                 }
                 if (bottom)
@@ -401,10 +486,10 @@ internal static class FloatieTests
                     Check(menu != null && menu.Visible, "A Floatie's right-click menu was unreachable.");
                     menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "Remove Floatie").PerformClick();
                     Check(new SessionStore(path).Read().Floaties.Single().Id == "b/grand" &&
-                        tools.Controls.OfType<FloatiePageButton>().Count(i => i.Visible) == 1 && strip.ActiveTabKey == active,
+                        tools.Controls.OfType<FloatiePageButton>().Count(i => i.Visible && i.Tag is SavedPage) == 1 && strip.ActiveTabKey == active,
                         "Removing one Floatie lost another reference or switched pages.");
-                    PrototypeTests.LeftClickItem(picker, false);
-                    var sticky = picker.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Microsoft Sticky Notes (classic Outlook)");
+                    Click(picker, processEvents: false);
+                    var sticky = picker.Choices.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Microsoft Sticky Notes (classic Outlook)");
                     PickSticky(sticky);
                     var note = new SessionStore(path).Read().Floaties.Last();
                     Check(StickyNotes.IsSticky(note) && note.BookmarkTitle == "Trip / supplies" &&
@@ -876,7 +961,7 @@ internal static class FloatieTests
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr handle, int msg, IntPtr wParam, IntPtr lParam);
 
-    private static void Click(Control control, bool right = false)
+    internal static void Click(Control control, bool right = false, bool processEvents = true)
     {
         var center = new Point(control.Width / 2, control.Height / 2);
         if (right)
@@ -895,7 +980,7 @@ internal static class FloatieTests
             var point = (IntPtr)((center.Y << 16) | center.X);
             SendMessage(control.Handle, 0x0201, (IntPtr)1, point);
             SendMessage(control.Handle, 0x0202, IntPtr.Zero, point);
-            Application.DoEvents();
+            if (processEvents) Application.DoEvents();
         }
     }
 }

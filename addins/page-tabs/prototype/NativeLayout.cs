@@ -49,7 +49,27 @@ internal sealed partial class NativeLayout : IDisposable
     internal Rectangle PreviewRowBounds { get; private set; }
     internal Rectangle PreviewSectionHeaderBounds { get; private set; }
     internal IntPtr StripWindow;
+    internal IntPtr PageCanvas
+    {
+        get
+        {
+            IntPtr result = IntPtr.Zero;
+            foreach (var workspace in Children(Document, "OneNote::CWorkspace"))
+                foreach (var canvas in Children(workspace, "OneNote::DocumentCanvas"))
+                {
+                    if (result != IntPtr.Zero) return IntPtr.Zero;
+                    result = canvas;
+                }
+            return result;
+        }
+    }
     internal bool ShowCaptions = true;
+    internal Func<int, uint, bool, int> ExtraCaptionHeight;
+    private int StripHeight(int width, bool bottom)
+    {
+        return HostChrome.StripHeight(Dpi, ShowCaptions, bottom) +
+            (ShowCaptions && ExtraCaptionHeight != null ? ExtraCaptionHeight(width, Dpi, bottom) : 0);
+    }
 
     internal NativeLayout(IntPtr frame, IntPtr document, IntPtr ribbon, IntPtr navigationRow = default(IntPtr),
         IntPtr workspace = default(IntPtr), Func<OfficeThemePreference> readTheme = null)
@@ -68,6 +88,7 @@ internal sealed partial class NativeLayout : IDisposable
         var observed = new List<string>();
         foreach (IntPtr frame in Children(IntPtr.Zero, "Framework::CFrame"))
         {
+            if (LiveFloatieWindow.IsLive(frame)) continue;
             if (IsIconic(frame) || !IsWindowEnabled(frame)) { observed.Add("Frame " + frame + " minimized or modal"); continue; }
             MatchDpi(frame);
             observed.Add("Frame " + frame + " at " + GetDpiForWindow(frame) + " DPI");
@@ -136,7 +157,18 @@ internal sealed partial class NativeLayout : IDisposable
         }
         return slot.Left == applied.Left && slot.Width == applied.Width && slot.Top == RibbonBounds.Bottom && slot.Bottom == applied.Top;
     }
-    internal uint Dpi { get { return GetDpiForWindow(Frame); } }
+    private uint lastFrameDpi = 96;
+    internal uint Dpi
+    {
+        get
+        {
+            // WinForms can do a final layout after OneNote destroys the frame.
+            // GetDpiForWindow then returns zero. Keep the last usable measurements.
+            uint dpi = GetDpiForWindow(Frame);
+            if (dpi != 0) lastFrameDpi = dpi;
+            return lastFrameDpi;
+        }
+    }
     internal void CheckHitTargets(IntPtr strip, Rectangle slot)
     {
         // Inspect child stacking inside the host, even when another app is in front.
@@ -173,6 +205,12 @@ internal sealed partial class NativeLayout : IDisposable
     }
     internal bool Alive { get { return IsWindow(Frame) && GetParent(Document) == Frame && GetParent(Ribbon) == Frame; } }
     internal bool FrameEnabled { get { return IsWindowEnabled(Frame); } }
+    internal bool FrameVisible { get { return IsWindowVisible(Frame); } }
+    internal bool ReadyForAutomation
+    {
+        get { return Alive && FrameVisible && FrameEnabled && !IsIconic(Frame) &&
+            IsWindowVisible(Document) && IsWindowVisible(Ribbon); }
+    }
     internal bool DocumentDisplaced
     {
         get
@@ -209,14 +247,14 @@ internal sealed partial class NativeLayout : IDisposable
             ReleaseFilePane();
             return false; // An ordinary replacement editor must go through discovery and COM binding.
         }
-        int height = HostChrome.StripHeight(Dpi, ShowCaptions, AtBottom);
+        int height = StripHeight(editorSlot.Width, AtBottom);
         var pane = front != IntPtr.Zero && front != Frame ? Bounds(front, Frame) : Rectangle.Empty;
         var full = front == filePane && pane == fileReduced ? fileFull : pane;
         int inset = HostChrome.Px(12, Dpi);
         bool replacesPage = front != Document || (!IsWindowVisible(Ribbon) && full.Top < original.Top);
         bool coversEditor = front != Frame && front != StripWindow && replacesPage &&
             full.Left <= editor.Left + inset && full.Right >= editor.Right - inset && full.Top <= editor.Top + inset &&
-            full.Bottom >= editor.Bottom - inset && full.Height >= height * 3;
+            full.Bottom >= editor.Bottom - inset && full.Height >= height + 2 * HostChrome.StripHeight(Dpi, ShowCaptions, AtBottom);
         if (coversEditor)
         {
             ReleaseTabGeometry();
@@ -339,8 +377,10 @@ internal sealed partial class NativeLayout : IDisposable
         if (!HasReservation || editorSlot.IsEmpty || reservedClientSize.IsEmpty) return Rectangle.Empty;
         int widthChange = client.Width - reservedClientSize.Width;
         int top = RibbonBounds.Bottom;
-        int height = HostChrome.StripHeight(Dpi, ShowCaptions, AtBottom);
-        if (client.Height - top < 3 * height || editorSlot.Width + widthChange < 120) return Rectangle.Empty;
+        // Keep the committed shelf height while the editor still owns its old document bounds.
+        int height = editorSlot.Height;
+        if (client.Height - top < height + 2 * HostChrome.StripHeight(Dpi, ShowCaptions, AtBottom) ||
+            editorSlot.Width + widthChange < 120) return Rectangle.Empty;
         int y = AtBottom ? client.Height - height : top;
         PreviewRowBounds = new Rectangle(RowBounds.Left, y, RowBounds.Width + widthChange, height);
         if (ProjectionActive)
@@ -384,11 +424,11 @@ internal sealed partial class NativeLayout : IDisposable
         else if (AtBottom && !applied.IsEmpty && body.Bottom == applied.Bottom)
             fullBottom = bottom ? client.Bottom : FreeBottom(Rectangle.FromLTRB(body.Left, body.Bottom, body.Right, client.Bottom));
         var full = Rectangle.FromLTRB(body.Left, ribbon.Bottom, body.Right, fullBottom);
-        int height = HostChrome.StripHeight(Dpi, ShowCaptions, bottom);
-        if (height <= 0 || body.Width < 120 || full.Height < height * 3)
-            return Unavailable(waitForEditor, "Insufficient usable document space.");
         var face = bottom ? chrome.RibbonFace(Ribbon, ribbon, Dpi, !resizing) : ribbon;
         if (follow && bottom) face = Rectangle.Intersect(face, client);
+        int height = StripHeight(bottom ? face.Width : full.Width, bottom);
+        if (body.Width < 120 || full.Height < height + 2 * HostChrome.StripHeight(Dpi, ShowCaptions, bottom))
+            return Unavailable(waitForEditor, "Insufficient usable document space.");
         var slot = bottom ? new Rectangle(face.Left, full.Bottom - height, face.Width, height) :
             new Rectangle(full.Left, full.Top, full.Width, height);
         var row = bottom ? FreeBottomRow(slot, client) : slot;

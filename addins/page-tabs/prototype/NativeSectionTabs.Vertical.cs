@@ -50,6 +50,7 @@ internal sealed partial class NativeLayout
         int freed = (pagesOnLeft ? pagesBox.Left : editor.Left) - booksBox.Left;
         if (freed <= 0) return false;
         IntPtr rail = FindIndependentRail(plan, booksBox.Left, body, workspace, notebooks, pages);
+        if (rail != IntPtr.Zero) plan.HeaderBackdropLeft = booksBox.Left;
         if (editor.Top == pagesBox.Top && (booksBox.Left == body.Left || rail != IntPtr.Zero))
             plan.Project(new Point(-freed, body.Top + NativeSectionHeader.HeightFor(Dpi) - editor.Top),
                 row, notebooks, rail);
@@ -118,9 +119,10 @@ internal sealed partial class NativeLayout
             var middle = new Point(pageBox.Left + pageBox.Width / 2, body.Top + height / 2);
             if (IsVerticalNavColumn(NativeTabChildAt(middle))) return false;
         }
+        var rail = FindIndependentRail(plan, span.Left, body, workspace, IntPtr.Zero, pages);
+        if (rail != IntPtr.Zero) plan.HeaderBackdropLeft = span.Left;
         if (pages == IntPtr.Zero || pageBox.Top == editor.Top)
         {
-            var rail = FindIndependentRail(plan, span.Left, body, workspace, IntPtr.Zero, pages);
             if (span.Left - body.Left <= trim || rail != IntPtr.Zero)
                 plan.Project(new Point(0, body.Top + NativeSectionHeader.HeightFor(Dpi) - editor.Top),
                     IntPtr.Zero, IntPtr.Zero, rail);

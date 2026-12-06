@@ -8,9 +8,13 @@ using One = Microsoft.Office.Interop.OneNote;
 internal static class Program
 {
     private const int WaitForEditor = 10;
+    internal static System.Threading.EventWaitHandle InstalledStop;
     [STAThread]
     private static int Main(string[] args)
     {
+#if !MORETABS_DEVELOPMENT
+        if (args.Length == 0) args = new[] { "--installed" };
+#endif
         bool testing = args.Length > 0 && (String.Equals(args[0], "selftest", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(args[0], "sessiontest", StringComparison.OrdinalIgnoreCase) ||
             String.Equals(args[0], "consoletest", StringComparison.OrdinalIgnoreCase));
@@ -25,20 +29,14 @@ internal static class Program
                     Environment.Exit(1);
                 };
             }
-            bool reconnect = false;
-            IntPtr previousFrame = IntPtr.Zero;
-            string previousTab = null;
-            for (;;)
+            bool installed = args.Length == 1 && args[0] == "--installed";
+            bool first = true;
+            using (var owner = installed ? new System.Threading.Mutex(false, @"Local\MoreNotes.MoreTabs.Running", out first) : null)
+            using (InstalledStop = installed ? new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\MoreNotes.MoreTabs.Stop") : null)
             {
-                int result = RunOnce(args, reconnect, ref previousFrame, ref previousTab);
-                if (result != WaitForEditor) return result;
-                if (!reconnect) Console.WriteLine("Waiting for a compatible OneNote editor. Ctrl+C stops MoreTabs.");
-                reconnect = true;
-                // Drop interop wrappers from the old attachment before waiting for a new editor.
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                while (NativeLayout.Discover(false).Count == 0) System.Threading.Thread.Sleep(750);
-                System.Threading.Thread.Sleep(750);
+                if (!first) return 0;
+                if (installed) args = new[] { "run" };
+                return RunLoop(args);
             }
         }
         catch (Exception ex)
@@ -48,6 +46,31 @@ internal static class Program
             if (native != null) Console.Error.WriteLine("Win32 error {0}: {1}", native.NativeErrorCode, native.Message);
             else Console.Error.WriteLine("{0}: {1} (0x{2:X8})", ex.GetType().Name, ex.Message, ex.HResult);
             return 1;
+        }
+    }
+
+    private static int RunLoop(string[] args)
+    {
+        bool reconnect = false;
+        IntPtr previousFrame = IntPtr.Zero;
+        string previousTab = null;
+        for (;;)
+        {
+            if (InstalledStop != null && InstalledStop.WaitOne(0)) return 0;
+            int result = RunOnce(args, reconnect, ref previousFrame, ref previousTab);
+            if (result != WaitForEditor) return result;
+            if (!reconnect) Console.WriteLine("Waiting for a compatible OneNote editor. Ctrl+C stops MoreTabs.");
+            reconnect = true;
+            // Drop interop wrappers from the old attachment before waiting for a new editor.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            while (NativeLayout.Discover(false).Count == 0)
+            {
+                if (InstalledStop == null) System.Threading.Thread.Sleep(750);
+                else if (InstalledStop.WaitOne(750)) return 0;
+            }
+            if (InstalledStop == null) System.Threading.Thread.Sleep(750);
+            else if (InstalledStop.WaitOne(750)) return 0;
         }
     }
 
@@ -81,6 +104,15 @@ internal static class Program
         if (reconnect && NativeLayout.IsWindow(previousFrame)) frame = previousFrame;
         var layouts = NativeLayout.Discover(mode != "run" || (!reconnect && frame != IntPtr.Zero));
         if (layouts.Count == 0) return WaitForEditor;
+        if (mode == "run")
+        {
+            // Recheck the original HWNDs before activating automation. A frame can
+            // briefly be visible during shutdown or startup recovery.
+            if (InstalledStop != null && InstalledStop.WaitOne(500)) return 0;
+            if (InstalledStop == null) System.Threading.Thread.Sleep(500);
+            layouts.RemoveAll(candidate => !candidate.ReadyForAutomation);
+            if (layouts.Count == 0) return WaitForEditor;
+        }
         foreach (var candidate in layouts)
         {
             NativeLayout.MatchDpi(candidate.Frame);
@@ -120,12 +152,33 @@ internal static class Program
             try { source = NotebookPages.Bind(layouts, frame, fixtureDirectory == null ? null : Path.Combine(fixtureDirectory, "MoreTabs B", "Test.one")); }
             catch (System.Runtime.InteropServices.COMException error)
             {
-                if (reconnect || (mode == "run" && EditorBusy(error))) return WaitForEditor;
+                if (reconnect || (mode == "run" && (EditorBusy(error) || ServerClosed(error)))) return WaitForEditor;
                 throw;
             }
-            catch (InvalidOperationException) { if (reconnect && (frame != IntPtr.Zero || layouts.Count == 1)) return WaitForEditor; throw; }
+            catch (InvalidOperationException) { if (mode == "run" && (frame != IntPtr.Zero || layouts.Count == 1)) return WaitForEditor; throw; }
+        }
+        using (source)
+        {
+            try { return RunBound(mode, source, layouts, frame, fixtureDirectory, ref previousFrame, ref previousTab); }
+            catch (System.Runtime.InteropServices.COMException error)
+            {
+                if (mode == "run" && ServerClosed(error)) return WaitForEditor;
+                throw;
+            }
+        }
+    }
+
+    private static int RunBound(string mode, NotebookPages source, System.Collections.Generic.List<NativeLayout> layouts,
+        IntPtr frame, string fixtureDirectory, ref IntPtr previousFrame, ref string previousTab)
+    {
+        if (source != null)
+        {
             frame = source.Frame;
-            if (frame == IntPtr.Zero) throw new InvalidOperationException("The bound COM window closed.");
+            if (frame == IntPtr.Zero)
+            {
+                if (mode == "run") return WaitForEditor;
+                throw new InvalidOperationException("The bound COM window closed.");
+            }
         }
         if (frame != IntPtr.Zero) layouts = layouts.FindAll(candidate => candidate.Frame == frame);
         if (layouts.Count != 1) throw new InvalidOperationException("Expected one candidate row. Select a frame with exactly one measured row using -WindowHandle.");
@@ -141,7 +194,7 @@ internal static class Program
             {
                 if (mode != "run") throw new InvalidOperationException("MoreTabs is already attached to this OneNote window.");
                 Console.WriteLine("MoreTabs is already attached to this OneNote window.");
-                return 0;
+                return InstalledStop == null ? 0 : WaitForEditor;
             }
             var initial = layout.DocumentBounds;
             Exception failure = null;
@@ -153,6 +206,7 @@ internal static class Program
             {
                 if (consoleClose != null && consoleClose.Requested) return 0;
                 layout.ShowCaptions = strip.WantsCaptionRow;
+                layout.ExtraCaptionHeight = strip.ExtraFloatieHeight;
                 Rectangle slot = layout.Reserve(mode == "run");
                 if (slot.IsEmpty)
                 {
@@ -160,6 +214,7 @@ internal static class Program
                     string reported = null;
                     while (slot.IsEmpty && layout.Alive)
                     {
+                        if (!layout.FrameVisible && mode == "run") return WaitForEditor;
                         if (reported != layout.WaitReason)
                         {
                             reported = layout.WaitReason;
@@ -193,7 +248,8 @@ internal static class Program
                     Console.WriteLine("PASS reserved row survived the idle placement test with all three rows reachable.");
                     if (mode == "placement")
                     {
-                        strip.Host.MoveButton.PerformClick();
+                        strip.MoveButton.PerformClick();
+                        Application.DoEvents();
                         if (!strip.AtBottom) throw new InvalidOperationException("The move to the bottom was declined.");
                         Rectangle bottom = strip.Host.StripBounds;
                         for (int i = 0; i < 12; i++)
@@ -203,7 +259,8 @@ internal static class Program
                             if (!layout.StillReserved(bottom)) throw new InvalidOperationException("The host reclaimed the bottom row.");
                         }
                         layout.CheckHitTargets(strip.Host.Handle, bottom);
-                        strip.Host.MoveButton.PerformClick();
+                        strip.MoveButton.PerformClick();
+                        Application.DoEvents();
                         if (strip.AtBottom || strip.Host.Bounds != slot || !layout.StillReserved(slot))
                             throw new InvalidOperationException("The up arrow did not restore the top row.");
                         Console.WriteLine("PASS bottom row {0} aligned to the ribbon and return to the original top slot.", bottom);
@@ -253,7 +310,7 @@ internal static class Program
         DateTime? retryEditorUntil = null;
         DateTime nextPageRead = DateTime.MinValue;
         using (var timer = new Timer { Interval = idleInterval })
-        using (var activity = new NativeEditorActivity(layout, strip.MarkPageMenuGesture, delegate { timer.Interval = resizeInterval; }))
+        using (var activity = new NativeEditorActivity(layout, strip.MarkPageMenuGesture, delegate { timer.Interval = resizeInterval; }, strip.GuardEmptyPageFocus))
         {
             timer.Tick += delegate
             {
@@ -261,6 +318,14 @@ internal static class Program
                 {
                     if (System.Threading.Volatile.Read(ref cancel) != 0 || (consoleClose != null && consoleClose.Requested))
                     {
+                        Application.ExitThread();
+                        return;
+                    }
+                    // OneNote can hide its final frame long before its background shutdown finishes.
+                    // Drop the strip and automation references instead of polling a departing editor.
+                    if (observe == null && !layout.FrameVisible)
+                    {
+                        detached = true;
                         Application.ExitThread();
                         return;
                     }
@@ -371,9 +436,7 @@ internal static class Program
                 {
                     // OneNote can briefly reject automation while entering or leaving a modal dialog.
                     if (EditorBusy(e)) return;
-                    bool serverClosed = e.HResult == unchecked((int)0x80010108) || e.HResult == unchecked((int)0x800706BA) ||
-                        e.HResult == unchecked((int)0x800401FD);
-                    if (observe == null && (!layout.Alive || serverClosed)) detached = true;
+                    if (observe == null && (!layout.Alive || ServerClosed(e))) detached = true;
                     else failure = e;
                     Application.ExitThread();
                 }
@@ -393,5 +456,10 @@ internal static class Program
     internal static bool EditorBusy(Exception error)
     {
         return error.HResult == unchecked((int)0x80010001) || error.HResult == unchecked((int)0x8001010A);
+    }
+    private static bool ServerClosed(Exception error)
+    {
+        return error.HResult == unchecked((int)0x80010108) || error.HResult == unchecked((int)0x800706BA) ||
+            error.HResult == unchecked((int)0x800401FD);
     }
 }

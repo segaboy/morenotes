@@ -80,63 +80,9 @@ internal static class CloudStickyNotes
 
     private static XElement Request(string operation, string owner, string id, CancellationToken cancel)
     {
-        cancel.ThrowIfCancellationRequested();
-        try
-        {
-            var start = new ProcessStartInfo {
-                FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                Arguments = "-NoLogo -NoProfile -EncodedCommand " + EmbeddedCommand(),
-                UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden,
-                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8
-            };
-            start.EnvironmentVariables["MORETABS_STICKY_OPERATION"] = operation;
-            start.EnvironmentVariables["MORETABS_STICKY_OWNER"] = owner;
-            start.EnvironmentVariables["MORETABS_STICKY_NOTE"] = id;
-            using (var child = Process.Start(start))
-            using (cancel.Register(() => Stop(child)))
-            {
-                child.StandardInput.Close();
-                var output = child.StandardOutput.ReadToEndAsync();
-                var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
-                if (!child.WaitForExit(180000))
-                {
-                    Stop(child);
-                    throw Failure("timeout");
-                }
-                cancel.ThrowIfCancellationRequested();
-                Task.WaitAll(output, errors);
-                if (child.ExitCode != 0) throw Failure(null);
-                using (var reader = XmlReader.Create(new StringReader(output.Result),
-                    new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
-                {
-                    var result = XElement.Load(reader);
-                    if (result.Name == "error") throw Failure((string)result.Attribute("code"));
-                    if (result.Name != "result") throw Failure(null);
-                    return result;
-                }
-            }
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (InvalidOperationException) { cancel.ThrowIfCancellationRequested(); throw; }
-        catch (Exception) { cancel.ThrowIfCancellationRequested(); throw Failure(null); }
-    }
-
-    private static string EmbeddedCommand()
-    {
-        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Read-MoreTabsStickyNotes.ps1"))
-        {
-            if (resource == null) throw Failure(null);
-            using (var reader = new StreamReader(resource))
-                return Convert.ToBase64String(Encoding.Unicode.GetBytes(reader.ReadToEnd()));
-        }
-    }
-
-    private static void Stop(Process child)
-    {
-        try { if (!child.HasExited) child.Kill(); }
-        catch (InvalidOperationException) { }
-        catch (Win32Exception) { }
+        return GraphReader.Request("Read-MoreTabsStickyNotes.ps1", new Dictionary<string, string> {
+            { "MORETABS_STICKY_OPERATION", operation }, { "MORETABS_STICKY_OWNER", owner }, { "MORETABS_STICKY_NOTE", id }
+        }, cancel, Failure);
     }
 
     private static InvalidOperationException Failure(string code)
@@ -152,4 +98,76 @@ internal static class CloudStickyNotes
             default: return new InvalidOperationException("Microsoft Sticky Notes could not be reached. Check your connection and try again.");
         }
     }
+}
+
+internal static class GraphReader
+{
+    internal static XElement Request(string resourceName, Dictionary<string, string> environment, CancellationToken cancel,
+        Func<string, InvalidOperationException> failure, bool notebookAuth = false, bool interactive = false)
+    {
+        cancel.ThrowIfCancellationRequested();
+        try
+        {
+            var start = new ProcessStartInfo {
+                FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments = "-NoLogo -NoProfile -EncodedCommand " + EmbeddedCommand(resourceName, notebookAuth),
+                UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden,
+                CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            foreach (var pair in environment) start.EnvironmentVariables[pair.Key] = pair.Value;
+            using (var child = Process.Start(start))
+            using (cancel.Register(() => Stop(child)))
+            {
+                child.StandardInput.Close();
+                var output = child.StandardOutput.ReadToEndAsync();
+                var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
+                if (!child.WaitForExit(interactive ? 600000 : 180000))
+                {
+                    Stop(child);
+                    throw failure("timeout");
+                }
+                cancel.ThrowIfCancellationRequested();
+                Task.WaitAll(output, errors);
+                if (child.ExitCode != 0) throw failure(null);
+                using (var reader = XmlReader.Create(new StringReader(output.Result),
+                    new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null }))
+                {
+                    var result = XElement.Load(reader);
+                    if (result.Name == "error") throw failure((string)result.Attribute("code"));
+                    if (result.Name != "result") throw failure(null);
+                    return result;
+                }
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (InvalidOperationException) { cancel.ThrowIfCancellationRequested(); throw; }
+        catch (Exception) { cancel.ThrowIfCancellationRequested(); throw failure(null); }
+    }
+
+    private static string EmbeddedScript(string resourceName)
+    {
+        using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+        {
+            if (resource == null) throw new IOException("Missing Graph reader resource.");
+            using (var reader = new StreamReader(resource))
+                return reader.ReadToEnd();
+        }
+    }
+
+    private static string EmbeddedCommand(string resourceName, bool notebookAuth)
+    {
+        string script = EmbeddedScript(resourceName);
+        if (notebookAuth) script = EmbeddedScript("NotebookGraphAuth.ps1") + "\n& {\n" + script + "\n}";
+        return Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+    }
+
+    private static void Stop(Process child)
+    {
+        try { if (!child.HasExited) child.Kill(); }
+        catch (InvalidOperationException) { }
+        catch (Win32Exception) { }
+    }
+
 }

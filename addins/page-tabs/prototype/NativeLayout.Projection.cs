@@ -7,7 +7,7 @@ internal sealed partial class NativeLayout
     internal bool ProjectionActive { get { return projectionDpi != 0; } }
     private uint projectionDpi;
     private Point projectionOffset;
-    private int headerLeft, headerRight, headerTop, headerHeight;
+    private int headerLeft, headerRight, headerTop, headerHeight, projectedSidebarWidth;
     private IntPtr documentMask, readMask;
     private Rectangle maskBody, maskSide;
 
@@ -40,7 +40,7 @@ internal sealed partial class NativeLayout
             observed.Top == expected.Top ? applied.Top : observed.Top, observed.Right, observed.Bottom);
     }
 
-    private bool InstallTabProjection(int offsetLeft, int offsetTop, Rectangle headerInLogicalDocument)
+    private bool InstallTabProjection(int offsetLeft, int offsetTop, Rectangle headerInLogicalDocument, int sidebarWidth)
     {
         if (applied.IsEmpty || headerInLogicalDocument.IsEmpty || offsetLeft > 0 ||
             headerInLogicalDocument.Left < 0 || headerInLogicalDocument.Right > applied.Width) return false;
@@ -55,6 +55,7 @@ internal sealed partial class NativeLayout
         headerRight = applied.Width - headerInLogicalDocument.Right;
         headerTop = headerInLogicalDocument.Top;
         headerHeight = headerInLogicalDocument.Height;
+        projectedSidebarWidth = sidebarWidth;
         projectionDpi = Dpi;
         bool installed = false;
         try { return installed = PlaceDocument(applied); }
@@ -73,8 +74,8 @@ internal sealed partial class NativeLayout
             var body = Rectangle.FromLTRB(x, y, physical.Width, physical.Height);
             // A pinned notebook pane or a separate app rail starts above the
             // page header. Only that verified left lane keeps its full hit area.
-            var side = headerLeft > HostChrome.Px(8, projectionDpi) ?
-                Rectangle.FromLTRB(x, Math.Max(0, -projectionOffset.Y), x + headerLeft, y) : Rectangle.Empty;
+            var side = projectedSidebarWidth > 0 ?
+                Rectangle.FromLTRB(x, Math.Max(0, -projectionOffset.Y), x + projectedSidebarWidth, y) : Rectangle.Empty;
             if (body.Width <= 0 || body.Height <= 0 || !SetDocumentMask(body, side)) return false;
         }
         if (DocumentBounds != physical) Move(Document, physical);

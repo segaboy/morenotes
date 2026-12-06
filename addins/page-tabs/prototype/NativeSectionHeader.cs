@@ -12,6 +12,7 @@ internal sealed class NativeSectionHeader : Control
     private Rectangle reserved;
     private uint dpi;
     private int hostOffset, backdropRevision;
+    private int bandLeft, bandWidth;
     internal Color AccentColor { get; private set; }
     internal static int GapFor(uint dpi) { return HostChrome.Px(4, dpi); }
     internal static int HeightFor(uint dpi) { return GapFor(dpi) + TabRenderer.CornerRadius(dpi); }
@@ -43,10 +44,14 @@ internal sealed class NativeSectionHeader : Control
     [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point point, uint flags);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 
-    internal void Place(Rectangle area, NativeLayout layout, Color color)
+    internal void Place(Rectangle area, Rectangle band, NativeLayout layout, Color color)
     {
         int offset = area.Left - host.Left;
-        bool repaint = AccentColor != color || dpi != layout.Dpi || hostOffset != offset || backdropRevision != host.BackdropRevision;
+        int inset = band.Left - area.Left;
+        bool repaint = AccentColor != color || dpi != layout.Dpi || hostOffset != offset || backdropRevision != host.BackdropRevision ||
+            bandLeft != inset || bandWidth != band.Width;
+        bandLeft = inset;
+        bandWidth = band.Width;
         AccentColor = color;
         dpi = layout.Dpi;
         hostOffset = offset;
@@ -82,12 +87,12 @@ internal sealed class NativeSectionHeader : Control
         graphics.Clear(BackColor);
         host.PaintBackdrop(graphics, e.ClipRectangle, hostOffset);
         int gap = GapFor(dpi), height = Height - gap;
-        if (height <= 0 || Width <= 0) return;
+        if (height <= 0 || bandWidth <= 0) return;
         var saved = graphics.Save();
-        graphics.TranslateTransform(0, gap);
+        graphics.TranslateTransform(bandLeft, gap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        using (var band = TabRenderer.TabOutline(Width, height, TabRenderer.CornerRadius(dpi), true))
+        using (var band = TabRenderer.TabOutline(bandWidth, height, TabRenderer.CornerRadius(dpi), true))
         using (var fill = new SolidBrush(AccentColor))
             graphics.FillPath(fill, band);
         graphics.Restore(saved);

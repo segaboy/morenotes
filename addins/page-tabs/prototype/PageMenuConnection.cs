@@ -9,15 +9,19 @@ using One = Microsoft.Office.Interop.OneNote;
 internal sealed class PageMenuConnection : IDisposable
 {
     private readonly One.Application app;
+    private readonly Func<bool> editorAvailable;
     private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 1000 };
     private const string Registration = @"HKEY_CURRENT_USER\Software\Microsoft\Office\OneNote\AddIns\" + PageMenuCommand.ProgId;
-    private int checks;
+    private const int MonitorInterval = 30000;
+    private string loadedSignal, awaitingSignal;
+    private bool refreshRegistration, disposed;
     private bool requested;
 
-    internal PageMenuConnection(One.Application app)
+    internal PageMenuConnection(One.Application app, Func<bool> editorAvailable)
     {
         this.app = app;
-        timer.Tick += delegate { Check(false); };
+        this.editorAvailable = editorAvailable;
+        timer.Tick += delegate { Check(); };
         // Let the strip paint and OneNote finish initializing its COM add-ins after startup.
         timer.Start();
     }
@@ -34,84 +38,108 @@ internal sealed class PageMenuConnection : IDisposable
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    internal static bool NeedsConnection(bool connected, bool? ready, object startup, int check, bool requested)
+    private static bool StartupEnabled(object startup)
     {
-        if (requested) return false;
-        // onLoad can arrive after Office reports Connect=true. Give it time before replacing a stale connection.
-        if (connected) return ready == false && check >= 3;
         return Object.Equals(startup, 2) || Object.Equals(startup, 3);
     }
 
-    internal string Reconnect()
+    internal static bool NeedsConnection(bool connected, object startup, bool requested)
     {
-        checks = 0;
-        requested = false;
-        return Check(true);
+        return !connected && !requested && StartupEnabled(startup);
     }
 
-    private string Check(bool force)
+    private void Check()
     {
+        // A modal dialog or a minimized editor can outlast Office startup.
+        // Wait without contacting OneNote or using up connection attempts.
+        if (disposed || !editorAvailable()) return;
+        if (loadedSignal != null && RibbonReady(loadedSignal) != false) return;
+        loadedSignal = null;
         timer.Stop(); // COM calls can pump this thread's Windows messages.
-        checks++;
-        bool retry;
-        string status = Connect(force, out retry);
-        if (retry && checks < 8) timer.Start();
-        else Console.WriteLine(status);
-        return status;
+        int delay = Connect();
+        if (disposed || delay == 0) return;
+        timer.Interval = delay;
+        timer.Start();
     }
 
-    private string Connect(bool force, out bool retry)
+    private int Loaded(string signal)
     {
-        retry = true;
+        loadedSignal = signal;
+        awaitingSignal = null;
+        requested = false;
+        refreshRegistration = false;
+        Console.WriteLine("OneNote initialized this build's MoreTabs page menu.");
+        return MonitorInterval;
+    }
+
+    private int Connect()
+    {
         string step = "refresh the registered add-ins";
+        COMAddIns entries = null;
+        COMAddIn entry = null;
         try
         {
-            var entries = app.COMAddIns as COMAddIns;
-            if (entries == null) return "OneNote did not expose its COM add-ins collection.";
-            entries.Update();
+            string signal = Registry.GetValue(Registration, "MoreTabsRibbonSignal", null) as string;
+            if (RibbonReady(signal) == true) return Loaded(signal);
+            object startup = Registry.GetValue(Registration, "LoadBehavior", null);
+            if (!StartupEnabled(startup))
+            {
+                requested = false;
+                awaitingSignal = null;
+                return MonitorInterval; // Honor disabled or missing registration.
+            }
+            // Office can report connected before the ribbon's onLoad callback.
+            // Watch for that callback without repeatedly querying the COM collection.
+            if (awaitingSignal != null && awaitingSignal == signal) return MonitorInterval;
+            entries = app.COMAddIns as COMAddIns;
+            if (entries == null) return MonitorInterval;
+            // An already running OneNote may not have seen a first-time install.
+            if (refreshRegistration) entries.Update();
             step = "find the registered MoreTabs page menu";
             object id = PageMenuCommand.ProgId;
-            var entry = entries.Item(ref id);
-            if (entry == null) return "OneNote could not find the registered MoreTabs page menu.";
-
+            entry = entries.Item(ref id);
+            if (entry == null) return RetryDiscovery();
+            refreshRegistration = false;
+            step = "check the MoreTabs page menu";
             bool connected = entry.Connect;
-            string signal = Registry.GetValue(Registration, "MoreTabsRibbonSignal", null) as string;
-            bool? ready = RibbonReady(signal);
-            object startup = connected || force ? null : Registry.GetValue(Registration, "LoadBehavior", null);
-            if (!force && !NeedsConnection(connected, ready, startup, checks, requested))
+            if (!NeedsConnection(connected, startup, requested))
             {
-                if (!connected)
-                {
-                    retry = requested;
-                    return requested ? "OneNote left the MoreTabs page menu disconnected. Check File > Options > Add-ins for disabled items." :
-                        "Automatic page menu loading is off. To enable it, choose the gear > Connect OneNote page menu.";
-                }
-                retry = ready == false;
-                if (ready == true) return "OneNote initialized this build's MoreTabs page menu.";
-                return retry ? "OneNote reports the page menu connected, but this build's ribbon has not initialized." :
-                    "OneNote reports the page menu connected. Its ribbon version could not be verified.";
+                // A previous build may still own the ribbon after a tray update.
+                // Never disconnect it or repeat a load request that Office declined.
+                Console.WriteLine(connected ? "OneNote's connected page menu will stay loaded until OneNote exits." :
+                    "OneNote left the MoreTabs page menu disconnected. Check File > Options > Add-ins.");
+                awaitingSignal = signal;
+                return signal == null ? 0 : MonitorInterval;
             }
-
             step = "connect the MoreTabs page menu";
-            if (connected) entry.Connect = false;
+            if (disposed || !editorAvailable()) return 1000;
             entry.Connect = true;
             requested = true;
-            if (entry.Connect && RibbonReady(signal) == true)
-            {
-                retry = false;
-                return "OneNote initialized this build's MoreTabs page menu.";
-            }
-            return "Asked OneNote to load the MoreTabs page menu. Waiting for this build's ribbon to initialize.";
+            return RibbonReady(signal) == true ? Loaded(signal) : 1000;
         }
         catch (Exception error)
         {
             if (!(error is COMException || error is InvalidCastException || error is ArgumentException || error is IndexOutOfRangeException ||
                 error is UnauthorizedAccessException || error is System.Security.SecurityException)) throw;
-            // During startup OneNote can reject COM calls or omit the add-in from the collection temporarily.
-            retry = Program.EditorBusy(error) || step == "find the registered MoreTabs page menu";
-            return String.Format("Could not {0} (0x{1:X8}). {2}", step, error.HResult, error.Message);
+            if (Program.EditorBusy(error)) return Math.Min(timer.Interval * 2, MonitorInterval);
+            if (step == "find the registered MoreTabs page menu" &&
+                !(error is UnauthorizedAccessException || error is System.Security.SecurityException)) return RetryDiscovery();
+            Console.WriteLine("Could not {0} (0x{1:X8}). {2}", step, error.HResult, error.Message);
+            return 0;
+        }
+        finally
+        {
+            OfficeReference.Release(entry);
+            OfficeReference.Release(entries);
         }
     }
 
-    public void Dispose() { timer.Dispose(); }
+    private int RetryDiscovery()
+    {
+        int delay = refreshRegistration ? MonitorInterval : 1000;
+        refreshRegistration = true;
+        return delay;
+    }
+
+    public void Dispose() { disposed = true; timer.Dispose(); }
 }

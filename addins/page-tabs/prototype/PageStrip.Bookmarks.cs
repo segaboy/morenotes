@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -18,14 +19,44 @@ internal sealed partial class PageStrip
         }, () => allowAnimation && !highContrast);
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
         menu.ShowItemToolTips = true;
-        var plus = new BookmarkNewTab();
-        menu.Items.Add(plus);
-        AttachBookmarkPicker(button, plus, null, null, new ToolStripSeparator(),
-            new ToolStripMenuItem("New Quick Note", null, delegate { ClickNewQuickNote(); }),
-            new ToolStripMenuItem("Keep current page in a tab", null, delegate { ClickKeepCurrent(); }));
+        var tools = new MenuToolsRow((id, anchor) => RunMenuTool(menu, id, anchor),
+            (items, id) => { if (id == "OneDrive") AddCloudCommands(items); else AddMoveToolCommand(items, id, false); });
+        menu.Items.Add(tools);
+        AttachBookmarkPicker(button, tools, null, null, GlobalPickerFooter());
+        // The row also hosts Settings when the OneNote page provider is offline.
+        tools.Enabled = true;
         button.DropDownOpening += delegate { Perform(delegate { BuildBookmarksMenu(button); }); };
     }
 
+    private ToolStripItem[] GlobalPickerFooter()
+    {
+        return new ToolStripItem[] { new ToolStripSeparator(),
+            new ToolStripMenuItem("New Quick Note", null, delegate { ClickNewQuickNote(); }),
+            new ToolStripMenuItem("Keep current page in a tab", null, delegate { ClickKeepCurrent(); }) };
+    }
+
+    private void RunMenuTool(PageActionMenu menu, string id, Rectangle anchor)
+    {
+        if (id == options.Name)
+        {
+            if (menu.OpenBookmarkPicker != null) menu.OpenBookmarkPicker.HideDropDown();
+            RefreshSettings();
+            var popup = options.DropDown;
+            var row = (MenuToolsRow)menu.Items[0];
+            popup.OwnerItem = row;
+            var area = Screen.FromRectangle(anchor).WorkingArea;
+            var size = popup.GetPreferredSize(Size.Empty);
+            int x = menu.Right + size.Width <= area.Right || menu.Left - area.Left < area.Right - menu.Right ?
+                menu.Right - 1 : menu.Left - size.Width + 1;
+            var location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - size.Width)),
+                Math.Max(area.Top, Math.Min(anchor.Top, area.Bottom - size.Height)));
+            popup.Show(location);
+            return;
+        }
+        // Dismiss the overflow cascade too, so navigation returns to the editor.
+        BookmarkPickerMenu.CloseCascade(menu);
+        QueueTool(id);
+    }
     private void AttachBookmarkPicker(ToolStripDropDownItem button, ToolStripMenuItem item, BookmarkNotebook book,
         BookmarkLocation section, params ToolStripItem[] footer)
     {
@@ -81,6 +112,7 @@ internal sealed partial class PageStrip
             catch (UnauthorizedAccessException) { refresh(state); }
         }
         PopulateBookmarks(button, false);
+        ((MenuToolsRow)button.DropDownItems[0]).ResetFocus();
     }
 
     private void RefreshOpenBookmarksMenu(ToolStripDropDownItem button)
@@ -139,7 +171,12 @@ internal sealed partial class PageStrip
         var headers = oldItems.OfType<BookmarkHeader>().ToDictionary(h => h.Notebook.GroupKey);
         var pagesById = oldItems.OfType<PageMenuRow>().Where(r => r.Tag is SavedPage).ToDictionary(r => ((SavedPage)r.Tag).Id);
         var emptySections = oldItems.OfType<PageMenuRow>().Where(r => r.Tag is BookmarkLocation).ToArray();
-        var desired = new List<ToolStripItem> { menu[0] };
+        var tools = (MenuToolsRow)menu[0];
+        tools.CloudStatus = pages is INotebookDiscovery ? CloudLabel() : null;
+        tools.CloudConnected = CloudConnected;
+        tools.Configure(toolGroup.Where(t => t != bookmarks && state.MenuTools.Contains(t.Name) && !state.HiddenTools.Contains(t.Name))
+            .OrderBy(t => state.MenuTools.IndexOf(t.Name)), ToolsStripeColor, pages != null, state.ThemesEnabled, AtBottom);
+        var desired = new List<ToolStripItem> { tools };
         button.DropDown.MinimumSize = Size.Empty;
         var pagesByBook = state.Bookmarks.ToLookup(page => page.NotebookForMenu().GroupKey);
         var books = state.BookmarkedNotebooks.Concat(state.BookmarkedSections.Select(s => s.Notebook))
@@ -236,36 +273,356 @@ internal sealed partial class PageStrip
     }
 }
 
-internal sealed class BookmarkNewTab : ToolStripMenuItem
+internal sealed class MenuToolsRow : BookmarkScopeItem
 {
-    internal BookmarkNewTab() : base("New tab")
-    {
-        Name = "NewTab";
-        AccessibleName = Text;
-        ToolTipText = AccessibleDescription = "Browse all notebooks to open a tab or edit bookmarks.";
-    }
+    private readonly Action<string, Rectangle> run;
+    private readonly Action<ToolStripItemCollection, string> moveBack;
+    // The permanent page picker occupies the rightmost slot.
+    internal string CloudStatus;
+    internal void UpdateCloudLabel(string label) { names["OneDrive"] = CloudStatus = label; Invalidate(); }
+    internal bool CloudConnected;
+    private string[] commands = { WorkingSet.PagePickerToolId };
+    private readonly Dictionary<string, string> names = new Dictionary<string, string> { { WorkingSet.PagePickerToolId, BookmarkPicker.CommandName } };
+    private string focused = WorkingSet.PagePickerToolId, hovered;
+    private readonly HashSet<string> disabled = new HashSet<string>();
+    private bool keyboardFocus, themesEnabled, bottomDock;
+    private Color band;
+    private Bitmap backdrop;
+    private ThemeSprites backdropArt;
+    private Color backdropFill;
+    private int backdropLogoEnd, backdropFade, backdropFallbackEnd;
 
+    internal MenuToolsRow(Action<string, Rectangle> run, Action<ToolStripItemCollection, string> moveBack)
+    {
+        this.run = run;
+        this.moveBack = moveBack;
+        Name = WorkingSet.PagePickerToolId;
+        AccessibleName = "MoreTabs tools";
+        AccessibleDescription = "Use Left and Right to choose a tool, then Enter to open it.";
+        HasScopedPicker = true;
+    }
+    internal void Configure(IEnumerable<ToolStripItem> items, Color fill, bool canBrowse, bool enableThemes, bool atBottom)
+    {
+        var placed = items.ToArray();
+        disabled.Clear();
+        if (!canBrowse) disabled.Add(Name);
+        foreach (var item in placed)
+        {
+            names[item.Name] = item.Name == "Killswitch" ? item.ToolTipText : item.Text;
+            if (!item.Enabled) disabled.Add(item.Name);
+        }
+        commands = new[] { Name }.Concat(placed.Select(i => i.Name)).ToArray();
+        if (CloudStatus != null)
+        {
+            names["OneDrive"] = CloudStatus;
+            commands = commands.Concat(new[] { "OneDrive" }).ToArray();
+        }
+        if (!commands.Contains(focused)) focused = Name;
+        if (!commands.Contains(hovered)) hovered = null;
+        band = fill;
+        themesEnabled = enableThemes;
+        bottomDock = atBottom;
+        Invalidate();
+    }
+    private TabRenderer Palette { get { return Owner == null ? null : Owner.Renderer as TabRenderer; } }
+    private int CellWidth { get { return HostChrome.Px(26, Palette.Dpi); } }
+    internal Rectangle HeaderBounds { get { return PageMenuRow.FaceBounds(this, Palette.Dpi); } }
+    internal Rectangle ToolsPillBounds
+    {
+        get
+        {
+            var row = HeaderBounds;
+            return Rectangle.FromLTRB(Math.Max(row.Left, row.Right - commands.Length * CellWidth), row.Top, row.Right, row.Bottom);
+        }
+    }
+    private int LogoHeight { get { return HostChrome.Px(18, Palette.Dpi); } }
+    internal Rectangle LogoBounds
+    {
+        get
+        {
+            var header = HeaderBounds;
+            int padding = TabRenderer.CornerRadius(Palette.Dpi);
+            int width = ToolsPillBounds.Left - header.Left - 2 * padding;
+            int height = Math.Min(LogoHeight, header.Height - 2 * HostChrome.Px(2, Palette.Dpi));
+            if (width <= 0 || height <= 0) return Rectangle.Empty;
+            if (MenuLogo.WidthForHeight(height) > width)
+                height = height * width / MenuLogo.WidthForHeight(height);
+            return height == 0 ? Rectangle.Empty : new Rectangle(header.Left + padding, header.Top + (header.Height - height) / 2,
+                MenuLogo.WidthForHeight(height), height);
+        }
+    }
+    private bool ShowScene { get { return themesEnabled && !Palette.HighContrast; } }
+    internal Rectangle SceneBounds { get { return ShowScene ? HeaderBounds : Rectangle.Empty; } }
+
+    private Bitmap HeaderBackdrop(Rectangle header, Color fill)
+    {
+        var art = Palette.Artwork;
+        var source = art.Panorama;
+        int fallbackEnd = source == null ? ToolsPillBounds.Left - header.Left : 0;
+        int logoEnd = LogoBounds.Right - header.Left;
+        int fade = HostChrome.Px(54, Palette.Dpi);
+        if (backdrop != null && backdrop.Size == header.Size && backdropArt == art && backdropFallbackEnd == fallbackEnd &&
+            backdropFill == fill && backdropLogoEnd == logoEnd && backdropFade == fade) return backdrop;
+        var next = new Bitmap(header.Width, header.Height);
+        using (var canvas = Graphics.FromImage(next))
+        {
+            canvas.Clear(fill);
+            int width = header.Width - logoEnd;
+            if (source != null && width > 0)
+            {
+                ThemeSprites.DrawPanorama(canvas, source, new Rectangle(logoEnd, 0, width, header.Height));
+                var ramp = new Rectangle(logoEnd, 0, Math.Min(fade, width), header.Height);
+                using (var veil = new LinearGradientBrush(ramp, fill, Color.FromArgb(0, fill), LinearGradientMode.Horizontal))
+                    canvas.FillRectangle(veil, ramp);
+            }
+            else
+            {
+                // Keep the original compact art available if a panorama is missing.
+                var sprite = art.Scenery;
+                int available = fallbackEnd - logoEnd - 2 * HostChrome.Px(3, Palette.Dpi);
+                double scale = Math.Min(available / (double)sprite.Width, (header.Height - HostChrome.Px(4, Palette.Dpi)) / (double)sprite.Height);
+                if (scale > 0)
+                {
+                    int w = (int)Math.Round(sprite.Width * scale), h = (int)Math.Round(sprite.Height * scale);
+                    ThemeSprites.Draw(canvas, sprite, new Rectangle(logoEnd + (fallbackEnd - logoEnd - w) / 2,
+                        (header.Height - h) / 2, w, h));
+                }
+            }
+        }
+        if (backdrop != null) backdrop.Dispose();
+        backdrop = next;
+        backdropArt = art;
+        backdropFallbackEnd = fallbackEnd;
+        backdropFill = fill;
+        backdropLogoEnd = logoEnd;
+        backdropFade = fade;
+        return backdrop;
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && backdrop != null) { backdrop.Dispose(); backdrop = null; }
+        base.Dispose(disposing);
+    }
+    internal Rectangle ToolBounds(string id)
+    {
+        int index = Array.IndexOf(commands, id);
+        if (index < 0) return Rectangle.Empty;
+        var pill = ToolsPillBounds;
+        return Rectangle.Intersect(pill, new Rectangle(pill.Right - (index + 1) * CellWidth, pill.Top, CellWidth, pill.Height));
+    }
+    internal string ToolAtMenuPoint(Point point)
+    {
+        point.Offset(-Bounds.X, -Bounds.Y);
+        return ToolAt(point);
+    }
+    private string ToolAt(Point point)
+    {
+        var pill = ToolsPillBounds;
+        return pill.Contains(point) ? commands[(pill.Right - 1 - point.X) / CellWidth] : null;
+    }
     public override Size GetPreferredSize(Size constrainingSize)
     {
-        var palette = Owner == null ? null : Owner.Renderer as TabRenderer;
-        if (palette == null) return base.GetPreferredSize(constrainingSize);
-        return new Size(TextRenderer.MeasureText(Text, Font).Width + HostChrome.Px(72, palette.Dpi),
-            Math.Max(Font.Height + HostChrome.Px(10, palette.Dpi), HostChrome.Px(30, palette.Dpi)));
+        return Palette == null || commands == null ? base.GetPreferredSize(constrainingSize) :
+            new Size(commands.Length * CellWidth + MenuLogo.WidthForHeight(LogoHeight) +
+                (ShowScene ? HostChrome.Px(144, Palette.Dpi) : 0) + 2 * TabRenderer.CornerRadius(Palette.Dpi) + 2 * HostChrome.Px(4, Palette.Dpi), RowHeight(Palette.Dpi));
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        keyboardFocus = false;
+        var id = ToolAt(e.Location);
+        if (hovered == id) return;
+        hovered = id;
+        if (id != null) focused = id;
+        ToolTipText = id == null ? "" : names[id];
+        Invalidate();
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        hovered = null;
+        ToolTipText = "";
+        Invalidate();
+        base.OnMouseLeave(e);
+    }
+    internal void Activate(string id, bool keyboard)
+    {
+        focused = id;
+        if (disabled.Contains(id)) return;
+        if (id == Name) { OpenPicker(keyboard); return; }
+        var cell = ToolBounds(id);
+        cell.Offset(Bounds.Location);
+        if (id == "OneDrive") Context(id, new Point(cell.Left, cell.Bottom));
+        else run(id, Owner.RectangleToScreen(cell));
+    }
+    internal void Context(string id, Point point)
+    {
+        if (id == Name) return;
+        focused = id;
+        ((PageActionMenu)Owner).ShowBookmarkCommands(this, point, items => moveBack(items, id));
+    }
+    internal void ResetFocus()
+    {
+        focused = Name;
+        hovered = null;
+        keyboardFocus = false;
+        ToolTipText = "";
+    }
+    protected override AccessibleObject CreateAccessibilityInstance()
+    {
+        return new ToolsAccessibleObject(this);
+    }
+    private sealed class ToolsAccessibleObject : ToolStripItemAccessibleObject
+    {
+        private readonly MenuToolsRow row;
+        internal ToolsAccessibleObject(MenuToolsRow row) : base(row) { this.row = row; }
+        public override AccessibleRole Role { get { return AccessibleRole.ToolBar; } }
+        public override int GetChildCount() { return row.commands.Length; }
+        public override AccessibleObject GetChild(int index)
+        {
+            if (index < 0 || index >= GetChildCount()) return null;
+            return new CommandAccessibleObject(row, row.commands[GetChildCount() - index - 1]);
+        }
+        public override AccessibleObject HitTest(int x, int y)
+        {
+            if (row.Owner == null) return null;
+            var id = row.ToolAtMenuPoint(row.Owner.PointToClient(new Point(x, y)));
+            return id == null ? null : new CommandAccessibleObject(row, id);
+        }
+    }
+    private sealed class CommandAccessibleObject : AccessibleObject
+    {
+        private readonly MenuToolsRow row;
+        private readonly string id;
+        internal CommandAccessibleObject(MenuToolsRow row, string id) { this.row = row; this.id = id; }
+        public override string Name { get { return row.names[id]; } set { } }
+        public override AccessibleObject Parent { get { return row.AccessibilityObject; } }
+        public override AccessibleRole Role { get { return AccessibleRole.PushButton; } }
+        public override string DefaultAction { get { return "Activate"; } }
+        public override AccessibleStates State
+        {
+            get { return row.disabled.Contains(id) ? AccessibleStates.Unavailable : AccessibleStates.Focusable |
+                (id == "Killswitch" && row.Palette.SuppressDecorations ? AccessibleStates.Checked : AccessibleStates.None) |
+                (row.Selected && row.focused == id ? AccessibleStates.Focused : AccessibleStates.None); }
+        }
+        public override Rectangle Bounds
+        {
+            get
+            {
+                if (row.Owner == null || !row.Owner.Visible) return Rectangle.Empty;
+                var cell = row.ToolBounds(id);
+                cell.Offset(row.Bounds.Location);
+                return row.Owner.RectangleToScreen(cell);
+            }
+        }
+        public override void DoDefaultAction()
+        {
+            if (row.Owner != null && row.Owner.Visible && !row.ToolBounds(id).IsEmpty) row.Activate(id, true);
+        }
+    }
+    internal bool HandleKey(Keys key)
+    {
+        keyboardFocus = true;
+        int index = Array.IndexOf(commands, focused);
+        if (key == Keys.Enter || key == Keys.Space || key == Keys.Right && index == 0)
+        {
+            Activate(focused, true);
+            return true;
+        }
+        if (key == Keys.Left && index + 1 < commands.Length || key == Keys.Right && index > 0)
+        {
+            hovered = null;
+            focused = commands[index + (key == Keys.Left ? 1 : -1)];
+            Invalidate();
+            return true;
+        }
+        if ((key == Keys.Apps || key == (Keys.Shift | Keys.F10)) && focused != Name)
+        {
+            var cell = ToolBounds(focused);
+            Context(focused, new Point(Bounds.Left + cell.Left, Bounds.Top + cell.Bottom));
+            return true;
+        }
+        return false;
+    }
+    private void PaintPill(Graphics g, Rectangle bounds, Color fill, Color border)
+    {
+        using (var outline = FaceOutline(bounds, Palette.Dpi))
+        using (var edge = new SolidBrush(border))
+            g.FillPath(edge, outline);
+        using (var interior = FaceOutline(bounds, Palette.Dpi, HostChrome.Px(1, Palette.Dpi)))
+        using (var body = new SolidBrush(fill))
+            g.FillPath(body, interior);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var palette = (TabRenderer)Owner.Renderer;
-        var face = PageMenuRow.FaceBounds(this, palette.Dpi);
-        bool hot = Selected || Pressed;
-        var ink = hot && palette.HighContrast ? SystemColors.HighlightText : palette.Ink;
-        e.Graphics.Clear(hot ? palette.Hover : palette.Surface);
-        var glyph = new Rectangle(face.Left, face.Top, HostChrome.Px(22, palette.Dpi), face.Height);
-        palette.PaintToolIcon(e.Graphics, glyph, ToolIcon.NewTab, ink);
-        var arrow = new Rectangle(face.Right - glyph.Width, face.Top, glyph.Width, face.Height);
-        palette.DrawArrow(new ToolStripArrowRenderEventArgs(e.Graphics, this, arrow, ink, ArrowDirection.Right));
-        var title = Rectangle.FromLTRB(glyph.Right, face.Top, Math.Max(glyph.Right, arrow.Left), face.Bottom);
-        TextRenderer.DrawText(e.Graphics, Text, Font, title, ink, TextFormatFlags.NoPadding |
-            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        var palette = Palette;
+        var g = e.Graphics;
+        g.Clear(palette.Surface);
+        var header = HeaderBounds;
+        var pill = ToolsPillBounds;
+        if (header.Width < 2 || header.Height < 2 || pill.Width < 2) return;
+        Color fill = palette.HighContrast ? SystemColors.Window : band.IsEmpty ? palette.ToolsBand : band;
+        Color ink = palette.HighContrast ? SystemColors.WindowText : palette.NotebookInk(fill);
+        var saved = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        Color baseFill = palette.HighContrast ? SystemColors.Window : TabRenderer.Blend(palette.Surface, fill, 24);
+        Color baseBorder = palette.HighContrast ? SystemColors.WindowText : TabRenderer.Blend(baseFill, palette.NotebookInk(baseFill), 20);
+        PaintPill(g, header, baseFill, baseBorder);
+        if (ShowScene)
+        {
+            using (var shape = FaceOutline(header, palette.Dpi, HostChrome.Px(1, palette.Dpi)))
+            using (var texture = new TextureBrush(HeaderBackdrop(header, baseFill), WrapMode.Clamp))
+            {
+                texture.TranslateTransform(header.Left, header.Top);
+                g.FillPath(texture, shape);
+            }
+        }
+        MenuLogo.Draw(g, LogoBounds, baseFill, palette);
+        bool glass = ShowScene && palette.Artwork.Panorama != null;
+        Color tint = Color.Empty;
+        if (glass)
+        {
+            // Even over solid black or white, these opacities leave at least 4.5:1 for the glyphs.
+            bool light = TabRenderer.Luminance(baseFill) > .179;
+            ink = light ? Color.Black : Color.White;
+            tint = Color.FromArgb(light ? 134 : 150, light ? Color.White : Color.Black);
+            using (var outline = FaceOutline(pill, palette.Dpi))
+            using (var wash = new SolidBrush(tint))
+            using (var edge = new Pen(Color.FromArgb(82, ink), HostChrome.Px(1, palette.Dpi)) { Alignment = PenAlignment.Inset })
+            {
+                g.FillPath(wash, outline);
+                g.DrawPath(edge, outline);
+            }
+        }
+        else PaintPill(g, pill, fill, palette.HighContrast ? ink : TabRenderer.Blend(fill, ink, 24));
+        using (var interior = FaceOutline(pill, palette.Dpi, HostChrome.Px(1, palette.Dpi)))
+        {
+            g.SetClip(interior, CombineMode.Intersect);
+            foreach (string id in commands)
+            {
+                var cell = ToolBounds(id);
+                bool hot = (id == "Killswitch" && palette.SuppressDecorations) || id == hovered || (Selected && focused == id &&
+                    (keyboardFocus || hovered == null && !Bounds.Contains(Owner.PointToClient(Cursor.Position))));
+                Color glyph = disabled.Contains(id) ? (glass ? Color.FromArgb(220, ink) : SystemColors.GrayText) :
+                    hot && palette.HighContrast ? SystemColors.HighlightText : ink;
+                if (hot) using (var brush = new SolidBrush(palette.HighContrast ? SystemColors.Highlight :
+                    glass ? Color.FromArgb(76, tint) : palette.GroupButtonFill(fill)))
+                    g.FillRectangle(brush, cell);
+                if (id == Name)
+                {
+                    Color surface = hot ? (palette.HighContrast ? SystemColors.Highlight : palette.GroupButtonFill(fill)) : fill;
+                    if (glass)
+                    {
+                        var scene = backdrop.GetPixel(cell.Left - header.Left + cell.Width / 2, cell.Top - header.Top + cell.Height / 2);
+                        surface = TabRenderer.Blend(scene, tint, tint.A * 100 / 255);
+                        if (hot) surface = TabRenderer.Blend(surface, tint, 76 * 100 / 255);
+                    }
+                    palette.PaintPickerButton(g, cell, HostChrome.Px(16, palette.Dpi), surface, glyph, !disabled.Contains(id));
+                }
+                else if (id == "OneDrive") CloudGlyph.Paint(g, cell, HostChrome.Px(17, palette.Dpi), glyph, CloudConnected, palette.HighContrast);
+                else palette.PaintToolIcon(g, cell, (ToolIcon)Enum.Parse(typeof(ToolIcon), id), glyph, false, bottomDock);
+            }
+        }
+        g.Restore(saved);
     }
 }

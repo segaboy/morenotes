@@ -10,16 +10,21 @@ using System.Windows.Forms;
 
 internal static class ConsoleCloseTests
 {
-    private enum Signal { CtrlC, CtrlBreak, Close }
+    private enum Signal { CtrlC, CtrlBreak, Close, InstalledStop }
     private const string Prefix = "MoreTabs.ConsoleCloseTest.";
 
     internal static void Run()
     {
+#if MORETABS_DEVELOPMENT
         foreach (bool vertical in new[] { false, true })
             foreach (bool bottom in new[] { false, true }) CheckShutdown(vertical, bottom, Signal.Close);
         CheckShutdown(true, false, Signal.CtrlC);
         CheckShutdown(false, true, Signal.CtrlBreak);
         Console.WriteLine("PASS closing the console, Ctrl+C and Ctrl+Break restore native pane geometry and original window regions.");
+#endif
+        foreach (bool vertical in new[] { false, true })
+            foreach (bool bottom in new[] { false, true }) CheckShutdown(vertical, bottom, Signal.InstalledStop);
+        Console.WriteLine("PASS installed shutdown restores native regions and geometry in both dock positions and orientations.");
     }
 
     private static void CheckShutdown(bool vertical, bool bottom, Signal signal)
@@ -37,6 +42,8 @@ internal static class ConsoleCloseTests
             var sources = vertical ? new[] { host.Row, host.Books } : new[] { host.Row };
             Set(frame, "Document", document);
             Set(frame, "Ribbon", host.Layout.Ribbon);
+            bool installed = signal == Signal.InstalledStop;
+            if (installed) Set(frame, "Installed", new IntPtr(1));
             if (bottom) Set(frame, "Bottom", new IntPtr(1));
             var expected = CreateRectRgn(1, 1, host.Frame.Width, host.Frame.Height);
             var observed = CreateRectRgn(0, 0, 0, 0);
@@ -49,17 +56,20 @@ internal static class ConsoleCloseTests
                     DeleteObject(region);
                     throw new InvalidOperationException("Could not install the fixture's original navigation region.");
                 }
+                using (var stop = installed ? new EventWaitHandle(false, EventResetMode.ManualReset, Prefix + id) : null)
                 using (var worker = StartWorker(id))
                 {
                     try
                     {
-                        PumpUntil(() => Get(frame, "Console") != IntPtr.Zero || worker.HasExited);
+                        PumpUntil(() => Get(frame, "Ready") != IntPtr.Zero || worker.HasExited);
                         var console = Get(frame, "Console");
-                        Check(!worker.HasExited && console != IntPtr.Zero && console != GetConsoleWindow() && !IsWindowVisible(console),
-                            "The isolated worker did not attach with a private hidden console.");
+                        Check(!worker.HasExited, "The synthetic MoreTabs worker exited before attaching.");
+                        if (!installed) Check(console != IntPtr.Zero && console != GetConsoleWindow() && !IsWindowVisible(console),
+                            "The console worker did not attach with a private hidden console.");
                         Check(GetWindowRgn(document, observed) > 1 && sources.All(h => GetWindowRgn(h, observed) == 1) &&
                             NativeLayout.Bounds(document, frame) != before[0], "The worker did not install the native projection.");
-                        if (signal == Signal.Close) Check(PostMessage(console, 0x0010, IntPtr.Zero, IntPtr.Zero), "Console WM_CLOSE failed.");
+                        if (installed) stop.Set();
+                        else if (signal == Signal.Close) Check(PostMessage(console, 0x0010, IntPtr.Zero, IntPtr.Zero), "Console WM_CLOSE failed.");
                         else Set(frame, "Signal", new IntPtr(1 + (int)signal));
                         PumpUntil(() => worker.HasExited);
                         Check(Get(frame, "Released") != IntPtr.Zero && (signal == Signal.Close || worker.ExitCode == 0) &&
@@ -93,7 +103,9 @@ internal static class ConsoleCloseTests
             Check(String.Equals(fixture.MainModule.FileName, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase),
                 "The console fixture must run in another instance of this test executable.");
         var console = GetConsoleWindow();
-        Check(console != IntPtr.Zero && !IsWindowVisible(console) && HasPrivateConsole(), "Private hidden test console required.");
+        bool installed = Get(frame, "Installed") != IntPtr.Zero;
+        if (!installed) Check(console != IntPtr.Zero && !IsWindowVisible(console) && HasPrivateConsole(), "Private hidden test console required.");
+        using (Program.InstalledStop = installed ? EventWaitHandle.OpenExisting(Prefix + id) : null)
         using (var close = new ConsoleCloseRequest())
         {
             using (var layout = new NativeLayout(frame, document, ribbon))
@@ -109,7 +121,8 @@ internal static class ConsoleCloseTests
                     Check(layout.ProjectionActive, "The synthetic editor was not projected.");
                     bool signalled = false;
                     Program.RunInteractive(layout, strip, delegate {
-                        Set(frame, "Console", console);
+                        if (!installed) Set(frame, "Console", console);
+                        Set(frame, "Ready", new IntPtr(1));
                         int command = Get(frame, "Signal").ToInt32();
                         if (!signalled && (command == 1 || command == 2))
                         {

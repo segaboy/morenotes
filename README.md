@@ -2,7 +2,7 @@
 
 *It's OneNote, but More!*
 
-MoreNotes is a collection of add-ins for **OneNote on Windows desktop**. Today the collection features one add-in, **MoreTabs**.
+MoreNotes is a collection of add-ins for **OneNote on Windows desktop**. **MoreTabs** keeps related pages open together. **MoreMarkdown** pastes Markdown at the caret, copies OneNote selections as Markdown, and exports pages to Markdown files. It has a separate development installer. [MoreMarkdown setup and commands](addins/moremarkdown/README.md)
 
 ## MoreTabs
 
@@ -22,11 +22,17 @@ Click a tab to display its page. Here, **Floor plan** belongs to *Open Studio*, 
 
 ![The active tab and page change from Floor plan to Bench build, then Finish samples, and back to Floor plan.](addins/page-tabs/media/switch-tabs.gif)
 
-### Open an existing page in a new tab
+### Browse notebooks and create pages
 
-Click the **M** in **Tools** to open **Bookmarks**, then choose **New tab (+)** and browse to the page you want. In **Workshop → Furniture**, the **Cut list** subpage is indented beneath **Bench build**. Click it to open a separate tab.
+Click the upright notebook beside **MoreTabs**, or use the same icon in the MoreTabs menu. The picker groups bookmarked, OneDrive, local, and closed notebooks. Choose a notebook and section to open a page in a tab. The command at the top of each list creates a notebook, section, or page at that level.
 
-![The plus menu opens, the pointer follows Workshop and Furniture, and Cut list appears in its own active tab.](addins/page-tabs/media/pick-a-page.gif)
+![The picker groups notebooks by location. The bookmarked Studio notebook is selected, with its sections open to the right.](addins/page-tabs/media/notebook-picker-groups.png)
+
+Right-click an open tab to browse other pages in its section. Choose **New page** to create a page there and make it the active tab. [Picker actions](addins/page-tabs/README.md#picker-actions)
+
+### Read and copy from a Floatie
+
+Use the **life ring** in Tools to pin a reference page. Its balloon opens a selectable HTML export from desktop OneNote, including for local notebooks and pages cached offline. Copy text or pictures, or click the arrow in the page-path pill to edit the page in a tab. The **triangle** tests a capture of OneNote’s own rendering for fully visible text pages. [Floatie controls and rendering modes](addins/page-tabs/README.md#floaties)
 
 ### Find a bookmark by notebook and section
 
@@ -47,6 +53,8 @@ Each add-in lives under `addins/` and has its own versions. MoreTabs uses tags o
 [MoreNotes artwork](assets/brand) · [MoreTabs logo](addins/page-tabs/media/moretabs-logo.png)
 
 ## Releases and downloads
+
+The Windows test installer includes MoreTabs and **MoreNotes Tray**. To get development updates from a configured feed, open the tray menu, select **Release channel → Dev**, then **Check for updates…**. Stable is available from the same menu. [Build, install and publish Windows test packages](packaging/README.md)
 
 GitHub Releases will carry release notes and the source for each tagged version. Official prebuilt Windows installers will be sold through the MoreNotes storefront. Once an installer is available, its release notes will link to the storefront, and the storefront download will link back to the exact source used to build it.
 

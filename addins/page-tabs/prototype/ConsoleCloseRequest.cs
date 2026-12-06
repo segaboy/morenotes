@@ -19,7 +19,7 @@ internal sealed class ConsoleCloseRequest : IDisposable
         registered = SetConsoleCtrlHandler(handler, true);
     }
 
-    internal bool Requested { get { return requested; } }
+    internal bool Requested { get { return requested || (Program.InstalledStop != null && Program.InstalledStop.WaitOne(0)); } }
 
     private bool OnControl(uint signal)
     {

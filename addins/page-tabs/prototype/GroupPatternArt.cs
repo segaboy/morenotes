@@ -38,16 +38,17 @@ internal static class GroupPatternArt
             (face.G * keep + tint) / 100, (face.B * keep + tint) / 100);
     }
 
-    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Color face, int frame = 0)
+    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, ArtChoice<GroupPattern> choice, Color face, int frame = 0)
     {
-        if (pattern == GroupPattern.None || face.IsEmpty) return;
-        using (var ink = new SolidBrush(Shade(face))) Paint(g, area, origin, dpi, pattern, ink, frame);
+        if (choice == GroupPattern.None || face.IsEmpty) return;
+        using (var ink = new SolidBrush(Shade(face))) Paint(g, area, origin, dpi, choice, ink, frame);
     }
 
     // Only tile the damaged rectangle. All positions are measured from the same
     // origin, including when WinForms paints a slice in another child window.
-    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, GroupPattern pattern, Brush ink, int frame = 0)
+    internal static void Paint(Graphics g, Rectangle area, Point origin, uint dpi, ArtChoice<GroupPattern> choice, Brush ink, int frame = 0)
     {
+        var pattern = choice.Slot;
         // A rounded GDI+ clip can report its top/left one pixel inside the
         // antialias fringe. Include that fringe when choosing which tiles to draw.
         var dirty = Rectangle.Ceiling(g.VisibleClipBounds);
@@ -77,7 +78,7 @@ internal static class GroupPatternArt
             g.SetClip(area, CombineMode.Intersect);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            using (var motif = Tile(pattern))
+            using (var motif = Tile(pattern, choice.Provider == null ? null : choice.Provider.Artwork))
             using (var field = new GraphicsPath(FillMode.Winding))
             using (var step = new Matrix(1, 0, 0, 1, byRow ? period : 0, byRow ? 0 : period))
             {
@@ -113,9 +114,14 @@ internal static class GroupPatternArt
         return -step * (period / 2f) + (step == 1 || step == 2 ? period / 10f : 0);
     }
 
-    private static GraphicsPath Tile(GroupPattern pattern)
+    private static GraphicsPath Tile(GroupPattern pattern, ThemeSprites artwork)
     {
         var tile = new GraphicsPath(FillMode.Winding);
+        if (artwork != null && artwork.PatternTile != null)
+        {
+            if (artwork.PatternTile.Length > 0) tile.AddRectangles(artwork.PatternTile);
+            return tile;
+        }
         switch (pattern)
         {
             case GroupPattern.PolkaDots:

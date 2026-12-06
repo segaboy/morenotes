@@ -29,6 +29,18 @@ internal sealed partial class NativeLayout
         }
     }
 
+    // The accent follows the paper and page list. Its background also covers their
+    // narrow native margins, up to the document edge or a separate navigation pane.
+    internal Rectangle SectionHeaderBackdropBounds(Rectangle band, bool preview)
+    {
+        int left = applied.Left + hiddenTabs.HeaderBackdropLeft;
+        int right = applied.Right + (preview ? PreviewRowBounds.Width - RowBounds.Width : 0);
+        int trim = HostChrome.Px(8, Dpi);
+        if (band.Left < left || band.Left - left > trim) left = band.Left;
+        if (band.Right > right || right - band.Right > trim) right = band.Right;
+        return Rectangle.FromLTRB(left, band.Top, right, band.Bottom);
+    }
+
     internal bool SectionTabWindowDisplaced(IntPtr window)
     {
         return hiddenTabs != null && hiddenTabs.Displaced(window);
@@ -224,6 +236,7 @@ internal sealed partial class NativeLayout
         internal readonly bool Vertical;
         internal bool FollowsNativeCollapse;
         internal Rectangle Header;
+        internal int HeaderBackdropLeft;
         private Point? offset;
         private IntPtr sectionRow, bookColumn, sidePane;
         private bool projected;
@@ -270,7 +283,7 @@ internal sealed partial class NativeLayout
 
         internal bool ApplyProjection(NativeLayout layout)
         {
-            if (!offset.HasValue || !layout.InstallTabProjection(offset.Value.X, offset.Value.Y, Header)) return false;
+            if (!offset.HasValue || !layout.InstallTabProjection(offset.Value.X, offset.Value.Y, Header, Original(sidePane).Width)) return false;
             projected = true;
             bool ready = false;
             try { return ready = Maintain(); }
@@ -412,6 +425,7 @@ internal sealed partial class NativeLayout
             if (!Vertical && horizontalRow != null &&
                 (Math.Abs(left - horizontalRow.Before.Left) > trim || Math.Abs(right - horizontalRow.Before.Right) > trim))
                 return false;
+            if (!Vertical && horizontalRow != null) HeaderBackdropLeft = horizontalRow.Before.Left;
             if (left < right) Header = Rectangle.FromLTRB(left, Header.Top, right, Header.Bottom);
             if (!MaintainClips()) return false;
             foreach (var hwnd in moves)

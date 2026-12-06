@@ -5,10 +5,10 @@ using System.Xml.Linq;
 
 internal struct ThemeSuite
 {
-    internal readonly GroupPattern Pattern;
-    internal readonly GroupEffect Effect;
+    internal readonly ArtChoice<GroupPattern> Pattern;
+    internal readonly ArtChoice<GroupEffect> Effect;
 
-    private ThemeSuite(GroupPattern pattern, GroupEffect effect) { Pattern = pattern; Effect = effect; }
+    internal ThemeSuite(ArtChoice<GroupPattern> pattern, ArtChoice<GroupEffect> effect) { Pattern = pattern; Effect = effect; }
 
     internal static ThemeSuite For(MoreTabsTheme theme)
     {
@@ -16,10 +16,10 @@ internal struct ThemeSuite
         {
             case MoreTabsTheme.NotebookColors: return new ThemeSuite(GroupPattern.Pinstripes, GroupEffect.InkRipple);
             case MoreTabsTheme.Fall: return new ThemeSuite(GroupPattern.MapleLeaves, GroupEffect.FallingLeaves);
-            case MoreTabsTheme.RoboCop: return new ThemeSuite(GroupPattern.Crosshatch, GroupEffect.RoboCopVisor);
-            case MoreTabsTheme.ALF: return new ThemeSuite(GroupPattern.PawPrints, GroupEffect.ShootingStars);
             case MoreTabsTheme.Christmas: return new ThemeSuite(GroupPattern.Stars, GroupEffect.Snowfall);
-            case MoreTabsTheme.Racecar: return new ThemeSuite(GroupPattern.Checks, GroupEffect.SpeedTrails);
+            case MoreTabsTheme.Summer: return new ThemeSuite(GroupPattern.Waves, GroupEffect.InkRipple);
+            case MoreTabsTheme.Winter: return new ThemeSuite(GroupPattern.Diamonds, GroupEffect.Snowfall);
+            case MoreTabsTheme.Spring: return new ThemeSuite(GroupPattern.PolkaDots, GroupEffect.DriftingPetals);
             default: throw new ArgumentOutOfRangeException("theme");
         }
     }
@@ -29,7 +29,7 @@ internal struct ThemeSuite
 // dictionaries stay separate so switching palettes never overwrites either set.
 internal sealed class GroupArtwork
 {
-    internal readonly Dictionary<string, GroupEffect> Effects = new Dictionary<string, GroupEffect>(StringComparer.Ordinal);
+    internal readonly Dictionary<string, ArtChoice<GroupEffect>> Effects = new Dictionary<string, ArtChoice<GroupEffect>>(StringComparer.Ordinal);
     internal readonly Dictionary<string, PatternStyle> Patterns = new Dictionary<string, PatternStyle>(StringComparer.Ordinal);
     internal IEnumerable<string> Keys { get { return Effects.Keys.Concat(Patterns.Keys); } }
     internal bool HasChoices { get { return Effects.Count != 0 || Patterns.Count != 0; } }
@@ -46,7 +46,7 @@ internal sealed class GroupArtwork
 
     internal void Combine(string destination, CombinedGroup destinationGroup, string source, CombinedGroup sourceGroup, string combined)
     {
-        GroupEffect effect;
+        ArtChoice<GroupEffect> effect;
         if (Effects.TryGetValue(destination, out effect) || Effects.TryGetValue(source, out effect)) Effects.Add(combined, effect);
         PatternStyle style;
         if (TryPattern(destination, destinationGroup, out style) || TryPattern(source, sourceGroup, out style))
@@ -59,19 +59,21 @@ internal sealed class GroupArtwork
         Patterns.Remove(group);
     }
 
-    internal void ReadXml(XElement container, bool allowNone)
+    internal void ReadXml(XElement container, bool allowNone, ThemeCatalog catalog, ThemeDefinition legacy)
     {
         foreach (var element in container.Elements("groupEffect"))
         {
             string key = (string)element.Attribute("key"), name = (string)element.Attribute("name");
-            if (!String.IsNullOrEmpty(key) && name != null && (allowNone || name != "None") && Enum.IsDefined(typeof(GroupEffect), name))
-                Effects[key] = (GroupEffect)Enum.Parse(typeof(GroupEffect), name);
+            var effect = catalog.ReadChoice(name, legacy, t => t.Suite.Effect);
+            if (!String.IsNullOrEmpty(key) && effect.HasValue && (allowNone || name != "None"))
+                Effects[key] = effect.Value;
         }
         foreach (var element in container.Elements("groupPattern"))
         {
             string key = (string)element.Attribute("key"), name = (string)element.Attribute("name");
-            if (!String.IsNullOrEmpty(key) && name != null && (allowNone || name != "None") && Enum.IsDefined(typeof(GroupPattern), name))
-                Patterns[key] = new PatternStyle((GroupPattern)Enum.Parse(typeof(GroupPattern), name),
+            var pattern = catalog.ReadChoice(name, legacy, t => t.Suite.Pattern);
+            if (!String.IsNullOrEmpty(key) && pattern.HasValue && (allowNone || name != "None"))
+                Patterns[key] = new PatternStyle(pattern.Value,
                     (bool?)element.Attribute("animate") == true);
         }
     }

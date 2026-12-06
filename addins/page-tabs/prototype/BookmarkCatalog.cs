@@ -13,6 +13,10 @@ internal sealed class BookmarkCatalog
 {
     private readonly Dictionary<string, BookmarkNotebook> books = new Dictionary<string, BookmarkNotebook>();
     private readonly Dictionary<string, BookmarkLocation> branches;
+    internal IEnumerable<string> LocalNotebookPaths
+    {
+        get { return books.Values.Select(b => b.Path).Where(p => p.Length != 0 && !NotebookDiscovery.Cloud(p)); }
+    }
     internal BookmarkCatalog(XElement hierarchy)
         : this(hierarchy.DescendantsAndSelf().Where(n => n.Name.LocalName == "Notebook")
             .Select(n => BookmarkNotebook.FromXml(n)).Where(book => book != null), BookmarkLocation.IndexSections(hierarchy, true))
@@ -34,7 +38,9 @@ internal sealed class BookmarkCatalog
     {
         if (saved == null) return null;
         BookmarkNotebook found;
-        if (!String.IsNullOrEmpty(saved.Id)) return books.TryGetValue(saved.Id, out found) ? found : null;
+        if (!String.IsNullOrEmpty(saved.Id) && books.TryGetValue(saved.Id, out found)) return found;
+        if (saved.Path.Length != 0) return books.Values.FirstOrDefault(b => NotebookDiscovery.SameLocation(b.Path, saved.Path));
+        if (!String.IsNullOrEmpty(saved.Id)) return null;
         var matches = books.Values.Where(book => String.Equals(book.Name, saved.Name, StringComparison.OrdinalIgnoreCase))
             .Take(2).ToArray();
         return matches.Length == 1 ? matches[0] : null;

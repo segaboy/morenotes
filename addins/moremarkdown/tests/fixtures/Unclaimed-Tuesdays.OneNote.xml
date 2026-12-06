@@ -1,0 +1,1245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Desktop OneNote readback of Unclaimed-Tuesdays.md in a disposable test notebook. The outline, tags, stamp PNGs and diagram all belong to the generated fixture. Page and diagram IDs are test constants. Author, location and activity timestamps have been removed. This capture predates shaded code blocks and exercises compatibility with older pages. -->
+<one:Page xmlns:one="http://schemas.microsoft.com/office/onenote/2013/onenote" name="Properties" pageLevel="1" selected="partial" lang="en-US" ID="{a961357e-3904-41e3-8b7a-d4ffe8fa23f6}{1}{B0}">
+  <one:TagDef index="0" type="0" symbol="3" fontColor="automatic" highlightColor="none" name="To Do" />
+  <one:TagDef index="1" type="2" symbol="15" fontColor="automatic" highlightColor="none" name="Question" />
+  <one:QuickStyleDef index="0" name="PageTitle" fontColor="automatic" highlightColor="automatic" font="Aptos" fontSize="20.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:QuickStyleDef index="1" name="p" fontColor="automatic" highlightColor="automatic" font="Aptos" fontSize="11.0" spaceBefore="0.0" spaceAfter="0.0" />
+  <one:PageSettings RTL="false" color="automatic">
+    <one:PageSize>
+      <one:Automatic />
+    </one:PageSize>
+    <one:RuleLines visible="false" />
+  </one:PageSettings>
+  <one:Title lang="en-US">
+    <one:OE alignment="left" quickStyleIndex="0" style="font-family:Aptos;font-size:20.0pt;color:#747474">
+      <one:T><![CDATA[]]></one:T>
+    </one:OE>
+  </one:Title>
+  <one:Outline selected="partial">
+    <one:Position x="36.0" y="86.4000015258789" z="0" />
+    <one:Size width="540.0" height="2550.410888671875" />
+    <one:OEChildren selected="partial">
+      <one:OE collapsed="1" alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Target" content="---" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-yaml" />
+        <one:T><![CDATA[Properties]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[title:&nbsp;The&nbsp;Lost&nbsp;Property&nbsp;Office&nbsp;for&nbsp;Unclaimed&nbsp;Tuesdays]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[aliases:]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[&nbsp;&nbsp;-&nbsp;The&nbsp;Tuesday&nbsp;Ledger]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[tags:]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[&nbsp;&nbsp;-&nbsp;markdown-sampler]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[&nbsp;&nbsp;-&nbsp;lost-and-found]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[shift:&nbsp;night]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[items_claimed:&nbsp;3]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+            <one:T><![CDATA[counter_open:&nbsp;true]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:20.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h1" />
+        <one:T><![CDATA[The Lost Property Office for Unclaimed Tuesdays]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[At 11:59 on Monday night, a woman pushed a wheelbarrow up to my counter. Inside it was an entire Tuesday, still warm. She had found it in the pocket of a coat she hadn't worn since April.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[“Do you have the receipt?” I asked. She tipped the wheelbarrow. It was printed on the bottom.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The ledger begins with core Markdown (CommonMark). The note properties above and the section titled <span
+style='font-weight:bold'>Obsidian extras</span> give you a second set of things to inspect. Switch between <span
+style='font-weight:bold'>Source mode</span> and <span style='font-weight:bold'>Reading view</span> to compare the punctuation with the rendered page.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[The counter]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Drawer seven]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:13.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h4" />
+        <one:T><![CDATA[Compartment B]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:12.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h5" />
+        <one:T><![CDATA[The green envelope]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:11.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h6" />
+        <one:T><![CDATA[The pencil mark inside the flap]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The mark reads <span
+style='font-style:italic'>slightly damp</span>. Someone has underlined it twice in pencil, which the typist transcribed as <span
+style='font-weight:bold'>quite damp</span>. The supervisor amended it to <span
+style='font-weight:bold;font-style:italic'>actively raining</span>.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[On the back, in another hand: <span
+style='font-style:italic'>warm to the touch</span>, <span style='font-weight:
+bold'>do not iron</span>, and <span style='font-weight:bold'>keep the </span><span
+style='font-weight:bold;font-style:italic'>little</span><span style='font-weight:
+bold'> cloud upright</span>.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:20.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h1" />
+        <one:T><![CDATA[Night shift ledger]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Entries after midnight]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The following three scraps were filed as separate paragraphs. On the first, the typist hit Return halfway through the sentence. That's a soft line break.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.HardBreakAfter" content="1" />
+        <one:T><![CDATA[On the second, two spaces end this line.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The stamp goes below it.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.HardBreakAfter" content="1" />
+        <one:T><![CDATA[On the third, a backslash ends this line.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The signature goes below it.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="rule" />
+        <one:T><![CDATA[———]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Things left in the wheelbarrow]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[A brass key labeled “probably.”]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[An inside-out umbrella with two pockets.]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:List>
+              <one:Bullet bullet="2" />
+            </one:List>
+            <one:T><![CDATA[The left pocket held a bus ticket.]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:List>
+              <one:Bullet bullet="2" />
+            </one:List>
+            <one:T><![CDATA[The right pocket held these instructions:]]></one:T>
+            <one:OEChildren>
+              <one:OE alignment="left" quickStyleIndex="1">
+                <one:List>
+                  <one:Number numberSequence="0" numberFormat="##." text="1." />
+                </one:List>
+                <one:T><![CDATA[Board the next empty bus.]]></one:T>
+              </one:OE>
+              <one:OE alignment="left" quickStyleIndex="1">
+                <one:List>
+                  <one:Number numberSequence="0" numberFormat="##." text="2." />
+                </one:List>
+                <one:T><![CDATA[Ring once for yesterday.]]></one:T>
+              </one:OE>
+            </one:OEChildren>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[A teaspoon that hummed when pointed west.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[Three blue buttons wrapped in wax paper.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[A paper bag marked “spare thunder.”]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[One biscuit, structural.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Bullet bullet="2" />
+        </one:List>
+        <one:T><![CDATA[One biscuit, load-bearing.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The old ledger resumes at item seven.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." restartNumberingAt="7" text="7." />
+        </one:List>
+        <one:T><![CDATA[Count the spoons.]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:Meta name="MoreMarkdown.ListContinuation" content="3" />
+            <one:T><![CDATA[If one hums, count it again after moving the compass. The second count goes in pencil.]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." text="8." />
+        </one:List>
+        <one:T><![CDATA[Stamp the paper bag.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." text="9." />
+        </one:List>
+        <one:T><![CDATA[Return the buttons to whichever coat complains first.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A second clerk used parentheses.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." restartNumberingAt="1" text="1." />
+        </one:List>
+        <one:T><![CDATA[Wind the clock.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." text="2." />
+        </one:List>
+        <one:T><![CDATA[Listen for the second hand.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:List>
+          <one:Number numberSequence="0" numberFormat="##." text="3." />
+        </one:List>
+        <one:T><![CDATA[If you hear applause, wind it back one turn.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="rule" />
+        <one:T><![CDATA[———]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Witness statements]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="quotation" />
+        <one:Table bordersVisible="false" hasHeaderRow="false">
+          <one:Columns>
+            <one:Column index="0" width="258.8663635253906" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell shadingColor="#EDF2F5">
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[The umbrella was already inside out when I got here.]]></one:T>
+                </one:OE>
+                <one:OE alignment="left">
+                  <one:Meta name="MoreMarkdown.Block" content="quotation" />
+                  <one:Table bordersVisible="false" hasHeaderRow="false">
+                    <one:Columns>
+                      <one:Column index="0" width="170.0204620361328" />
+                    </one:Columns>
+                    <one:Row>
+                      <one:Cell shadingColor="#EDF2F5">
+                        <one:OEChildren>
+                          <one:OE alignment="left" quickStyleIndex="1">
+                            <one:T><![CDATA[Then why was it dry on the outside?]]></one:T>
+                          </one:OE>
+                        </one:OEChildren>
+                      </one:Cell>
+                    </one:Row>
+                  </one:Table>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[An excellent question. Please take a number.]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:List>
+                    <one:Bullet bullet="2" />
+                  </one:List>
+                  <one:T><![CDATA[First witness: the porter.]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:List>
+                    <one:Bullet bullet="2" />
+                  </one:List>
+                  <one:T><![CDATA[Second witness: the umbrella.]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="rule" />
+        <one:T><![CDATA[———]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Labels, codes, and troublesome punctuation]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[<span
+style='font-family:Aptos'>The clock's serial number is </span><span
+style='font-family:Consolas'>TUE_0042</span><span style='font-family:Aptos'>. The old machine prints </span><span
+style='font-family:Consolas'>press `return` once</span><span style='font-family:
+Aptos'>, complete with the little marks around the key name.</span>]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[<span
+style='font-family:Aptos'>The trainee tried to stamp *URGENT*, #7, and [HANDLE FLAT]. The till produced a backslash (\), an asterisk (*), a copyright mark (©), a hex-coded star (</span><span
+style='font-family:"Segoe UI Symbol"'>★</span><span style='font-family:Aptos'>), and a bill for £4.</span>]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="code:text" />
+        <one:Table bordersVisible="false" hasHeaderRow="false">
+          <one:Columns>
+            <one:Column index="0" width="255.1206970214844" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[&nbsp;LOST&nbsp;PROPERTY&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;TICKET&nbsp;0042]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[&nbsp;┌──────────┐]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[&nbsp;│&nbsp;TUESDAY&nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;condition:&nbsp;lightly&nbsp;used]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[&nbsp;└──────────┘&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;owner:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;still&nbsp;Monday]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The operator's notebook used a tilde fence.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="code:python" />
+        <one:Table bordersVisible="false" hasHeaderRow="false">
+          <one:Columns>
+            <one:Column index="0" width="303.5036926269531" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[def&nbsp;claim_ticket(day,&nbsp;pocket):]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[&nbsp;&nbsp;&nbsp;&nbsp;return&nbsp;f&quot;One&nbsp;{day},&nbsp;recovered&nbsp;from&nbsp;{pocket}.&quot;]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:Meta name="MoreMarkdown.EmptyCodeLine" content="1" />
+                  <one:T><![CDATA[​]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[print(claim_ticket(&quot;Tuesday&quot;,&nbsp;&quot;a&nbsp;raincoat&quot;))]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A telegram arrived indented by four spaces.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="code:" />
+        <one:Table bordersVisible="false" hasHeaderRow="false">
+          <one:Columns>
+            <one:Column index="0" width="204.4398193359375" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[FROM:&nbsp;PLATFORM&nbsp;SIX]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[STOP&nbsp;CLOCK&nbsp;HAS&nbsp;STARTED&nbsp;AGAIN&nbsp;STOP]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[PLEASE&nbsp;ADVISE&nbsp;HOW&nbsp;TO&nbsp;STOP&nbsp;STOP]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[Four backticks can enclose a sample that contains three.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="code:markdown" />
+        <one:Table bordersVisible="false" hasHeaderRow="false">
+          <one:Columns>
+            <one:Column index="0" width="210.4877166748047" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[```text]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[This&nbsp;fence&nbsp;is&nbsp;part&nbsp;of&nbsp;the&nbsp;exhibit.]]></one:T>
+                </one:OE>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Consolas;font-size:11.0pt">
+                  <one:T><![CDATA[```]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[The address book]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The clerk filed <a
+href="https://example.org/">an ordinary link</a>, <a
+href="https://example.org/parcel">a full reference link</a>, [a collapsed reference][], and a <a
+href="https://example.org/umbrella">shortcut reference</a>. The last three get their addresses from definitions elsewhere in the source.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A parcel also bore an angle-bracket URL, <a
+href="https://example.org/">https://example.org/</a>, and an email address, <a
+href="mailto:lost-property@example.org">lost-property@example.org</a>.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Reference" content="[collapsed reference]: https://example.org/clock" />
+        <one:T><![CDATA[]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Rubber stamps]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The night clerk's stamp is a three-branched coat stand. The PNG is stored inside this note.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Image.Title" content="Night clerk's coat-stand stamp" />
+        <one:Image alt="Black coat-stand stamp on a white field">
+          <one:Size width="48.0" height="39.0" />
+          <one:Data>iVBORw0KGgoAAAANSUhEUgAAAEAAAAA0AQAAAAASoQOkAAAB30lEQVR4AQHUASv+AP////AP////
+AP////AP////AP////AP////AP////AP////AP///wAA////AP///wAA////AP///wAA////AP//
+/wAA////AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP////AP////AP////AP
+////AP////AP////AP////AP////AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//
+AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP/w//AP/w//AP/w//AP/w//AP/w
+//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP//AAAA
+AP//AP//AAAAAP//AP//AAAAAP//AP//AAAAAP//AP////AP////AP////AP////AP////AP////
+AP////AP////AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8P//D///AP//
+8P//D///AP//8P//D///AP//8P//D///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAA
+D///eVQq5DTDGmMAAAAASUVORK5CYII=</one:Data>
+        </one:Image>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[A second impression doubles as a link. Click the stamp to visit the address on the parcel.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Image.Title" content="Night clerk's coat-stand stamp" />
+        <one:Image hyperlink="https://example.org/" alt="A second impression of the coat-stand stamp">
+          <one:Size width="48.0" height="39.0" />
+          <one:Data>iVBORw0KGgoAAAANSUhEUgAAAEAAAAA0AQAAAAASoQOkAAAB30lEQVR4AQHUASv+AP////AP////
+AP////AP////AP////AP////AP////AP////AP///wAA////AP///wAA////AP///wAA////AP//
+/wAA////AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP////AP////AP////AP
+////AP////AP////AP////AP////AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//
+AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP8AD/AP/w//AP/w//AP/w//AP/w//AP/w
+//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP/w//AP//AAAA
+AP//AP//AAAAAP//AP//AAAAAP//AP//AAAAAP//AP////AP////AP////AP////AP////AP////
+AP////AP////AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8P//D///AP//
+8P//D///AP//8P//D///AP//8P//D///AP//8AAAD///AP//8AAAD///AP//8AAAD///AP//8AAA
+D///eVQq5DTDGmMAAAAASUVORK5CYII=</one:Data>
+        </one:Image>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The clerk's training manual also contains an inline image (loaded from the web).]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Image.Title" content="Training manual emblem" />
+        <one:Meta name="MoreMarkdown.Image.Address" content="https://raw.githubusercontent.com/github/explore/main/topics/markdown/markdown.png" />
+        <one:T><![CDATA[<a
+href="https://raw.githubusercontent.com/github/explore/main/topics/markdown/markdown.png">Markdown logo</a>]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Notes in the margin]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The previous clerk wrote the 4<span
+style='vertical-align:super'>th</span> drawer label on a strip of copper. Someone penciled H<span
+style='vertical-align:sub'>2</span>O underneath and crossed out <span
+style='text-decoration:line-through'>leak</span> with red ink. These labels use inline HTML.]]></one:T>
+      </one:OE>
+      <one:OE collapsed="1" alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Target" content="closed" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-details" />
+        <one:T><![CDATA[Lift the flap on envelope seven]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:T><![CDATA[Inside is a single left glove. On its palm someone has written “your other left.”]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:Arial;font-size:11.0pt">
+        <one:Meta name="MoreMarkdown.Obsidian.Comment" content="PCEtLSBBIHBlbmNpbCBub3RlIGZvciB3aG9ldmVyIGlzIHJlYWRpbmcgdGhlIHNvdXJjZTogdGhlIGdsb3ZlIGlzIHJpZ2h0LWhhbmRlZC4gLS0+" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-comment" />
+        <one:T><![CDATA[​]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="rule" />
+        <one:T><![CDATA[———]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:16.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h2" />
+        <one:T><![CDATA[Obsidian extras]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Stocktake]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Block" content="table" />
+        <one:Meta name="MoreMarkdown.TableAlignments" content="left,center,right" />
+        <one:Table bordersVisible="true" hasHeaderRow="true">
+          <one:Columns>
+            <one:Column index="0" width="112.3937759399414" />
+            <one:Column index="1" width="80.12416839599609" />
+            <one:Column index="2" width="42.39574813842773" />
+          </one:Columns>
+          <one:Row>
+            <one:Cell shadingColor="#DCE8F1">
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[Object]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell shadingColor="#DCE8F1">
+              <one:OEChildren>
+                <one:OE alignment="center" quickStyleIndex="1">
+                  <one:T><![CDATA[Last seen]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell shadingColor="#DCE8F1">
+              <one:OEChildren>
+                <one:OE alignment="right" quickStyleIndex="1">
+                  <one:T><![CDATA[Quantity]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[Brass key]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="center" quickStyleIndex="1">
+                  <one:T><![CDATA[Under the till]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="right" quickStyleIndex="1">
+                  <one:T><![CDATA[1]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[Pocket rain]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="center" quickStyleIndex="1">
+                  <one:T><![CDATA[Top shelf]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="right" quickStyleIndex="1">
+                  <one:T><![CDATA[12]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1">
+                  <one:T><![CDATA[Sign reading “IN | OUT”]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="center" quickStyleIndex="1">
+                  <one:T><![CDATA[Doorway]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="right" quickStyleIndex="1">
+                  <one:T><![CDATA[2]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+          <one:Row>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="left" quickStyleIndex="1" style="font-family:Aptos;font-size:11.0pt">
+                  <one:T><![CDATA[<span
+style='font-weight:bold'>Structural biscuit</span>]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="center" quickStyleIndex="1" style="font-family:Aptos;font-size:11.0pt;text-align:center">
+                  <one:T><![CDATA[<span
+style='font-style:italic'>Holding up shelf</span>]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+            <one:Cell>
+              <one:OEChildren>
+                <one:OE alignment="right" quickStyleIndex="1">
+                  <one:T><![CDATA[1]]></one:T>
+                </one:OE>
+              </one:OEChildren>
+            </one:Cell>
+          </one:Row>
+        </one:Table>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Tag index="0" completed="true" disabled="false" />
+        <one:T><![CDATA[Weigh the wheelbarrow empty.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Tag index="0" completed="false" disabled="false" />
+        <one:T><![CDATA[Weigh it again on Wednesday.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Tag index="0" completed="false" disabled="false" />
+        <one:T><![CDATA[Return one umbrella.]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:Tag index="0" completed="true" disabled="false" />
+            <one:T><![CDATA[Locate its owner.]]></one:T>
+          </one:OE>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:Tag index="0" completed="false" disabled="false" />
+            <one:T><![CDATA[Establish which side they live on.]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[The till roll reads <span
+style='text-decoration:line-through'>refund approved</span> <span
+style='background:yellow;mso-highlight:yellow'>refund paid in buttons</span>. The day clerk filed it under #paperwork/weather.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Ledger links]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Target" content="umbrella-memory" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-paragraph" />
+        <one:T><![CDATA[The umbrella remembers every storm except the one it was bought for.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Links" content="&lt;links&gt;&lt;link target=&quot;#The counter&quot; label=&quot;shortcut to the counter&quot; alias=&quot;true&quot; /&gt;&lt;link target=&quot;#^umbrella-memory&quot; label=&quot;pointer to the umbrella's testimony&quot; alias=&quot;true&quot; /&gt;&lt;/links&gt;" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-paragraph" />
+        <one:T><![CDATA[The porter left a ‹shortcut to the counter› and a ‹pointer to the umbrella's testimony›. Below is that same testimony embedded by block ID.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Preview" content="The umbrella remembers every storm except the one it was bought for." />
+        <one:Meta name="MoreMarkdown.Obsidian.Target" content="#^umbrella-memory" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-embed" />
+        <one:T><![CDATA[The umbrella remembers every storm except the one it was bought for.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:Arial;font-size:11.0pt">
+        <one:Meta name="MoreMarkdown.Obsidian.Comment" content="JSUgVGhlIHBvcnRlciB3b3VsZCBsaWtlIHRoaXMgcmVtYXJrIGtlcHQgb3V0IG9mIFJlYWRpbmcgdmlldy4gJSU=" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-comment" />
+        <one:T><![CDATA[​]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Correspondence]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="callout:note:" />
+        <one:T style="font-family:'Segoe UI Semibold';font-size:12.0pt;
+color:#4472A1"><![CDATA[A postcard from next Thursday]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:T><![CDATA[The weather is fine. Wish you had been here.]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE collapsed="1" alignment="left" quickStyleIndex="1">
+        <one:Tag index="1" completed="false" disabled="false" />
+        <one:Meta name="MoreMarkdown.Block" content="callout:question:-" />
+        <one:T style="color:#000000;margin:0in;font-family:'Segoe UI Semibold';font-size:
+12.0pt;color:#83569C"><![CDATA[What happened to the wheelbarrow?]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:T><![CDATA[It rolled itself to the bus stop. Last seen boarding the 12:03 with exact change.]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-paragraph" />
+        <one:T><![CDATA[<span
+style='font-family:Aptos'>The till accepted four buttons as legal tender.</span><span
+style='font-family:"Cambria Math"'>〔</span><span style='font-family:Aptos'>buttons</span><span
+style='font-family:"Cambria Math"'>〕</span><span style='font-family:Aptos'> The porter accepted an IOU written on toast.</span><span
+style='font-family:"Cambria Math"'>⁽</span><span style='font-family:Aptos'>Wholemeal. The jam served as a signature.</span><span
+style='font-family:"Cambria Math"'>⁾</span>]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:Meta name="MoreMarkdown.Obsidian.Target" content="buttons" />
+        <one:Meta name="MoreMarkdown.Block" content="obsidian-footnote" />
+        <one:T><![CDATA[Footnote · buttons]]></one:T>
+        <one:OEChildren>
+          <one:OE alignment="left" quickStyleIndex="1">
+            <one:T><![CDATA[Two brass, one wooden, and one that the clerk described only as “formerly attached.”]]></one:T>
+          </one:OE>
+        </one:OEChildren>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Till arithmetic]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[<span
+style='font-family:Aptos' lang=en-US>If each unclaimed minute costs </span><!--[if mathML]><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>r</mi></math><![endif]--><span
+style='font-family:Aptos' lang=en-US> buttons, the charge for a quarter hour is </span><!--[if mathML]><math xmlns="http://www.w3.org/1998/Math/MathML"><mn>15</mn><mi>r</mi></math><![endif]--><span
+style='font-family:Aptos' lang=en-US>.</span>]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Cambria Math';font-size:11.0pt">
+        <one:T><![CDATA[<!--[if mathML]><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtext>change&nbsp;due</mtext><mo>=</mo><mrow intent=":nary"><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>4</mn></munderover><msub><mi>b</mi><mi>i</mi></msub></mrow><mo>−</mo><mn>15</mn><mi>r</mi></math><![endif]-->]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" style="font-family:'Segoe UI Semibold';font-size:14.0pt">
+        <one:Meta name="MoreMarkdown.Block" content="h3" />
+        <one:T><![CDATA[Claim routing slip]]></one:T>
+      </one:OE>
+      <one:OE alignment="left">
+        <one:Meta name="MoreMarkdown.Mermaid.Id" content="00000000000000000000000000000001" />
+        <one:Meta name="MoreMarkdown.Mermaid.Source.v1" content="Zmxvd2NoYXJ0IFRECiAgICBBWyJQYXJjZWwgYXQgdGhlIGNvdW50ZXIiXSAtLT4gQnsiRG9lcyBpdCB0aWNrPyJ9CiAgICBCIC0tPnxZZXN8IENbIkNsb2NrIGRyYXdlciJdCiAgICBCIC0tPnxOb3wgRHsiSXMgaXQgd2V0PyJ9CiAgICBEIC0tPnxZZXN8IEVbIlVtYnJlbGxhIHN0YW5kIl0KICAgIEQgLS0+fE5vfCBGWyJPcmRpbmFyeSBzaGVsZiJd" />
+        <one:Image alt="Mermaid diagram">
+          <one:Size width="460.5" height="544.5" />
+          <one:Data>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
+bmFyeSBzaGVsZiJdrC7rXwAAAABJRU5ErkJggg==</one:Data>
+        </one:Image>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1" selected="partial">
+        <one:T><![CDATA[At 12:01 the woman came back for her wheelbarrow. “Keep the Tuesday,” she said. “I've already got plans.”]]></one:T>
+        <one:T selected="all"><![CDATA[]]></one:T>
+        <one:T><![CDATA[ End of sample.]]></one:T>
+      </one:OE>
+      <one:OE alignment="left" quickStyleIndex="1">
+        <one:T><![CDATA[An untouched neighboring paragraph.]]></one:T>
+      </one:OE>
+    </one:OEChildren>
+  </one:Outline>
+</one:Page>

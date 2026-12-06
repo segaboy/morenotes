@@ -38,6 +38,8 @@ internal sealed partial class HostChrome
     private DateTime nextRibbonRead;
 
     internal static int Px(int logical, uint dpi) { return (int)Math.Round(logical * dpi / 96.0); }
+    internal static int TabSideMargin(uint dpi) { return Px(1, dpi); }
+    internal static int TabGroupPadding(uint dpi) { return 2 * TabSideMargin(dpi); }
 
     internal static Font CaptionFont(uint dpi)
     {
@@ -55,6 +57,7 @@ internal sealed partial class HostChrome
         }
         return captionHeight;
     }
+    internal static int CaptionRowHeight(uint dpi) { return CaptionHeight(dpi) + Px(3, dpi); }
     internal static int ContentGap(uint dpi, bool atBottom) { return atBottom ? Px(4, dpi) : 0; }
     internal static int StripHeight(uint dpi, bool captions = true, bool atBottom = false)
     {

@@ -87,6 +87,29 @@ class ThemePackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no visible change"):
             build(self.assets)
 
+    def test_start_page_assets(self):
+        xml = self.assets / "theme.xml"
+        original = xml.read_bytes()
+        xml.write_bytes(original.replace(b'format="2"', b'format="1"'))
+        with self.assertRaisesRegex(ValueError, "format 2"):
+            build(self.assets)
+        xml.write_bytes(original)
+        scene = self.assets / "start.jpg"
+        original = scene.read_bytes()
+        Image.new("RGB", (1024, 320)).save(scene)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            build(self.assets)
+        scene.write_bytes(original)
+        sheet = self.assets / "guides.png"
+        with Image.open(sheet) as image:
+            valid = image.convert("RGBA")
+        for i, role in enumerate(("arrowhead", "page", "bookmark")):
+            damaged = valid.copy()
+            damaged.paste((0, 0, 0, 0), (32*i, 0, 32*i+32, 32))
+            damaged.save(sheet)
+            with self.assertRaisesRegex(ValueError, role):
+                build(self.assets)
+
     def test_invalid_images_preserve_previous_pack(self):
         output, _ = build(self.assets)
         previous = output.read_bytes()

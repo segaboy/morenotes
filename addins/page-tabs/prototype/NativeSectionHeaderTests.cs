@@ -49,6 +49,10 @@ internal static class NativeSectionHeaderTests
 
     internal static void Run()
     {
+        foreach (bool bottom in new[] { false, true })
+        foreach (bool pinned in new[] { false, true })
+            CheckInsetBackdrop(bottom, pinned);
+        Console.WriteLine("PASS section-header theme pixels across both document margins and rounded ends in both docks, including beside a pinned notebook pane.");
         var pages = new PrototypeTests.TestPages();
         var store = new SessionStore(null);
         string key;
@@ -67,8 +71,8 @@ internal static class NativeSectionHeaderTests
             var light = new HostChrome { Dpi = layout.Dpi, Surface = Color.Gainsboro };
             strip.ApplyAppearance(light);
             strip.RefreshActive();
-            Check(!strip.Items.OfType<PageTabButton>().Any(b => b.Checked) && strip.TabCount == 1,
-                "The fixture's displayed page should have no MoreTabs tab.");
+            Check(strip.IsSelected("b/1") && strip.TabCount == 2,
+                "Attaching to a different native page should select it and preserve the saved tab.");
             CheckPaint(strip, layout, SectionPalette.Native(pages.SectionColor("b/1"), false), light.Surface);
 
             pages.Navigate("a/1");
@@ -100,6 +104,86 @@ internal static class NativeSectionHeaderTests
             CheckHiddenThemeChange(false, false);
             CheckHiddenThemeChange(true, true);
             Console.WriteLine("PASS running Office theme changes with projected tabs, cached wallpaper tint, read-only strip and active section colors.");
+        }
+    }
+
+    private static void CheckInsetBackdrop(bool bottom, bool pinned)
+    {
+        using (var host = new NativeSectionTabTests.Editor { Pinned = pinned, PagesOnLeft = bottom })
+        {
+            var layout = host.Layout;
+            host.HorizontalGutter = HostChrome.Px(8, layout.Dpi);
+            host.Arrange();
+            var pages = new PrototypeTests.TestPages();
+            pages.Navigate("a/1");
+            var store = new SessionStore(null);
+            store.Change(s => s.ShowNativeSectionTabs = false);
+            using (var strip = new PageStrip(host.Frame.Handle, pages, delegate {}, e => { throw e; }, store))
+            {
+                strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                strip.RestoreOrSeed();
+                var band = layout.HiddenSectionHeaderBounds;
+                var area = Rectangle.FromLTRB(band.Left - host.HorizontalGutter, band.Top,
+                    band.Right + host.HorizontalGutter, band.Bottom);
+                var header = strip.SectionHeader;
+                Check(header != null && NativeLayout.Bounds(header.Handle, layout.Frame) == area,
+                    "The section-header background did not cover both inset margins. Expected " + area +
+                    ", observed " + (header == null ? Rectangle.Empty : NativeLayout.Bounds(header.Handle, layout.Frame)) + ".");
+                foreach (int x in new[] { area.Left, area.Right - 1 })
+                {
+                    var hit = ChildWindowFromPointEx(layout.Frame, new Point(x, area.Bottom - 1), 1);
+                    Check(hit == header.Handle, "The section accent margin at " + x + " reached " + hit +
+                        " instead of the header " + header.Handle + " (document " + layout.Document +
+                        ", frame " + layout.Frame + ", pinned=" + pinned + ", bottom=" + bottom + ").");
+                }
+                int left = band.Left - area.Left, right = band.Right - area.Left;
+                foreach (var ends in new[] { new[] { Color.FromArgb(43, 32, 38), Color.FromArgb(25, 19, 22) },
+                    new[] { Color.FromArgb(231, 227, 224), Color.FromArgb(209, 217, 229) },
+                    new[] { Color.DimGray, Color.DimGray } })
+                {
+                    Color surface;
+                    var profile = NavigationBackdrop.FromSamples(ends, out surface);
+                    var chrome = new HostChrome { Dpi = layout.Dpi, Surface = surface, Backdrop = profile,
+                        NavigationBounds = strip.Host.RectangleToScreen(strip.Host.ClientRectangle) };
+                    strip.ApplyAppearance(chrome);
+                    using (var expected = new Bitmap(strip.Host.Width, 1))
+                    using (var graphics = Graphics.FromImage(expected))
+                    using (var image = new Bitmap(header.Width, header.Height))
+                    {
+                        graphics.Clear(surface);
+                        strip.Host.PaintBackdrop(graphics, new Rectangle(0, 0, expected.Width, 1), 0);
+                        header.DrawToBitmap(image, header.ClientRectangle);
+                        int gap = NativeSectionHeader.GapFor(layout.Dpi);
+                        for (int x = 0; x < image.Width; x++)
+                        {
+                            int background = expected.GetPixel(area.Left - strip.Host.Left + x, 0).ToArgb();
+                            int rows = x < left || x >= right ? image.Height : gap;
+                            for (int y = 0; y < rows; y++)
+                                Check(image.GetPixel(x, y).ToArgb() == background,
+                                    "The section-header margin or padding breaks the theme backdrop at " + x + ", " + y + ".");
+                            if (x == left || x == right - 1)
+                                Check(image.GetPixel(x, gap).ToArgb() == background,
+                                    "The space outside a rounded end has the wrong theme color.");
+                        }
+                        foreach (int x in new[] { left + 1, right - 2 })
+                            Check(image.GetPixel(x, image.Height - 1).ToArgb() == header.AccentColor.ToArgb(),
+                                "The section color no longer lines up with the native content.");
+                    }
+                }
+                var settled = host.Frame.ClientSize;
+                foreach (int delta in new[] { 67, -43 })
+                {
+                    host.ResizeHost(new Size(settled.Width + delta, settled.Height));
+                    strip.FollowResize(layout.PreviewResize(host.Frame.ClientSize), layout, preview: true);
+                    var resized = area;
+                    resized.Width += delta;
+                    Check(NativeLayout.Bounds(header.Handle, layout.Frame) == resized,
+                        "Dragging the window edge exposed a section-header margin.");
+                    strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                    Check(NativeLayout.Bounds(header.Handle, layout.Frame) == resized,
+                        "The section-header background shifted when the resize settled.");
+                }
+            }
         }
     }
 

@@ -5,22 +5,22 @@ using System.Windows.Forms;
 
 internal sealed partial class PageActionMenu
 {
-    private Func<BookmarkNotebook, GroupEffect> readBookmarkEffect;
-    private Func<BookmarkNotebook, GroupPattern> readBookmarkPattern;
+    private Func<BookmarkNotebook, ArtChoice<GroupEffect>> readBookmarkEffect;
+    private Func<BookmarkNotebook, ArtChoice<GroupPattern>> readBookmarkPattern;
     private Func<BookmarkNotebook, bool> bookmarkPatternAnimated;
     private Action<ToolStripItemCollection, BookmarkNotebook> createBookmarkCommands;
-    private Func<GroupEffect> readTabGroupEffect;
-    private Func<GroupPattern> readTabGroupPattern;
+    private Func<ArtChoice<GroupEffect>> readTabGroupEffect;
+    private Func<ArtChoice<GroupPattern>> readTabGroupPattern;
     private Func<bool> tabPatternAnimated;
     private BookmarkHeader firstTabHeader;
     private BookmarkScopeItem lastTabItem;
     private Func<bool> motionAllowed;
-    private readonly Dictionary<GroupEffect, GroupAnimation> animations = new Dictionary<GroupEffect, GroupAnimation>();
+    private readonly Dictionary<ArtChoice<GroupEffect>, GroupAnimation> animations = new Dictionary<ArtChoice<GroupEffect>, GroupAnimation>();
     private Timer effectClock;
     private int effectFrame, patternFrame;
     internal ContextMenuStrip BookmarkContextMenu { get; private set; }
 
-    internal void ConfigureBookmarkStyles(Func<BookmarkNotebook, GroupEffect> read, Func<BookmarkNotebook, GroupPattern> pattern, Func<BookmarkNotebook, bool> animated,
+    internal void ConfigureBookmarkStyles(Func<BookmarkNotebook, ArtChoice<GroupEffect>> read, Func<BookmarkNotebook, ArtChoice<GroupPattern>> pattern, Func<BookmarkNotebook, bool> animated,
         Action<ToolStripItemCollection, BookmarkNotebook> createMenu, Func<bool> motionAllowed)
     {
         readBookmarkEffect = read;
@@ -31,7 +31,7 @@ internal sealed partial class PageActionMenu
         BookmarkContextMenu = new ContextMenuStrip { ShowImageMargin = false };
     }
 
-    internal void ConfigureTabGroupStyles(Func<GroupEffect> read, Func<GroupPattern> pattern, Func<bool> animated, Func<bool> motionAllowed)
+    internal void ConfigureTabGroupStyles(Func<ArtChoice<GroupEffect>> read, Func<ArtChoice<GroupPattern>> pattern, Func<bool> animated, Func<bool> motionAllowed)
     {
         readTabGroupEffect = read;
         readTabGroupPattern = pattern;
@@ -67,6 +67,10 @@ internal sealed partial class PageActionMenu
         BookmarkContextMenu.Renderer = Renderer;
         BookmarkContextMenu.OwnerItem = item;
         fill(BookmarkContextMenu.Items);
+        // The popup is shared with bookmark and tool-placement commands.
+        BookmarkContextMenu.ShowImageMargin = false;
+        foreach (ToolStripItem command in BookmarkContextMenu.Items)
+            if (command is CloudMenuItem) { BookmarkContextMenu.ShowImageMargin = true; break; }
         BookmarkContextMenu.Show(PointToScreen(clientPoint));
         return true;
     }
@@ -87,7 +91,7 @@ internal sealed partial class PageActionMenu
     internal void PaintGroupDecorations(Graphics g, BookmarkScopeItem item, Rectangle area, uint dpi, Color fill)
     {
         if (motionAllowed == null || item.GroupHeader == null ||
-            area.Width <= 0 || area.Height <= 0 || ((TabRenderer)Renderer).HighContrast) return;
+            area.Width <= 0 || area.Height <= 0 || (((TabRenderer)Renderer).HighContrast || ((TabRenderer)Renderer).SuppressDecorations)) return;
         bool tabList = readTabGroupEffect != null;
         var header = tabList ? firstTabHeader : item.GroupHeader;
         var last = tabList ? lastTabItem : item.GroupLast;
@@ -135,7 +139,7 @@ internal sealed partial class PageActionMenu
 
     private void AdvanceEffects(object sender, EventArgs e)
     {
-        bool moving = Visible && !((TabRenderer)Renderer).HighContrast && motionAllowed();
+        bool moving = Visible && !((TabRenderer)Renderer).HighContrast && !((TabRenderer)Renderer).SuppressDecorations && motionAllowed();
         bool any = false;
         if (Visible)
         {

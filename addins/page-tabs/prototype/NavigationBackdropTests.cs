@@ -48,9 +48,12 @@ internal static class NavigationBackdropTests
                 "A neighboring glyph displaced the first observable material color.");
         }
 
+        // Measure the native material by itself. ThemeSuiteTests covers the panorama composited over it.
+        var store = new SessionStore(null);
+        store.Change(s => { s.ThemesEnabled = false; return true; });
         using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
             Location = new Point(-16000, -16000), ClientSize = new Size(900, 140) })
-        using (var strip = new PageStrip(frame.Handle, null, delegate {}, e => { throw e; }))
+        using (var strip = new PageStrip(frame.Handle, null, delegate {}, e => { throw e; }, store))
         {
             frame.Show();
             int height = HostChrome.StripHeight(96);
@@ -205,9 +208,9 @@ internal static class NavigationBackdropTests
                     Near(actual.GetPixel(x, host.Captions.Top + host.Captions.Height / 2), reference),
                     "The toolbar and caption backgrounds lost their shared horizontal position at x=" + x + ".");
             }
-            int arrowX = host.MoveButton.Left + 3;
-            Check(Near(actual.GetPixel(arrowX, host.MoveButton.Top + 3), expected.GetPixel(arrowX, 0)),
-                "The dock arrow's background did not continue the navigation tint.");
+            int gutterX = host.Width - 1;
+            Check(Near(actual.GetPixel(gutterX, host.Captions.Top + 3), expected.GetPixel(gutterX, 0)),
+                "The outside of the right-side scene must retain the navigation tint.");
         }
     }
 }

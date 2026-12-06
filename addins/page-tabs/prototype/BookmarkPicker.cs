@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml.Linq;
 
@@ -9,16 +10,26 @@ using System.Xml.Linq;
 // section group or one section. Only the bookmark picker adds editable stars.
 internal sealed class BookmarkPicker
 {
+    internal const string CommandName = "Pick a page";
     private readonly IPages pages;
     private readonly Func<WorkingSet> readState;
     private readonly Action<Func<WorkingSet, bool>> change;
     private readonly HierarchyPicker hierarchy;
+    internal readonly Action<BookmarkLocation> CreatePage;
 
-    internal BookmarkPicker(IPages pages, Func<WorkingSet> readState, Action<Func<WorkingSet, bool>> change, Action<SavedPage> openPage)
+    private readonly Action<string> showDeleteError;
+    private readonly Action<Func<WorkingSet, bool>> afterDelete;
+    private readonly HashSet<string> deleting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    internal BookmarkPicker(IPages pages, Func<WorkingSet> readState, Action<Func<WorkingSet, bool>> change, Action<SavedPage> openPage,
+        Action<string> showDeleteError, Action<BookmarkLocation> createPage = null, Action<Func<WorkingSet, bool>> afterDelete = null)
     {
         this.pages = pages;
         this.readState = readState;
         this.change = change;
+        this.showDeleteError = showDeleteError;
+        this.afterDelete = afterDelete ?? change;
+        CreatePage = createPage;
         hierarchy = new HierarchyPicker(pages, openPage, null, this);
     }
 
@@ -32,6 +43,61 @@ internal sealed class BookmarkPicker
     {
         row.EnableBookmark(() => readState().IsBookmarked(notebook), keep => change(s => s.SetBookmarked(notebook, keep)));
     }
+    internal bool IsBookmarked(BookmarkNotebook notebook) { return readState().IsBookmarked(notebook); }
+    internal bool IsDeletingPage(string id) { return deleting.Contains(id); }
+    internal void ShowSection(BookmarkPickerMenu menu, BookmarkLocation section, Control source, Point anchor, bool above = false)
+    {
+        menu.SetAnchor(source, new Rectangle(anchor, Size.Empty), above);
+        hierarchy.PopulateSection(menu, section);
+        menu.ShowAt(source, new Rectangle(anchor, Size.Empty), above);
+    }
+    internal void EnableTrash(PickerRow row, string parentId, string location, XElement node, Func<WorkingSet, bool> forget)
+    {
+        var trash = pages as IPickerTrash;
+        if (trash == null) return;
+        row.EnableTrash(delegate {
+            var owner = row.Owner as BookmarkPickerMenu;
+            if (owner == null) return;
+            string path = NotebookDiscovery.Location((string)node.Attribute("path"));
+            string key = row.KindName == "notebook" && path.Length != 0 ? path : (string)node.Attribute("ID");
+            if (deleting.Contains(key)) return;
+            string bin;
+            try { bin = row.KindName == "notebook" ? NotebookStorage.RecycleBin(path) : "OneNote Recycle Bin"; }
+            catch (System.IO.IOException) { showDeleteError("The notebook location is unavailable."); return; }
+            catch (UnauthorizedAccessException) { showDeleteError("MoreTabs cannot access the notebook location."); return; }
+            owner.DeleteChoices.ShowFor(row, location, bin, permanently =>
+                Delete(trash, key, parentId, node, permanently, row, owner, forget));
+        });
+    }
+
+    private async void Delete(IPickerTrash trash, string key, string parentId, XElement node, bool permanently,
+        PickerRow row, BookmarkPickerMenu owner, Func<WorkingSet, bool> forget)
+    {
+        if (!deleting.Add(key)) return;
+        try
+        {
+            try { await trash.DeleteItem(parentId, node, permanently); }
+            catch (OperationCanceledException) { return; }
+            catch (Exception error)
+            {
+                if (!(error is COMException || error is UnauthorizedAccessException || error is InvalidOperationException ||
+                    error is System.IO.IOException || error is System.Xml.XmlException || error is System.Security.SecurityException)) throw;
+                showDeleteError("Could not delete this " + row.KindName + ". " + error.Message);
+                return;
+            }
+            if (!owner.IsDisposed && owner.Visible && row.Owner == owner)
+                BookmarkPickerMenu.CloseCascade(owner);
+        }
+        finally { deleting.Remove(key); }
+        afterDelete(forget);
+        if (!owner.IsDisposed && row.Owner == owner)
+        {
+            if (row.Deleted != null) row.Deleted();
+            row.Dispose();
+            if (owner.Items.Count == 0)
+                owner.Items.Add(new ToolStripMenuItem(row.KindName == "page" ? "No pages" : "No sections") { Enabled = false });
+        }
+    }
     internal void Enable(PickerRow row, BookmarkLocation section)
     {
         row.EnableBookmark(() => readState().IsBookmarked(section), keep => change(s => s.SetBookmarked(section, keep)));
@@ -43,57 +109,104 @@ internal sealed class BookmarkPicker
             var page = fullPage();
             change(s => s.SetBookmarked(page, keep));
         });
+        row.EnablePin(() => readState().Tabs.Any(t => t.Pinned && identity.Matches(t.Page)), delegate {
+            var page = fullPage();
+            change(s => { string key; return s.PinPage(page, out key); });
+        });
     }
     internal bool HasUnresolvedPages(BookmarkLocation section, IEnumerable<XElement> nodes)
     {
         // Usually the live IDs are sufficient. For a saved page whose ID no
         // longer appears among its siblings, compare the durable page links.
         var ids = new HashSet<string>(nodes.Select(n => (string)n.Attribute("ID")));
-        return readState().Bookmarks.Any(page => page.PageGuid != Guid.Empty && !ids.Contains(page.Id) &&
+        var state = readState();
+        return state.Bookmarks.Concat(state.Tabs.Where(t => t.Pinned).Select(t => t.Page)).Any(page => page.PageGuid != Guid.Empty && !ids.Contains(page.Id) &&
             (page.Location == null || (page.Location.SectionId == section.SectionId && !String.IsNullOrEmpty(section.SectionId)) ||
             (page.Notebook.Name == section.Notebook.Name && page.Location.SectionName == section.SectionName)));
     }
 }
 
-internal sealed class BookmarkPickerMenu : ToolStripDropDownMenu
+internal sealed class BookmarkPickerMenu : HierarchyPickerMenu
 {
-    private PickerRow pressedStar;
+    private PickerRow pressedAction;
+    private PickerAction pressedCommand;
     private bool requestedState, canceled;
     internal int AnchorIndex;
+    private PickerDeleteMenu deleteChoices;
+    internal PickerDeleteMenu DeleteChoices { get { return deleteChoices ?? (deleteChoices = new PickerDeleteMenu()); } }
+
+    internal static void CloseCascade(ToolStripDropDown menu)
+    {
+        while (menu.OwnerItem != null && menu.OwnerItem.GetCurrentParent() is ToolStripDropDown)
+            menu = (ToolStripDropDown)menu.OwnerItem.GetCurrentParent();
+        menu.Close();
+    }
+
+    protected override void OnItemRemoved(ToolStripItemEventArgs e)
+    {
+        if (deleteChoices != null && deleteChoices.OwnerItem == e.Item && deleteChoices.Visible) deleteChoices.Close();
+        base.OnItemRemoved(e);
+    }
+
+    protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
+    {
+        if (deleteChoices != null && deleteChoices.Visible) deleteChoices.Close();
+        base.OnClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && deleteChoices != null) { deleteChoices.Dispose(); deleteChoices = null; }
+        base.Dispose(disposing);
+    }
+
+    protected override void OnItemClicked(ToolStripItemClickedEventArgs e)
+    {
+        // WinForms dismisses the entire cascade here, before it dispatches the command's Click.
+        if (!(e.ClickedItem is PickerCreateCommand)) base.OnItemClicked(e);
+    }
 
     // WinForms positions cascading menus on opening only. The bookmark popup
     // can now grow, shrink or move under the open hierarchy after each star.
     internal void AlignVisibleBranch(ToolStripItem anchor)
     {
-        var parent = anchor.Owner;
-        var row = parent.RectangleToScreen(anchor.Bounds);
-        var screen = Screen.FromRectangle(row).WorkingArea;
-        int right = parent.Right - 1, left = parent.Left - Width + 1;
-        bool preferLeft = parent.DefaultDropDownDirection == ToolStripDropDownDirection.Left;
-        int x = preferLeft ? left : right;
-        if (x < screen.Left || x + Width > screen.Right) x = preferLeft ? right : left;
-        Location = new Point(Math.Max(screen.Left, Math.Min(x, screen.Right - Width)),
-            Math.Max(screen.Top, Math.Min(row.Top, screen.Bottom - Height)));
+        Location = BesideRow(anchor, Size);
         foreach (var child in Items.OfType<PickerRow>())
             if (child.HasDropDownItems && child.DropDown.Visible)
                 ((BookmarkPickerMenu)child.DropDown).AlignVisibleBranch(child);
     }
 
-    private PickerRow StarAt(Point point)
+    internal static Point BesideRow(ToolStripItem anchor, Size size)
     {
+        var parent = anchor.GetCurrentParent();
+        var row = parent.RectangleToScreen(anchor.Bounds);
+        var screen = Screen.FromRectangle(row).WorkingArea;
+        int right = parent.Right - 1, left = parent.Left - size.Width + 1;
+        bool preferLeft = parent.DefaultDropDownDirection == ToolStripDropDownDirection.Left;
+        int x = preferLeft ? left : right;
+        if (x < screen.Left || x + size.Width > screen.Right) x = preferLeft ? right : left;
+        return new Point(Math.Max(screen.Left, Math.Min(x, screen.Right - size.Width)),
+            Math.Max(screen.Top, Math.Min(row.Top, screen.Bottom - size.Height)));
+    }
+
+    private PickerRow ActionAt(Point point, out PickerAction command)
+    {
+        command = PickerAction.None;
+        if (IsInHeader(point)) return null;
         var row = GetItemAt(point) as PickerRow;
         if (row == null || !row.Enabled) return null;
         point.Offset(-row.Bounds.Left, -row.Bounds.Top);
-        return row.BookmarkBounds.Contains(point) ? row : null;
+        command = row.ActionAt(point);
+        return command == PickerAction.None ? null : row;
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
         canceled = false;
-        pressedStar = StarAt(e.Location);
-        if (pressedStar != null)
+        pressedAction = ActionAt(e.Location, out pressedCommand);
+        if (pressedAction != null)
         {
-            requestedState = !pressedStar.Bookmarked;
+            requestedState = pressedCommand == PickerAction.Bookmark && !pressedAction.Bookmarked;
             return;
         }
         base.OnMouseDown(e);
@@ -101,24 +214,40 @@ internal sealed class BookmarkPickerMenu : ToolStripDropDownMenu
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
-        var row = pressedStar;
-        pressedStar = null;
+        var row = pressedAction;
+        pressedAction = null;
         if (canceled) return;
-        var released = StarAt(e.Location);
+        PickerAction command;
+        var released = ActionAt(e.Location, out command);
         if (row != null || released != null)
         {
-            if (row != null && row == released) SetStar(row, requestedState);
+            if (row != null && row == released && pressedCommand == command)
+            {
+                if (command == PickerAction.Trash) row.RequestDeletion();
+                else if (command == PickerAction.Pin) { row.Pin(); row.RefreshBookmark(); }
+                else SetStar(row, requestedState);
+            }
             return;
         }
         base.OnMouseUp(e);
     }
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
-        if (!Capture && pressedStar != null) canceled = true;
+        if (!Capture && pressedAction != null) canceled = true;
         base.OnMouseCaptureChanged(e);
     }
     protected override bool ProcessCmdKey(ref Message message, Keys keys)
     {
+        if (keys == (Keys.Control | Keys.P))
+        {
+            var row = Items.OfType<PickerRow>().FirstOrDefault(r => r.Selected && r.Enabled && !r.PinBounds.IsEmpty);
+            if (row != null) { row.Pin(); row.RefreshBookmark(); return true; }
+        }
+        if (keys == Keys.Delete)
+        {
+            var item = Items.OfType<PickerRow>().FirstOrDefault(r => r.Selected && r.Enabled && !r.TrashBounds.IsEmpty);
+            if (item != null) { item.RequestDeletion(); return true; }
+        }
         if (keys == (Keys.Control | Keys.D) || keys == Keys.Space)
         {
             var row = Items.OfType<PickerRow>().FirstOrDefault(r => r.Selected && r.Enabled);
