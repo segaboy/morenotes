@@ -14,11 +14,11 @@ Keep the pages you use together in one OneNote window, even when they live in di
 
 ![Light MoreTabs strip with the M button in Tools, Run of show pinned, and an expanded combined group. Open Studio spans the active Floor plan tab and Workshop spans two white tabs.](addins/page-tabs/appearance.png)
 
-The strip sits below the Quick Access Toolbar. The arrow at the far right moves it to the bottom of the window. The previews use actual MoreTabs controls with fictional notebooks. The animated examples show an earlier build.
+The strip sits below the Quick Access Toolbar. The arrow at the far right moves it to the bottom of the window. The previews use actual MoreTabs controls with fictional notebooks.
 
 ### Switch notebooks with a click
 
-Click a tab to display its page. Here, **Floor plan** belongs to *Open Studio*, while **Bench build** and **Finish samples** belong to *Workshop*. The section color and filled tab show which page is active.
+Click a tab to display its page. In this clip from an earlier build, **Floor plan** belongs to *Open Studio*, while **Bench build** and **Finish samples** belong to *Workshop*. The section color and filled tab show which page is active.
 
 ![The active tab and page change from Floor plan to Bench build, then Finish samples, and back to Floor plan.](addins/page-tabs/media/switch-tabs.gif)
 
@@ -32,7 +32,11 @@ Right-click an open tab to browse other pages in its section. Choose **New page*
 
 ### Read and copy from a Floatie
 
-Use the **life ring** in Tools to pin a reference page. Its balloon opens a selectable HTML export from desktop OneNote, including for local notebooks and pages cached offline. Copy text or pictures, or click the arrow in the page-path pill to edit the page in a tab. The **triangle** tests a capture of OneNote’s own rendering for fully visible text pages. [Floatie controls and rendering modes](addins/page-tabs/README.md#floaties)
+Use the **life ring** in Tools to pin a reference page. Click the pin to read it alongside your current page. Select a passage, then right-click and choose **Copy** or press **Ctrl+C**. To edit the reference, click the arrow beside its title to open it in a tab.
+
+![A Field kit Floatie opens over Photo walk. The pointer selects “Spare battery and memory card,” chooses Copy, and clicks the arrow to open Field kit in a second tab.](addins/page-tabs/media/floaties.gif)
+
+The life-ring Floatie uses a selectable HTML export from desktop OneNote. It supports local notebooks, pages cached offline, and copying pictures. The **triangle** tests OneNote’s own rendering for fully visible text pages. [Floatie controls and rendering modes](addins/page-tabs/README.md#floaties)
 
 ### Find a bookmark by notebook and section
 
