@@ -57,6 +57,24 @@ class ThemePackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manifest(xml('unexpected="extra"'))
 
+    def test_new_bookmark_colors_use_fourth_swatch_and_preserve_legacy_packs(self):
+        xml = self.assets / "theme.xml"
+        tree = ET.parse(xml)
+        palette = tree.find("palette")
+        for light, dark in (("#FFD700", "#FFD700"), ("#E2F4FF", "#134F77")):
+            with self.subTest(light=light, dark=dark):
+                for key, color in (("light", light), ("dark", dark)):
+                    colors = palette.get(key).split()
+                    colors[3] = color
+                    palette.set(key, " ".join(colors))
+                tree.write(xml, encoding="utf-8")
+                archive = self.write_archive((name, (self.assets / name).read_bytes()) for name in FILES)
+                self.assertEqual(audit(archive)[0], "summer-postcard")
+                with self.assertRaisesRegex(ValueError, "fourth bookmark star"):
+                    audit(archive, new_pack=True)
+                with self.assertRaisesRegex(ValueError, "fourth bookmark star"):
+                    build(self.assets)
+
     def test_new_icon_size_and_legacy_audit(self):
         icon = self.assets / "icon.png"
         with Image.open(icon) as image:

@@ -48,7 +48,7 @@ def luminance(color):
     return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
 
 
-def manifest(data):
+def manifest(data, *, new_pack=False):
     root = ET.fromstring(data.decode("utf-8-sig"), parser=ET.XMLParser(target=ThemeXML()))
     require(root.tag == "moreTabsTheme" and root.get("format") == "2", "theme.xml: expected moreTabsTheme format 2")
     require(set(root.attrib) - {"description"} == {"format", "name", "id"},
@@ -75,6 +75,11 @@ def manifest(data):
         count = 6 if key in ("light", "dark") else 1
         require(len(inks) == count and all(re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in inks),
                 f"theme.xml: {key} needs {count} #RRGGBB color(s)")
+    if new_pack:
+        # TabRenderer.BookmarkInk uses the fourth swatch, then adjusts it to the actual surface.
+        on_light, on_dark = (palette.get(key).split()[3] for key in ("light", "dark"))
+        require(luminance(on_light) < luminance(on_dark),
+                "theme.xml: the fourth bookmark star color in light must be darker than the fourth in dark")
     for key, surface in (("wordmarkOnLight", "#F2F2F2"), ("wordmarkOnDark", "#242424")):
         a, b = sorted((luminance(palette.get(key)), luminance(surface)))
         require((b + 0.05) / (a + 0.05) >= 4.5, f"theme.xml: {key} needs 4.5:1 contrast on {surface}")
@@ -149,7 +154,7 @@ def audit(path, *, new_pack=False):
                     f"{info.filename}: expected an unencrypted stored or deflated entry")
             limit = 16384 if info.filename == "theme.xml" else 16 * MIB
             require(0 < info.file_size <= limit and total <= 24 * MIB, f"{info.filename}: invalid expanded size")
-        identity = manifest(archive.read("theme.xml"))
+        identity = manifest(archive.read("theme.xml"), new_pack=new_pack)
         for name in FILES[1:]:
             try:
                 check_art(name, archive.read(name), new_pack=new_pack)
@@ -180,7 +185,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "check"))
     parser.add_argument("path", type=Path, help="asset folder for build, finished .moretabstheme for check")
-    parser.add_argument("--new", action="store_true", help="check new emblem requirements too (always on for build)")
+    parser.add_argument("--new", action="store_true", help="check emblem and bookmark colors for new themes (always on for build)")
     args = parser.parse_args()
     try:
         if args.action == "build":
