@@ -51,7 +51,8 @@ def luminance(color):
 def manifest(data):
     root = ET.fromstring(data.decode("utf-8-sig"), parser=ET.XMLParser(target=ThemeXML()))
     require(root.tag == "moreTabsTheme" and root.get("format") == "2", "theme.xml: expected moreTabsTheme format 2")
-    require(set(root.attrib) == {"format", "name", "id"}, "theme.xml: expected only format, name and id on moreTabsTheme")
+    require(set(root.attrib) - {"description"} == {"format", "name", "id"},
+            "theme.xml: expected format, name, id and an optional description on moreTabsTheme")
     theme_id = root.get("id", "")
     require(re.fullmatch(r"[a-z][a-z0-9-]{0,47}", theme_id) and theme_id not in BUILTINS,
             "theme.xml: missing, invalid or reserved theme ID")
@@ -60,6 +61,11 @@ def manifest(data):
     title = root.get("name", "").strip()
     require(0 < len(title.encode("utf-16-le")) <= 128 and not any(unicodedata.category(c) == "Cc" for c in title),
             "theme.xml: provide a printable display name of up to 64 UTF-16 code units")
+    if "description" in root.attrib:
+        description = root.get("description").strip()
+        require(0 < len(description.encode("utf-16-le")) <= 128
+                and not any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in description),
+                "theme.xml: description must be one printable line of up to 64 UTF-16 code units")
     require(sorted(e.tag for e in root) == ["palette", "suite"], "theme.xml: supply one palette and one suite")
     palette = root.find("palette")
     require(set(palette.attrib) == {"light", "dark", "wordmarkOnLight", "wordmarkOnDark"} and len(palette) == 0,
@@ -81,7 +87,18 @@ def manifest(data):
     return theme_id, title
 
 
-def check_art(name, data):
+def check_new_icon(alpha):
+    require(alpha.width >= 56, "icon.png: new themes need at least 56 x 56 px for 200% scaling")
+    require(alpha.getextrema()[0] == 0, "icon.png: leave transparent space around the emblem")
+    # A tiny dot on a large transparent canvas passes a source-only alpha check.
+    for side in (13, 16, 28):
+        sample = alpha.resize((side, side), Image.Resampling.LANCZOS)
+        ink = sum(sample.histogram()[128:])
+        require(0.10 <= ink / (side * side) <= 0.95,
+                f"icon.png: emblem must cover 10-95% of the square at {side} px")
+
+
+def check_art(name, data, *, new_pack=False):
     with Image.open(BytesIO(data)) as image:
         expected = "PNG" if name.endswith(".png") else "JPEG"
         require(image.format == expected and getattr(image, "n_frames", 1) == 1, f"{name}: expected a single-frame {expected}")
@@ -97,6 +114,8 @@ def check_art(name, data):
     require(hi > 0 and rgba.convert("RGBa").getcolors(1) is None, f"{name}: blank or single-color artwork")
     if name in ("icon.png", "pattern.png"):
         require(lo < 128 <= hi, f"{name}: needs both a visible silhouette and background space")
+    if name == "icon.png" and new_pack:
+        check_new_icon(alpha)
     if name == "guides.png":
         for i, role in enumerate(("arrowhead", "page", "bookmark")):
             cell = alpha.crop((i * 32, 0, (i + 1) * 32, 32))
@@ -115,7 +134,7 @@ def check_art(name, data):
         require(len(visible_frames) > 1, f"{name}: the eight frames show no visible change")
 
 
-def audit(path):
+def audit(path, *, new_pack=False):
     require(path.suffix == ".moretabstheme", "use the .moretabstheme extension")
     require(path.stat().st_size <= 16 * MIB, "archive exceeds 16 MiB")
     with ZipFile(path) as archive:
@@ -133,7 +152,7 @@ def audit(path):
         identity = manifest(archive.read("theme.xml"))
         for name in FILES[1:]:
             try:
-                check_art(name, archive.read(name))
+                check_art(name, archive.read(name), new_pack=new_pack)
             except (OSError, Image.DecompressionBombError) as error:
                 raise ValueError(f"{name}: {error}") from error
     return identity
@@ -151,7 +170,7 @@ def build(folder):
         with ZipFile(candidate, "w", ZIP_DEFLATED) as archive:
             for name in FILES:
                 archive.write(folder / name, name)
-        theme_id, title = audit(candidate)
+        theme_id, title = audit(candidate, new_pack=True)
         output = folder.parent / (theme_id + ".moretabstheme")
         candidate.replace(output)
     return output, title
@@ -161,13 +180,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "check"))
     parser.add_argument("path", type=Path, help="asset folder for build, finished .moretabstheme for check")
+    parser.add_argument("--new", action="store_true", help="check new emblem requirements too (always on for build)")
     args = parser.parse_args()
     try:
         if args.action == "build":
             path, title = build(args.path)
         else:
             path = args.path
-            _, title = audit(path)
+            _, title = audit(path, new_pack=args.new)
         print(f"PASS  {title}  {path}")
     except (OSError, ValueError, BadZipFile, DeflateError, EOFError, SyntaxError) as error:
         sys.exit(f"FAIL  {error}")

@@ -2,11 +2,12 @@ from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from PIL import Image
 
-from themepack import FILES, audit, build
+from themepack import FILES, audit, build, manifest
 
 
 EXAMPLE = Path(__file__).parent / "examples" / "summer-postcard.moretabstheme"
@@ -36,6 +37,53 @@ class ThemePackTests(unittest.TestCase):
         self.assertEqual(output.name, "summer-postcard.moretabstheme")
         self.assertEqual(audit(output), ("summer-postcard", title))
         self.assertEqual(audit(EXAMPLE), audit(output))
+
+    def test_optional_theme_description(self):
+        root = ET.parse(self.assets / "theme.xml").getroot()
+        root.attrib.pop("description", None)
+        original = ET.tostring(root, encoding="utf-8")
+
+        def xml(extra):
+            return original.replace(b"<moreTabsTheme ", b"<moreTabsTheme " + extra.encode("utf-8") + b" ")
+
+        bare = xml("")
+        for caption in ("Sails &amp; sunshine", "☀" * 64, "🌊" * 32):
+            with self.subTest(caption=caption):
+                self.assertEqual(manifest(xml(f'description="{caption}"')), manifest(bare))
+        for caption in ("", "  ", "sea&#10;breeze", "sea&#9;breeze", "sea&#x2028;breeze",
+                        "sea&#x2029;breeze", "x" * 65, "🌊" * 32 + "x"):
+            with self.subTest(caption=caption), self.assertRaisesRegex(ValueError, "description"):
+                manifest(xml(f'description="{caption}"'))
+        with self.assertRaises(ValueError):
+            manifest(xml('unexpected="extra"'))
+
+    def test_new_icon_size_and_legacy_audit(self):
+        icon = self.assets / "icon.png"
+        with Image.open(icon) as image:
+            original = image.convert("RGBA")
+        for size in (12, 55, 56, 128):
+            with self.subTest(side=size):
+                original.resize((size, size)).save(icon)
+                archive = self.write_archive((name, (self.assets / name).read_bytes()) for name in FILES)
+                self.assertEqual(audit(archive)[0], "summer-postcard")
+                if size < 56:
+                    with self.assertRaisesRegex(ValueError, "56"):
+                        audit(archive, new_pack=True)
+                    with self.assertRaisesRegex(ValueError, "56"):
+                        build(self.assets)
+                else:
+                    self.assertEqual(audit(archive, new_pack=True), audit(build(self.assets)[0]))
+        original.resize((64, 56)).save(icon)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            build(self.assets)
+
+    def test_new_icons_need_a_readable_silhouette(self):
+        for background, emblem in ((0, 255), (255, 0), (100, 255)):
+            icon = Image.new("RGBA", (128, 128), (0, 0, 0, background))
+            icon.putpixel((64, 64), (255, 255, 255, emblem))
+            icon.save(self.assets / "icon.png")
+            with self.subTest(alpha=background), self.assertRaisesRegex(ValueError, "icon.png"):
+                build(self.assets)
 
     def test_every_asset_required_before_replacing_output(self):
         output, _ = build(self.assets)

@@ -10,7 +10,7 @@ Read https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/t
 
 [Anything from “rain” to a detailed art direction.]
 
-Use my specific choices and design everything I left open, including the name. Generate every asset in the complete-pack specification. Build both branded logo treatments, a custom motif and an original eight-frame effect. Inspect the artwork at display size, validate the finished archive, fix any failures, and return the actual .moretabstheme file with one sentence on how to try it.
+Use my specific choices and design everything I left open, including the name and a short description for the theme list. Generate every asset in the complete-pack specification. Draw a distinctive transparent square icon.png at 128 × 128, then check it on the toolbar and in the Appearance list. Build both branded logo treatments, a custom motif and an original eight-frame effect. Inspect the artwork at display size, validate the finished archive with check --new, fix any failures, and return the actual .moretabstheme file with one sentence on how to try it.
 ```
 
 A generator needs the ability to create images, write files, and attach a download. The [Summer Postcard pack](examples/summer-postcard.moretabstheme) is a working reference. Its summer artwork, identity and colors belong to that example. Give each new theme its own artwork and identity.
@@ -21,8 +21,8 @@ A generator needs the ability to create images, write files, and attach a downlo
 | --- | --- |
 | Name or ID | Coin a short, distinctive display name from the subject and setting. Derive a readable lowercase ID and use it as the filename. Keep a supplied name. Preserve the original ID when revising an existing pack. |
 | Mood, style or scene | Choose a specific place, time, focal subject, light source, materials and secondary details. Carry these choices through both panoramas, the compact fallback and the separate start-page illustration. A mood or a color alone is enough to proceed. |
-| Emblem or alternative logos | Pick one recognizable object from the scene. Draw a small transparent emblem and choose two contrasting wordmark inks. These are the source assets for the light and dark **MoreTabs** logos. |
-| Colors | Choose six coordinated swatches for light surfaces and six for dark ones. Give the primary and secondary distinct roles. For monochrome briefs use distinguishable values of the same hue. |
+| Emblem or alternative logos | Pick one recognizable object from the scene. Draw it on a transparent square canvas for the theme list, toolbar and both **MoreTabs** logos. Choose two contrasting wordmark inks. |
+| Colors | Choose six coordinated swatches for light surfaces and six for dark ones. Give the primary and secondary distinct roles. Choose the fourth pair for bookmarks. For monochrome briefs use distinguishable values of the same hue. |
 | Empty start page | Generate a dedicated landscape illustration with its focal subject in the upper right. Design matching arrowhead, page and bookmark silhouettes. Supply both assets even when the brief only names a mood. |
 | Pattern | Draw a bespoke 16 × 16 silhouette based on a secondary object or texture. Choose the named pattern slot that gives it suitable spacing. |
 | Effect or motion | Design a subtle event native to the scene, such as rain crossing a lamp or a glint moving across glass. Draw eight frames. Choose a named effect slot and use it for the strip image by default. |
@@ -43,8 +43,8 @@ New packs use **format 2**, supported from MoreTabs 0.2.16, and contain all nine
 
 | Exact filename | Required content and dimensions in pixels |
 | --- | --- |
-| `theme.xml` | UTF-8 XML, at most 16 KiB. Supply identity, both palettes, both wordmark inks, the pattern slot, the group effect slot, and the independent image effect. |
-| `icon.png` | Square, 12–128 per side. Draw a recognizable, centered silhouette with transparent margins, visible at 13 and 16 px in the MoreTabs menu button and beside the MoreTabs wordmark. Check its optical size against the other toolbar icons. |
+| `theme.xml` | UTF-8 XML, at most 16 KiB. Supply identity, both palettes, both wordmark inks, the pattern slot, the group effect slot, and the independent image effect. Include a short description for the theme list when possible. |
+| `icon.png` | **Transparent square, 56–128 px per side for new packs.** Prefer a 128 × 128 master. Draw a bold, distinctive silhouette with a few contrasting shapes. Center it by eye. MoreTabs supplies the tile behind it. Keep lettering and tile backgrounds out of the PNG. |
 | `fallback.png` | Compact illustration, 32–1024 wide, 8–256 high, width at least twice its height. About 96 × 24 works well. Simplify the main subject so it reads when the menu uses its compact scene. |
 | `menu.jpg` | Detailed menu panorama, 1024–8192 wide, 64–1024 high, at least 5:1. Aim for 1536 × 192. Use a composition suited to the shallow header with its logo at left and tools at right. |
 | `strip.jpg` | Independently composed ultrawide panorama, 4096–12288 wide, 96–256 high, at least 40:1. Aim for **6144 × 128**. Keep the focal subject near the far right and vertically centered. |
@@ -59,7 +59,8 @@ Use single-frame images in the stated PNG or JPEG format. The animation lives in
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
-<moreTabsTheme format="2" id="summer-postcard" name="Summer Postcard">
+<moreTabsTheme format="2" id="summer-postcard" name="Summer Postcard"
+               description="White sails on a turquoise bay">
   <palette wordmarkOnLight="#104A65" wordmarkOnDark="#BAF4FA"
            light="#187187 #BF7929 #41786D #C65D3B #335F8F #8F4772"
            dark="#77DDE8 #FFD182 #89D7CA #FFA58D #98C7FF #EFAACE" />
@@ -68,7 +69,8 @@ Use single-frame images in the stated PNG or JPEG format. The animation lives in
 ```
 
 - **Identity.** Use 1–48 ASCII lowercase letters, digits and hyphens for the ID, beginning with a letter. Choose a Windows-safe filename. The installer reserves `NotebookColors`, `Fall`, `Winter`, `Spring`, `Summer` and `Christmas`, ignoring case. Display names are printable, nonblank and at most 64 UTF-16 code units. XML-escape user-provided names. Reinstalling the same ID replaces the existing theme and retains its preferences. For a new interpretation of a built-in subject, qualify the ID, for example `christmas-at-the-depot`.
-- **Palette.** Supply exactly six whitespace-separated `#RRGGBB` values per appearance. The first influences tabs, the active marker and Tools. The second influences hover and Pinned. MoreTabs also picks notebook and section swatches from all six. Preview group labels and page titles over their fills. MoreTabs supplies the tool glyphs, floatie controls, tab geometry, pin and arrow icons, section markings and selection states.
+- **Theme list description.** The optional `description` attribute on `moreTabsTheme` supplies the second line under the theme name in **Settings → Appearance**. Aim for 25–40 characters that describe the scene or colors. Use one printable line of 1–64 UTF-16 code units after trimming whitespace. XML-escape special characters such as `&amp;`. MoreTabs supplies a caption for packs that omit this field.
+- **Palette.** Supply exactly six whitespace-separated `#RRGGBB` values per appearance. The first influences tabs, the active marker and Tools. The second influences hover and Pinned. The fourth swatch in each list sets the bookmark accent. Choose a darker mark for light backgrounds and a lighter mark for dark backgrounds. MoreTabs selects the variant for each surface and adjusts contrast when needed. It also picks notebook and section swatches from all six. Preview bookmark marks against every section color.
 - **Alternative MoreTabs logos.** The installed light and dark treatments are each the theme's `icon.png` beside the original **MoreTabs** lettering colored by the corresponding ink. The app owns the letter shapes and composes the logo at up to 18 logical pixels high in the menu and 28 on the start page. Use a dark ink for `wordmarkOnLight` and a light ink for `wordmarkOnDark`. Aim for at least **4.5:1** on actual header fills. The checker uses `#F2F2F2` and `#242424` as repeatable authoring samples. At runtime MoreTabs considers the actual surface and can fall back to black or white. Inspect **both** logo treatments. Keep the emblem separate from lettering and keep both out of the scene images.
 - **Pattern.** Select a non-`None` pattern identifier. Within this theme it loads the custom silhouette. MoreTabs repeats it at a nominal 20 logical pixel pitch and supplies a contrast-aware shade. Slot choice affects the arrangement of the stamps. Preview it tiled, clipped at a rounded group edge, and behind a page title. The suite pattern starts still. **Loop pattern** moves it. Individual bookmarked pages and their tabs share their own pattern choices.
 - **Effect.** Select a non-`None` effect identifier. Within this theme that slot plays the custom sheet. The suite applies its pattern and effect to Tools, Pinned, notebook groups, collapsed lists and notebook bookmark headings. The strip panorama has its own setting. A matching `imageEffect` plays the packaged animation there, another named slot plays the corresponding built-in effect, and `None` starts the panorama still. The effect menu retains the slot's built-in label. Format 2 provides one custom motif and one custom animation per pack.
@@ -80,7 +82,13 @@ Use single-frame images in the stated PNG or JPEG format. The animation lives in
 | `effect` | `Flames`, `Snowfall`, `FallingLeaves`, `LavaLamp`, `RoboCopVisor`, `InkRipple`, `ShootingStars`, `SpeedTrails`, `DriftingPetals` |
 | `imageEffect` | Any `effect` identifier above, or `None` |
 
+The [MoreTabs emblem masters](emblems.svg) show how the supplied themes simplify silhouettes for a small button. Each drawing occupies a 24-unit square.
+
 ## Visual acceptance at display size
+
+**Square icon and theme list.** Inspect the emblem on neutral, light and dark surfaces. Compare it with its neighbors at 13 and 16 logical pixels on the toolbar and beside the wordmark. In **Settings → Appearance**, check it at 28 logical pixels inside a 34 × 34 tile beside the theme name and description. Repeat at 100%, 150% and 200% display scaling. At 200% the list uses a 56 × 56 emblem. Start with a vector drawing or high-resolution master so curves stay clean. Redraw fine details that disappear at the smallest size.
+
+The checker looks for fully transparent space and measures the silhouette at 13, 16 and 28 px. At each size, 10–95% of the square must have alpha ≥128. A tiny dot in a large transparent file or a nearly solid square fails. Also verify that the symbol is recognizable and distinct from every other theme.
 
 1. **Menu header.** Preview the shallow, rounded, bookmark-width pill with the logo on the left and a same-height translucent tool pill on the right. The scene is center-cropped in its own space and fades in beside the logo. Preserve recognizable detail between the logo and the tools, including when more tools are moved into the menu. Check both logo treatments and the small emblem on light and dark backgrounds.
 2. **Tab strip.** Generate or outpaint to the target aspect ratio. If the image tool has a narrow canvas, compose overlapping views with consistent scale, lighting and camera height, blend the joins, then crop to a wide horizontal band. Always scale both axes equally. Inspect the subject at 40–60 px high, in a narrow right-anchored crop, and with groups covering the left three quarters. Check the top and bottom dock shapes. The app applies the fade, follows the last group's rounded edge and leaves the scene faintly visible in gaps. Supply clean, full-color art without painted fades, controls, logos or corners.
@@ -95,10 +103,12 @@ Use [themepack.py](themepack.py) with Python 3 and Pillow. Run these commands fr
 ```shell
 python -m pip install Pillow
 python themepack.py build my-assets
-python themepack.py check examples/summer-postcard.moretabstheme
+python themepack.py check --new examples/summer-postcard.moretabstheme
 ```
 
-`build` validates the completed archive before writing `<id>.moretabstheme` beside the source directory. To check an existing download, pass its path to `check`. Validation failures give a reason and a nonzero exit status. Correct the source and rebuild. When only this guide is available, perform equivalent checks against the **reopened final archive**: verify all nine root names and ZIP integrity, validate every manifest field and its artwork binding, fully decode each image, check dimensions and both inks, confirm visible emblem and motif silhouettes, confirm all three guide silhouettes and their arrow alignment, and compare the animation cells after transparency is applied. A flat scene, invisible motif, or sheet with no visible motion fails.
+`build` validates the completed archive before writing `<id>.moretabstheme` beside the source directory. Both `build` and `check --new` enforce the new icon requirements. For an existing format 2 archive, `check` alone accepts earlier 12–128 px square icons. MoreTabs continues to open existing format 1 and format 2 themes. The script audits format 2 only.
+
+Validation failures give a reason and a nonzero exit status. Correct the source and rebuild. When only this guide is available, perform equivalent checks against the **reopened final archive**. Verify all nine root names and ZIP integrity, validate every manifest field and its artwork binding, fully decode each image, check dimensions and both inks, confirm visible emblem and motif silhouettes, confirm all three guide silhouettes and their arrow alignment, and compare the animation cells after transparency is applied. A flat scene, invisible motif, or sheet with no visible motion fails.
 
 Return the **downloadable validated archive**, its display name and a one-sentence installation instruction. If a generator cannot produce or verify a file, it must report that limitation. A prompt, preview, XML listing or suggested filename is an intermediate result.
 
