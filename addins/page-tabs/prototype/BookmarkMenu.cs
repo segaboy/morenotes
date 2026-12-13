@@ -267,7 +267,7 @@ internal sealed class BookmarkHeader : BookmarkScopeItem
         if (HasScopedPicker)
         {
             textRight = PickerBounds.Left - HostChrome.Px(7, palette.Dpi);
-            if (remove != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+            if (remove != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close, removeBookmark: true);
             bool keyboardFocus = Selected && !Bounds.Contains(Owner.PointToClient(Control.MousePosition));
             palette.PaintGroupGlyph(g, PickerBounds, GroupGlyph.Expand, ink, fill, hovered == PageMenuAction.Browse || keyboardFocus);
         }

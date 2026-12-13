@@ -5,6 +5,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 internal sealed class Tray : ApplicationContext
 {
@@ -44,10 +45,16 @@ internal sealed class Tray : ApplicationContext
         menu.Items.Add(check);
         check.Click += async delegate { await Check(); };
         menu.Items.Add(new ToolStripSeparator());
+        var uninstall = new ToolStripMenuItem("Uninstall");
+        var removeTabs = uninstall.DropDownItems.Add("MoreTabs…", null, delegate { Uninstall("MoreTabs"); });
+        uninstall.DropDownItems.Add("MoreNotes Tray…", null, delegate { Uninstall("MoreNotes.Tray"); });
+        menu.Items.Add(uninstall);
         var exitTray = menu.Items.Add("Exit MoreNotes Tray", null, delegate { ExitThread(); });
         menu.Opening += delegate {
             var tabs = Release.Installed("MoreTabs");
             bool available = !working && !changingModule && !ModuleControl.IsRunning("Setup");
+            uninstall.Enabled = available;
+            removeTabs.Enabled = tabs != null;
             SetModuleControls("MoreTabs", true, tabs != null, available, ModuleControl.IsRunning("MoreTabs"), startOrReload, exitTabs);
             bool markdown = MarkdownLauncher(Release.Installed, Release.InstalledLauncher) != null;
             SetModuleControls("MoreMarkdown", markdown, markdown, available,
@@ -66,6 +73,24 @@ internal sealed class Tray : ApplicationContext
         timer.Tick += delegate { if (stop.WaitOne(0)) ExitThread(); };
         timer.Start();
         Task.Run((Action)CleanOldInstallers);
+    }
+
+    private static void Uninstall(string module)
+    {
+        try
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(@"Software\MoreNotes\Modules\" + module))
+            {
+                Guid product;
+                if (key == null || !Guid.TryParse(key.GetValue("ProductCode") as string, out product) || product == Guid.Empty)
+                    throw new InvalidDataException("Windows Installer registration is missing. Open Installed apps to check the installation.");
+                // Windows Installer provides the confirmation dialog and can stop this tray itself.
+                var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"),
+                    "/x " + product.ToString("B") + " /norestart") { UseShellExecute = false };
+                using (Process.Start(start)) { }
+            }
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Uninstall " + module, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     private static string CacheRoot()

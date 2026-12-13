@@ -29,6 +29,39 @@ Run these commands from the repository root in PowerShell. Building uses Python 
 
 Open `artifacts\packages\MoreTabs\0.2.2\MoreTabs.msi` to install just MoreTabs. The package adds a MoreTabs entry to the Start menu. This entry point has no dependency on the tray, a release feed or publisher credentials. The distributed binary omits the prototype bomb on every channel, including Dev. Developers can still build the console prototype independently.
 
+### Initial private beta
+
+Private Beta 1 version 0.2.69 is a standalone per-user x64 installer based on MoreTabs Dev 0.2.68. Since 0.2.62, the MoreTabs menu groups bookmarks in one rounded list with a color band for each notebook. Bookmark stars and removal marks now follow the theme. Floaties preserve OneNote page colors more reliably, even when another page is open. You can scroll continuously and copy text from a Floatie.
+
+**Settings → Appearance** shows an icon and a short description for each theme. Choose **Create your own theme...**, describe the look you want, and copy the prompt into an AI tool that can generate images and attach files. Use **Install theme...** to open the resulting `.moretabstheme` file.
+
+When you star or unstar a notebook in the picker, its open section list now follows the notebook to its new position. Notebook groups open in first-opened order. Drag a group label to a divider to move it. The neighboring edges pull back and an accent line marks the drop position. Hold over the middle of a group to combine it. To sort groups by name, select **Settings → Tab layout → Sort notebook groups alphabetically**. Build the installer from the repository root.
+
+```powershell
+.\packaging\Build-Module.ps1 -Module MoreTabs -Version 0.2.69 -PrivateBeta1
+.\packaging\Build-PrivateBetaSetup.ps1
+```
+
+Give testers **MoreTabs-Private-Beta-1-0.2.69-Setup.exe** from `artifacts\packages\MoreTabs\0.2.69\Installer`. They double-click the file and choose **Install** for either a first installation or an upgrade from an earlier beta. It includes MoreTabs, MoreNotes Tray and the Start menu uninstaller, works offline and preserves existing update preferences. Setup writes diagnostics under `MoreTabs-Diagnostics` beside the executable. If that folder is read-only, it uses `%LOCALAPPDATA%\MoreNotes\Installer\Logs`. To build the EXE, the component cache must contain the private beta MSI and the MoreNotes Tray 0.2.4 MSI.
+
+A fresh profile opens with Notebook Colors selected. The other included themes are Fall, Winter, Spring, Summer and Christmas. Existing user-installed themes and preferences are preserved.
+
+To remove the beta, open **Start**, search for **Uninstall MoreTabs Beta**, and open it. **MoreTabs Private Beta** is selected. Select **MoreNotes Tray** too if you want to remove the shared tray, then click **Uninstall**. OneNote notebooks and saved MoreTabs preferences are kept. For testers already running an earlier Private Beta 1, the same **Uninstall MoreTabs Beta.exe** runs directly from the extracted 0.2.49 USB kit.
+
+Version 0.2.48 uses Windows Installer to place the OneNote page menu during a fresh install. To diagnose a failed installation, open PowerShell in the folder containing the MSI and run the following command. The log records the action and error code on the affected PC.
+
+```powershell
+msiexec /i ".\MoreNotes-MoreTabs-Private-Beta-1-0.2.69-x64.msi" /L*V "$env:TEMP\MoreTabs-install.log"
+```
+
+The beta uses the regular MoreTabs MSI upgrade family and module registration. The build reserves its exact MSI in the suite component cache. The USB kit installs the offline tray alongside MoreTabs. A future suite installer can configure the R2 update feed and upgrade either module in place. Use a version higher than 0.2.69 for changed MoreTabs binaries on any channel.
+
+For an offline diagnostic install, build the private beta MSI first, then run `packaging\Build-MoreNotes.ps1 -TrayVersion 0.2.4 -MoreTabsVersion 0.2.49` and `packaging\Build-UsbDiagnostics.ps1`. Extract the resulting USB Diagnostics ZIP onto a writable USB drive. On the test PC, open **Install MoreTabs.cmd** from the extracted folder while signed in as the intended user. It skips a matching installed module, adds MoreNotes Tray, and starts its icon. Look under the hidden-icons arrow by the clock. Right-click **MoreNotes → Uninstall** and select **MoreTabs…** or **MoreNotes Tray…** to open the Windows uninstall confirmation for that component. Keep the drive connected until setup displays the results folder under `MoreTabs-Diagnostics`.
+
+If Windows blocks the launcher, open **Collect MoreTabs diagnostics.cmd** within 30 minutes of the warning to collect recent events without starting another install. The report includes Windows, .NET and Office version information, the MSI exit code and verbose log when available, and recent installer, application-control and MoreTabs crash events. Windows logs can include user names, file paths and other recent installation or block events. The kit writes locally to the USB drive.
+
+For a signed USB beta, use a new module version and pass `-SignFile` to `Build-Module.ps1`. This PowerShell script block receives one absolute file path and must return after the approved signing provider has placed its Authenticode signature and timestamp on that file. The builder checks each signature using Windows. It signs the installer helper, MoreTabs executable, beta uninstaller and page-menu DLL before computing the page-menu cache path and packing the cabinet. It then signs the finished MSI before saving it in the version cache. Third-party WebView2 files retain their vendor signatures. Run `Build-UsbDiagnostics.ps1 -Version <signed-version>` to include those exact MSI bytes and their SHA-256 in the USB kit.
+
 ## Build and publish a suite
 
 ```powershell

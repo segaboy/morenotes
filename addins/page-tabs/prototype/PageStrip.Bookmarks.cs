@@ -19,9 +19,11 @@ internal sealed partial class PageStrip
         }, () => allowAnimation && !highContrast);
         menu.ShowImageMargin = menu.ShowCheckMargin = false;
         menu.ShowItemToolTips = true;
-        var tools = new MenuToolsRow((id, anchor) => RunMenuTool(menu, id, anchor),
+        var tools = new MenuToolsRow(id => RunMenuTool(menu, id),
             (items, id) => { if (id == "OneDrive") AddCloudCommands(items); else AddMoveToolCommand(items, id, false); });
         menu.Items.Add(tools);
+        menu.LocationChanged += delegate { tools.AlignSettings(); };
+        menu.SizeChanged += delegate { tools.AlignSettings(); };
         AttachBookmarkPicker(button, tools, null, null, GlobalPickerFooter());
         // The row also hosts Settings when the OneNote page provider is offline.
         tools.Enabled = true;
@@ -35,22 +37,13 @@ internal sealed partial class PageStrip
             new ToolStripMenuItem("Keep current page in a tab", null, delegate { ClickKeepCurrent(); }) };
     }
 
-    private void RunMenuTool(PageActionMenu menu, string id, Rectangle anchor)
+    private void RunMenuTool(PageActionMenu menu, string id)
     {
         if (id == options.Name)
         {
             if (menu.OpenBookmarkPicker != null) menu.OpenBookmarkPicker.HideDropDown();
             RefreshSettings();
-            var popup = options.DropDown;
-            var row = (MenuToolsRow)menu.Items[0];
-            popup.OwnerItem = row;
-            var area = Screen.FromRectangle(anchor).WorkingArea;
-            var size = popup.GetPreferredSize(Size.Empty);
-            int x = menu.Right + size.Width <= area.Right || menu.Left - area.Left < area.Right - menu.Right ?
-                menu.Right - 1 : menu.Left - size.Width + 1;
-            var location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - size.Width)),
-                Math.Max(area.Top, Math.Min(anchor.Top, area.Bottom - size.Height)));
-            popup.Show(location);
+            ((MenuToolsRow)menu.Items[0]).ShowSettings(options.DropDown);
             return;
         }
         // Dismiss the overflow cascade too, so navigation returns to the editor.
@@ -275,7 +268,8 @@ internal sealed partial class PageStrip
 
 internal sealed class MenuToolsRow : BookmarkScopeItem
 {
-    private readonly Action<string, Rectangle> run;
+    private readonly Action<string> run;
+    private ToolStripDropDown settingsPopup;
     private readonly Action<ToolStripItemCollection, string> moveBack;
     // The permanent page picker occupies the rightmost slot.
     internal string CloudStatus;
@@ -292,7 +286,7 @@ internal sealed class MenuToolsRow : BookmarkScopeItem
     private Color backdropFill;
     private int backdropLogoEnd, backdropFade, backdropFallbackEnd;
 
-    internal MenuToolsRow(Action<string, Rectangle> run, Action<ToolStripItemCollection, string> moveBack)
+    internal MenuToolsRow(Action<string> run, Action<ToolStripItemCollection, string> moveBack)
     {
         this.run = run;
         this.moveBack = moveBack;
@@ -301,6 +295,32 @@ internal sealed class MenuToolsRow : BookmarkScopeItem
         AccessibleDescription = "Use Left and Right to choose a tool, then Enter to open it.";
         HasScopedPicker = true;
     }
+
+    // WinForms consults the owner row again while showing an owned popup. This row's
+    // normal dropdown is the notebook picker, which can be much taller than Settings.
+    protected override Point DropDownLocation
+    {
+        get
+        {
+            if (settingsPopup != null && Owner != null)
+                return BookmarkPickerMenu.BesideRow(this, settingsPopup.Visible ? settingsPopup.Size : settingsPopup.GetPreferredSize(Size.Empty));
+            return base.DropDownLocation;
+        }
+    }
+    internal void ShowSettings(ToolStripDropDown popup)
+    {
+        Select();
+        settingsPopup = popup;
+        popup.OwnerItem = this;
+        popup.Show(DropDownLocation);
+        AlignSettings();
+    }
+    internal void AlignSettings()
+    {
+        if (settingsPopup != null && settingsPopup.Visible && Owner != null && Owner.Visible)
+            settingsPopup.Location = DropDownLocation;
+    }
+    internal void ReleaseSettings() { settingsPopup = null; }
     internal void Configure(IEnumerable<ToolStripItem> items, Color fill, bool canBrowse, bool enableThemes, bool atBottom)
     {
         var placed = items.ToArray();
@@ -447,15 +467,21 @@ internal sealed class MenuToolsRow : BookmarkScopeItem
     {
         focused = id;
         if (disabled.Contains(id)) return;
-        if (id == Name) { OpenPicker(keyboard); return; }
+        if (id == Name)
+        {
+            if (settingsPopup != null) settingsPopup.Close();
+            OpenPicker(keyboard);
+            return;
+        }
         var cell = ToolBounds(id);
         cell.Offset(Bounds.Location);
         if (id == "OneDrive") Context(id, new Point(cell.Left, cell.Bottom));
-        else run(id, Owner.RectangleToScreen(cell));
+        else run(id);
     }
     internal void Context(string id, Point point)
     {
         if (id == Name) return;
+        if (settingsPopup != null) settingsPopup.Close();
         focused = id;
         ((PageActionMenu)Owner).ShowBookmarkCommands(this, point, items => moveBack(items, id));
     }

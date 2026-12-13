@@ -249,6 +249,9 @@ internal static class ThemeSuiteTests
         foreach (var theme in PrototypeTests.AvailableThemes(strip))
         {
             var art = theme.Artwork;
+            var entry = PrototypeTests.Option(strip, "Appearance", theme.Name);
+            Check(entry is ThemeMenuItem && theme.Icon == art.Icon && !String.IsNullOrWhiteSpace(entry.AccessibleDescription)
+                && entry.AccessibleDescription == ThemeDescriptions.For(theme), theme + " needs an emblem and a one-line description.");
             Check(art.Panorama != null && art.Panorama.Width >= 1024 && art.Panorama.Width >= 5 * art.Panorama.Height &&
                 panoramas.Add(ImageKey(art.Panorama)), theme + " requires its own embedded panoramic artwork.");
             Check(art.StripPanorama.Width >= 4096 && art.StripPanorama.Height >= 96 &&

@@ -45,6 +45,7 @@ internal sealed partial class NativeLayout
             right = column.Value.Right;
         }
         if (!includesEditor || Math.Abs(band.Right - right) > trim) return false;
+        if (columns.Count == 2) plan.PageList = columns[0].Key == workspace ? columns[1].Key : columns[0].Key;
 
         int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
         plan.Header = Rectangle.FromLTRB(columns[0].Value.Left, body.Top, right, top);

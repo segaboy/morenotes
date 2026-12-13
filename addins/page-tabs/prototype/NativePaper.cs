@@ -29,11 +29,12 @@ internal static class NativePaper
         var canvas = FindCanvas(frame);
         if (canvas == IntPtr.Zero) return Color.Empty;
         var bounds = NativeLayout.ClientScreenBounds(canvas);
+        var client = NativeLayout.ClientScreenBounds(frame);
         var dc = GetDC(IntPtr.Zero);
         if (dc == IntPtr.Zero) return Color.Empty;
         try
         {
-            return Sample(bounds, point => {
+            return SampleVisible(bounds, client, point => {
                 var hit = WindowFromPoint(point);
                 if (hit != canvas && !IsChild(canvas, hit)) return Color.Empty;
                 int pixel = GetPixel(dc, point.X, point.Y);
@@ -54,6 +55,13 @@ internal static class NativePaper
     {
         var name = new StringBuilder(64);
         return GetClassName(window, name, name.Capacity) > 0 ? name.ToString() : null;
+    }
+
+    internal static Color SampleVisible(Rectangle canvas, Rectangle client, Func<Point, Color> read, uint dpi)
+    {
+        // Hiding navigation can extend the canvas past either side of the frame.
+        // Only its visible margins can supply paper, just as for FloatieCanvas.Capture.
+        return Sample(Rectangle.Intersect(canvas, client), read, dpi);
     }
 
     internal static Color Sample(Rectangle canvas, Func<Point, Color> read, uint dpi = 96)

@@ -91,8 +91,15 @@ internal static class ThemePackageTests
             MakeExample(package, current, omitGuides: true);
             try { ThemePackage.Read(package); throw new InvalidOperationException("Format 2 accepted a missing guide sheet."); }
             catch (InvalidDataException) { }
-            MakeExample(package, current);
-            var art = ThemePackage.Read(package).Artwork;
+            MakeExample(package, current.Replace("format=\"2\"", "format=\"2\" description=\"  White sails at noon  \""));
+            var described = ThemePackage.Read(package);
+            Check(ThemeDescriptions.For(described) == "White sails at noon", "Theme author caption was lost.");
+            var icon = described.Icon;
+            var art = described.Artwork;
+            Check(art.Icon == icon && icon.Width == icon.Height, "The list and strip should share a square emblem.");
+            MakeExample(package, current.Replace("format=\"2\"", "format=\"2\" description=\"" + new String('a',65) + "\""));
+            Check(ThemeDescriptions.For(ThemePackage.Read(package)) == "A sunny coast in teal and coral",
+                "An unusable caption should fall back without disabling an existing theme.");
             Check(art.StartScene != art.Panorama && art.StartScene.Height >= 300 && art.StartGuides.Height == 32,
                 "Format 2 did not load the authored start-page scene and glyphs.");
             MakeExample(package, Manifest);
@@ -105,6 +112,7 @@ internal static class ThemePackageTests
                 strip.RestoreOrSeed(pages.Current);
                 string active = strip.ActiveTabKey;
                 Check(PrototypeTests.Option(strip, "Appearance", "Install theme...").Enabled, "The installer is missing from Appearance.");
+                CheckThemePrompt(strip);
                 strip.InstallTheme(package);
                 var selected = store.Read().Theme;
                 Check(selected.Id == "summer-postcard" && ((TabRenderer)strip.Renderer).Artwork == selected.Artwork &&
@@ -148,6 +156,32 @@ internal static class ThemePackageTests
         Console.WriteLine("PASS six default themes, modular upgrades, provider-scoped artwork, uninstall, Killswitch restoration, and buffered panorama playback.");
     }
 
+    private static void CheckThemePrompt(PageStrip strip)
+    {
+        Check(PrototypeTests.Option(strip, "Appearance", "Create your own theme...").Enabled,
+            "The theme prompt must be available before installing any themes.");
+        // Exercise the real button without overwriting the test machine's clipboard.
+        string copied = null;
+        using (var dialog = new ThemePromptDialog((TabRenderer)strip.Renderer, text => copied = text))
+        {
+            dialog.Location = new Point(-16000, -16000);
+            dialog.Show();
+            var idea = dialog.ActiveControl as RichTextBox;
+            var copy = dialog.Controls.OfType<Panel>().Single().Controls.OfType<Button>().Single(b => b.Text == "Copy prompt");
+            Check(idea != null && idea.AccessibleName == "Your theme idea" && idea.Text.Length == 0 && copied == null,
+                "The user must start in an empty idea field with their clipboard untouched.");
+            copy.PerformClick();
+            Check(copied.Contains("https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/themes/README.md") &&
+                copied.Contains("downloadable .moretabstheme") && copied.EndsWith("[Describe the theme you want here.]"),
+                "The short template needs the guide, a downloadable theme and a final placeholder.");
+            idea.Text = "Blue dusk\r\nFireflies ✨";
+            copy.PerformClick();
+            Check(copied.EndsWith("My theme idea\r\nBlue dusk\r\nFireflies ✨") && !copied.Contains("[Describe") &&
+                !copied.Contains("\r\r"), "Keep the user's entire brief last and remove the placeholder.");
+        }
+        Console.WriteLine("PASS theme prompt copies the guide, download request and final editable brief.");
+    }
+
     private static void CheckModules(PageStrip strip, SessionStore store, ThemeCatalog catalog, string package, string session, string folder, string active)
     {
         var first = store.Read().Theme;
@@ -166,7 +200,7 @@ internal static class ThemePackageTests
             return true;
         });
         var kill = strip.Items.OfType<ToolButton>().Single(t => t.Name == "Killswitch");
-        kill.PerformClick();
+        PrototypeTests.ClickPlacedTool(strip, kill);
         Application.DoEvents();
         var loaded = new SessionStore(session, new ThemeCatalog(folder)).Read();
         Check(loaded.Killswitch && kill.Checked && ((TabRenderer)strip.Renderer).SuppressDecorations &&
@@ -175,7 +209,7 @@ internal static class ThemePackageTests
             "The global switch or a provider choice was lost while saving.");
         var tools = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Single(g => g.GroupKey == key);
         Check(tools.Pattern == GroupPattern.None && tools.Animation == null, "Killswitch left group decorations visible.");
-        kill.PerformClick();
+        PrototypeTests.ClickPlacedTool(strip, kill);
         Application.DoEvents();
         Check(!kill.Checked && tools.Pattern == first.Suite.Pattern && tools.Animation.Kind == second.Suite.Effect,
             "Restoring decoration did not restore each selected provider.");

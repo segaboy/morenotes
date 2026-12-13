@@ -93,10 +93,36 @@ internal static class ThemePackage
         Require(!parts.ContainsKey("pattern.png") || suite.Pattern != GroupPattern.None, "Choose a suite pattern for pattern.png.");
         Require(!parts.ContainsKey("effect.png") || suite.Effect != GroupEffect.None, "Choose a suite effect for effect.png.");
         bool hasPattern = parts.ContainsKey("pattern.png"), hasEffect = parts.ContainsKey("effect.png");
-        return new ThemeDefinition(id, title, suite, imageEffect, () => new ThemeSprites(BitmapOf(parts["icon.png"]),
+        // Browsing the theme picker needs only the emblem. Share it with the full theme once selected.
+        var icon = new Lazy<Bitmap>(() => ReadEmblem(id, parts["icon.png"]));
+        var description = ((string)root.Attribute("description") ?? "").Trim();
+        if (format != "2" || description.Length == 0 || description.Length > 64 ||
+            description.Any(c => Char.IsControl(c) || c == '\u2028' || c == '\u2029')) description = null;
+        return new ThemeDefinition(id, title, suite, imageEffect, () => new ThemeSprites(icon.Value,
             BitmapOf(parts["fallback.png"]), BitmapOf(parts["menu.jpg"]), BitmapOf(parts["strip.jpg"]), inkLight, inkDark, light, dark,
             hasPattern ? Pattern(parts["pattern.png"]) : null, hasEffect ? BitmapOf(parts["effect.png"]) : null,
-            format == "2" ? BitmapOf(parts["start.jpg"]) : null, format == "2" ? BitmapOf(parts["guides.png"]) : null), hasPattern, hasEffect);
+            format == "2" ? BitmapOf(parts["start.jpg"]) : null, format == "2" ? BitmapOf(parts["guides.png"]) : null),
+            hasPattern, hasEffect, icon: icon, paletteDescription: ThemeDescriptions.FromPalette(light), description: description);
+    }
+
+    // Profiles keep their installed theme archives across app upgrades. Update only the
+    // exact icon originally shipped with each named pack, even in a customized archive.
+    private static Bitmap ReadEmblem(string id, byte[] png)
+    {
+        string original, replacement;
+        switch (id)
+        {
+            case "alf": original = "xM9DeSTRW+wKmGa3SYhUy+e+y2AL3cdx6nhcFeCREwo="; replacement = "alf-gordon.png"; break;
+            case "dream-theater": original = "Jlm7Xv30JGSjD6x2eU7FgeC0/NWy9qnx0Q2ZAIfrC+o="; replacement = "dream-theater-clock.png"; break;
+            case "marillion": original = "g/HdwtD6rVwrRU6vTBpyPM/EClJ/rt/iPfGGVKAqsvg="; replacement = "marillion-jester.png"; break;
+            case "racecar": original = "iNt4uQtne0b4AEVGxZCrVlKtCh6TkSYqxIo5VQnugd0="; replacement = "racecar-flag.png"; break;
+            case "robocop": original = "QFW9C/cDJVAi2spzDe2ldOvxlfKdoD1Dcqzk2MErCG4="; replacement = "robocop-visor.png"; break;
+            case "zappa": original = "/zMU2NBzyiIA25rftlWM9P6DquhBqvATA/ogWxavCXQ="; replacement = "zappa-guitar.png"; break;
+            case "summer-postcard": original = "2uy/gbR7NVWqCuESdpMiJzTJh6iWkscKkQUWDPSHTCY="; replacement = "summer-sail.png"; break;
+            default: return BitmapOf(png);
+        }
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            return Convert.ToBase64String(sha.ComputeHash(png)) == original ? ThemeSprites.Load(replacement) : BitmapOf(png);
     }
 
     private static XElement Child(XElement root, string name)

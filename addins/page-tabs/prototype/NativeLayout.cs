@@ -82,13 +82,33 @@ internal sealed partial class NativeLayout : IDisposable
         chrome = new HostChrome(readTheme);
     }
 
-    internal static List<NativeLayout> Discover(bool requireMatch = true)
+    private static IEnumerable<IntPtr> EditorFrames(int hostPid)
+    {
+        foreach (IntPtr frame in Children(IntPtr.Zero, "Framework::CFrame"))
+        {
+            if (hostPid != 0)
+            {
+                uint pid;
+                GetWindowThreadProcessId(frame, out pid);
+                if (pid != hostPid) continue;
+            }
+            if (!LiveFloatieWindow.IsLive(frame)) yield return frame;
+        }
+    }
+
+    internal static bool HasEditorFrame(int hostPid)
+    {
+        foreach (var frame in EditorFrames(hostPid))
+            if (FindWindowEx(frame, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero) return true;
+        return false;
+    }
+
+    internal static List<NativeLayout> Discover(bool requireMatch = true, int hostPid = 0)
     {
         var result = new List<NativeLayout>();
         var observed = new List<string>();
-        foreach (IntPtr frame in Children(IntPtr.Zero, "Framework::CFrame"))
+        foreach (var frame in EditorFrames(hostPid))
         {
-            if (LiveFloatieWindow.IsLive(frame)) continue;
             if (IsIconic(frame) || !IsWindowEnabled(frame)) { observed.Add("Frame " + frame + " minimized or modal"); continue; }
             MatchDpi(frame);
             observed.Add("Frame " + frame + " at " + GetDpiForWindow(frame) + " DPI");
@@ -386,7 +406,7 @@ internal sealed partial class NativeLayout : IDisposable
         if (ProjectionActive)
         {
             var header = ProjectionHeaderBounds;
-            if (header.Width + widthChange > 0)
+            if (!header.IsEmpty && header.Width + widthChange > 0)
                 PreviewSectionHeaderBounds = new Rectangle(header.Left, (AtBottom ? top : y + height) + headerTop,
                     header.Width + widthChange, header.Height);
         }
@@ -456,7 +476,8 @@ internal sealed partial class NativeLayout : IDisposable
         editorSlot = slot;
         reservedClientSize = client.Size;
         WaitReason = null;
-        if (!wantNativeTabs && !follow && !modal && hiddenTabs == null) SetNativeSectionTabsVisible(false);
+        if ((!wantNativeTabs || !wantPageList) && !follow && !modal && hiddenTabs == null)
+            SetNativeNavigationVisible(wantNativeTabs, wantPageList);
         return slot;
     }
     // Extend the background into the free gutters. A native pane can own part of either gutter.
@@ -621,6 +642,7 @@ internal sealed partial class NativeLayout : IDisposable
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] internal static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] internal static extern IntPtr GetParent(IntPtr window);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);

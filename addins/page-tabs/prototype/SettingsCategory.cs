@@ -5,6 +5,31 @@ using System.Windows.Forms;
 
 internal enum SettingsIcon { Appearance, Tabs, Toolbar, Destinations }
 
+// Keep the native check and shortcut columns for the standard settings menus.
+internal sealed class SettingsMenu : ToolStripDropDownMenu
+{
+    private readonly PickerCorners corners;
+    private SettingsMenu() { corners = new PickerCorners(this, base.WndProc); }
+
+    internal static void Attach(ToolStripDropDownItem owner, ToolStripDropDown menu = null)
+    {
+        menu = menu ?? new SettingsMenu();
+        owner.DropDown = menu;
+        owner.Disposed += delegate { menu.Dispose(); };
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (corners == null) base.WndProc(ref m);
+        else corners.ProcessMenuMessage(ref m);
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (corners != null) corners.PaintFallback(e.Graphics);
+    }
+}
+
 // Keep native menu navigation and accessibility. The root rows add a compact
 // summary so you can see your settings without opening every submenu.
 internal sealed class SettingsCategory : ToolStripMenuItem

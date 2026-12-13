@@ -30,12 +30,13 @@ internal static class Program
                 };
             }
             bool installed = args.Length == 1 && args[0] == "--installed";
+            if (args.Length > 0 && args[0] == "--editor-session") return InstalledEditor.RunWorker(args);
             bool first = true;
             using (var owner = installed ? new System.Threading.Mutex(false, @"Local\MoreNotes.MoreTabs.Running", out first) : null)
             using (InstalledStop = installed ? new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, @"Local\MoreNotes.MoreTabs.Stop") : null)
             {
                 if (!first) return 0;
-                if (installed) args = new[] { "run" };
+                if (installed) return InstalledEditor.Run(InstalledStop);
                 return RunLoop(args);
             }
         }
@@ -49,7 +50,7 @@ internal static class Program
         }
     }
 
-    private static int RunLoop(string[] args)
+    internal static int RunLoop(string[] args, int hostPid = 0)
     {
         bool reconnect = false;
         IntPtr previousFrame = IntPtr.Zero;
@@ -57,26 +58,25 @@ internal static class Program
         for (;;)
         {
             if (InstalledStop != null && InstalledStop.WaitOne(0)) return 0;
-            int result = RunOnce(args, reconnect, ref previousFrame, ref previousTab);
+            int result;
+            try { result = RunOnce(args, reconnect, ref previousFrame, ref previousTab, hostPid); }
+            catch (Win32Exception e)
+            {
+                if (hostPid == 0 || e.NativeErrorCode != 1400) throw;
+                result = WaitForEditor; // The native window disappeared during discovery or attachment.
+            }
             if (result != WaitForEditor) return result;
             if (!reconnect) Console.WriteLine("Waiting for a compatible OneNote editor. Ctrl+C stops MoreTabs.");
             reconnect = true;
-            // Drop interop wrappers from the old attachment before waiting for a new editor.
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            while (NativeLayout.Discover(false).Count == 0)
-            {
-                if (InstalledStop == null) System.Threading.Thread.Sleep(750);
-                else if (InstalledStop.WaitOne(750)) return 0;
-            }
             if (InstalledStop == null) System.Threading.Thread.Sleep(750);
             else if (InstalledStop.WaitOne(750)) return 0;
         }
     }
 
-    private static int RunOnce(string[] args, bool reconnect, ref IntPtr previousFrame, ref string previousTab)
+    private static int RunOnce(string[] args, bool reconnect, ref IntPtr previousFrame, ref string previousTab, int hostPid)
     {
         string mode = args.Length > 0 ? args[0].ToLowerInvariant() : "measure";
+        if (mode == "recoverytest" && args.Length == 2) return EditorRecoveryTests.Wait(Guid.Parse(args[1]));
         if (mode == "selftest")
         {
             if (args.Length > 1) PrototypeTests.CheckNativePageMenu(args[1]);
@@ -101,8 +101,7 @@ internal static class Program
         if (mode != "measure" && mode != "placement" && mode != "run" && mode != "verify" && mode != "handson" && mode != "bind")
             throw new ArgumentException("Use Measure, Placement, Com, Bind, Run, Verify, HandsOn or SelfTest.");
         IntPtr frame = !reconnect && args.Length == 2 ? new IntPtr(long.Parse(args[1])) : IntPtr.Zero;
-        if (reconnect && NativeLayout.IsWindow(previousFrame)) frame = previousFrame;
-        var layouts = NativeLayout.Discover(mode != "run" || (!reconnect && frame != IntPtr.Zero));
+        var layouts = NativeLayout.Discover(mode != "run" || (!reconnect && frame != IntPtr.Zero), hostPid);
         if (layouts.Count == 0) return WaitForEditor;
         if (mode == "run")
         {
@@ -112,6 +111,12 @@ internal static class Program
             if (InstalledStop == null) System.Threading.Thread.Sleep(500);
             layouts.RemoveAll(candidate => !candidate.ReadyForAutomation);
             if (layouts.Count == 0) return WaitForEditor;
+        }
+        if (reconnect)
+        {
+            IntPtr prior = previousFrame;
+            if (layouts.Exists(candidate => candidate.Frame == prior)) frame = prior;
+            else { previousFrame = IntPtr.Zero; previousTab = null; }
         }
         foreach (var candidate in layouts)
         {
@@ -155,7 +160,7 @@ internal static class Program
                 if (reconnect || (mode == "run" && (EditorBusy(error) || ServerClosed(error)))) return WaitForEditor;
                 throw;
             }
-            catch (InvalidOperationException) { if (mode == "run" && (frame != IntPtr.Zero || layouts.Count == 1)) return WaitForEditor; throw; }
+            catch (InvalidOperationException) { if (mode == "run" && (hostPid != 0 || frame != IntPtr.Zero || layouts.Count == 1)) return WaitForEditor; throw; }
         }
         using (source)
         {
@@ -310,7 +315,7 @@ internal static class Program
         DateTime? retryEditorUntil = null;
         DateTime nextPageRead = DateTime.MinValue;
         using (var timer = new Timer { Interval = idleInterval })
-        using (var activity = new NativeEditorActivity(layout, strip.MarkPageMenuGesture, delegate { timer.Interval = resizeInterval; }, strip.GuardEmptyPageFocus))
+        using (var activity = new NativeEditorActivity(layout, strip.MarkPageMenuGesture, delegate { timer.Interval = resizeInterval; }, strip.GuardEmptyPageFocus, strip.TabSectionMenu))
         {
             timer.Tick += delegate
             {

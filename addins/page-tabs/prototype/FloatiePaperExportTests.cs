@@ -10,6 +10,7 @@ internal static class FloatiePaperExportTests
 {
     internal static void Run()
     {
+        CheckLateWriter();
         const string html = "Content-Type: text/html; charset=windows-1252\r\n";
         const string related = "MIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n" +
             " boundary=\"----=_NextPart_000_1234\";\r\n type=\"text/html\"";
@@ -54,6 +55,35 @@ internal static class FloatiePaperExportTests
             !formats.SequenceEqual(new[] { One.PublishFormat.pfOneNote, One.PublishFormat.pfMHTML }) ||
             paths.Any(File.Exists)) throw new InvalidOperationException("An unsupported native export lost the web archive fallback or left a temporary file.");
         Console.WriteLine("PASS OneNote MHTML paper: document-only colors, MIME roots, transfer encodings and theme fallback.");
+    }
+
+    private static void CheckLateWriter()
+    {
+        string temporary = null;
+        System.Threading.Thread release = null;
+        var green = Color.FromArgb(51, 204, 51);
+        try
+        {
+            var paper = FloatiePaperExport.Read((path, format) => {
+                if (format != One.PublishFormat.pfOneNote)
+                    throw new InvalidOperationException("The native paper lookup gave up while the writer was closing.");
+                temporary = path;
+                File.WriteAllBytes(path, FloatieOneStoreTests.TaggedPageExport(green, 0xFE));
+                var writer = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+                release = new System.Threading.Thread(() => {
+                    using (writer) System.Threading.Thread.Sleep(25);
+                });
+                release.Start();
+            });
+            if (!paper.HasValue || paper.Value.ToArgb() != green.ToArgb() || File.Exists(temporary))
+                throw new InvalidOperationException("Delayed native export lost the page color or left a file.");
+            Console.WriteLine("PASS delayed OneNote export releases its writer, preserves FE paper and cleans up.");
+        }
+        finally
+        {
+            if (release != null) release.Join();
+            if (temporary != null) File.Delete(temporary);
+        }
     }
 
     private static void Check(Color expected, string data, string scenario)

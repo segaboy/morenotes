@@ -7,6 +7,7 @@ internal sealed partial class NativeLayout
     internal bool ProjectionActive { get { return projectionDpi != 0; } }
     private uint projectionDpi;
     private Point projectionOffset;
+    private int projectionRight;
     private int headerLeft, headerRight, headerTop, headerHeight, projectedSidebarWidth;
     private IntPtr documentMask, readMask;
     private Rectangle maskBody, maskSide;
@@ -16,7 +17,7 @@ internal sealed partial class NativeLayout
     {
         get
         {
-            return !ProjectionActive || applied.IsEmpty ? Rectangle.Empty :
+            return !ProjectionActive || applied.IsEmpty || headerHeight == 0 ? Rectangle.Empty :
                 Rectangle.FromLTRB(applied.Left + headerLeft, applied.Top + headerTop,
                     applied.Right - headerRight, applied.Top + headerTop + headerHeight);
         }
@@ -24,12 +25,13 @@ internal sealed partial class NativeLayout
 
     // Office is free to lay out the editor and page list at their native coordinates.
     // Move their common parent so those coordinates land inside the reserved viewport.
-    // Anchoring its right and bottom edges also preserves the native scrollbar positions.
+    // For a hidden page list the parent grows by that column's width. Office
+    // then anchors the canvas, scrollbar and page commands to the same edge.
     private Rectangle PhysicalDocument(Rectangle logical)
     {
         if (!ProjectionActive) return logical;
         return Rectangle.FromLTRB(logical.Left + projectionOffset.X, logical.Top + projectionOffset.Y,
-            logical.Right, logical.Bottom);
+            logical.Right + projectionRight, logical.Bottom);
     }
 
     private Rectangle LogicalDocument(Rectangle observed)
@@ -37,12 +39,13 @@ internal sealed partial class NativeLayout
         if (!ProjectionActive) return observed;
         var expected = PhysicalDocument(applied);
         return Rectangle.FromLTRB(observed.Left == expected.Left ? applied.Left : observed.Left,
-            observed.Top == expected.Top ? applied.Top : observed.Top, observed.Right, observed.Bottom);
+            observed.Top == expected.Top ? applied.Top : observed.Top,
+            observed.Right == expected.Right ? applied.Right : observed.Right, observed.Bottom);
     }
 
-    private bool InstallTabProjection(int offsetLeft, int offsetTop, Rectangle headerInLogicalDocument, int sidebarWidth)
+    private bool InstallTabProjection(int offsetLeft, int offsetTop, Rectangle headerInLogicalDocument, int sidebarWidth, int rightExtension)
     {
-        if (applied.IsEmpty || headerInLogicalDocument.IsEmpty || offsetLeft > 0 ||
+        if (applied.IsEmpty || offsetLeft > 0 || rightExtension < 0 ||
             headerInLogicalDocument.Left < 0 || headerInLogicalDocument.Right > applied.Width) return false;
         // A document with its own custom region must keep that geometry and hit area.
         if (!ProjectionActive)
@@ -51,6 +54,7 @@ internal sealed partial class NativeLayout
             if (GetWindowRgnBox(Document, out box) != 0) return false;
         }
         projectionOffset = new Point(offsetLeft, offsetTop);
+        projectionRight = rightExtension;
         headerLeft = headerInLogicalDocument.Left;
         headerRight = applied.Width - headerInLogicalDocument.Right;
         headerTop = headerInLogicalDocument.Top;
@@ -71,7 +75,7 @@ internal sealed partial class NativeLayout
             // change its own window region and still cannot draw into this space.
             int x = Math.Max(0, -projectionOffset.X);
             int y = Math.Max(0, headerTop + headerHeight - projectionOffset.Y);
-            var body = Rectangle.FromLTRB(x, y, physical.Width, physical.Height);
+            var body = Rectangle.FromLTRB(x, y, physical.Width - projectionRight, physical.Height);
             // A pinned notebook pane or a separate app rail starts above the
             // page header. Only that verified left lane keeps its full hit area.
             var side = projectedSidebarWidth > 0 ?

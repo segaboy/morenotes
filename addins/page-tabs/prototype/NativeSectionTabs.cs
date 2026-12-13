@@ -15,15 +15,18 @@ internal sealed partial class NativeLayout
         remove { notebookCollapse.StateChanged -= value; }
     }
     private bool wantNativeTabs = true;
+    private bool wantPageList = true;
     internal bool SectionTabsUnavailable { get; private set; }
+    internal bool PageListUnavailable { get; private set; }
     internal IntPtr SectionHeaderWindow;
     internal Rectangle HiddenSectionHeaderBounds
     {
         get
         {
-            if (hiddenTabs == null) return Rectangle.Empty;
+            if (wantNativeTabs || hiddenTabs == null) return Rectangle.Empty;
             if (ProjectionActive) return ProjectionHeaderBounds;
             var area = hiddenTabs.Header;
+            if (area.Width <= 0 || area.Height <= 0) return Rectangle.Empty;
             area.Offset(DocumentBounds.Location);
             return area;
         }
@@ -51,13 +54,14 @@ internal sealed partial class NativeLayout
     // and modal windows must still pass through the normal reservation path.
     internal bool TryRepairSectionPanes(IntPtr source)
     {
-        if (source == IntPtr.Zero || hiddenTabs == null || wantNativeTabs || !Alive || !FrameEnabled || HasFilePane ||
+        if (source == IntPtr.Zero || hiddenTabs == null || !Alive || !FrameEnabled || HasFilePane ||
             IsIconic(Frame) || !IsWindowVisible(Ribbon) || !IsWindowVisible(Document)) return false;
         try
         {
             if (ClientBounds.Size != reservedClientSize || DocumentBounds != PhysicalDocument(applied)) return false;
             var middle = new Point(applied.Left + applied.Width / 2, applied.Top + applied.Height / 2);
             if (ChildWindowFromPointEx(Frame, middle, 5) != Document) return false;
+            if (ProjectionActive && hiddenTabs.HidesPageList) return ReflowHiddenTabs(DocumentBounds);
             return ProjectionActive ? hiddenTabs.TryRepairProjectedSidebar(source) : hiddenTabs.Maintain();
         }
         catch (Win32Exception) { return false; }
@@ -81,9 +85,15 @@ internal sealed partial class NativeLayout
 
     internal void SetNativeSectionTabsVisible(bool visible)
     {
-        if (visible && wantNativeTabs && hiddenTabs == null && sectionClips.Count == 0 && !notebookCollapse.NeedsRestore) return;
+        SetNativeNavigationVisible(visible, wantPageList);
+    }
+
+    internal void SetNativeNavigationVisible(bool sections, bool pages)
+    {
+        bool changed = sections != wantNativeTabs || pages != wantPageList;
+        if (!changed && sections && pages && hiddenTabs == null && sectionClips.Count == 0 && !notebookCollapse.NeedsRestore) return;
         // Reserve has already checked our child geometry on an ordinary Attach.
-        if (!visible && !wantNativeTabs && hiddenTabs != null)
+        if (!changed && hiddenTabs != null)
         {
             // Office can reopen a hierarchy painted inside a shared HWND
             // without moving a pane. Check its own collapse state on idle
@@ -91,23 +101,29 @@ internal sealed partial class NativeLayout
             if (hiddenTabs.FollowsNativeCollapse) notebookCollapse.TryCollapse(Document);
             return;
         }
-        wantNativeTabs = visible;
-        SectionTabsUnavailable = false;
-        try { UpdateNativeTabs(visible); }
+        wantNativeTabs = sections;
+        wantPageList = pages;
+        SectionTabsUnavailable = PageListUnavailable = false;
+        try
+        {
+            if (changed) ReleaseTabGeometry();
+            UpdateNativeTabs();
+        }
         catch (Win32Exception)
         {
             // Office can replace a child between enumeration and measurement.
-            ReleaseTabGeometry(hostChanged: !visible);
-            SectionTabsUnavailable = !visible;
+            ReleaseTabGeometry(hostChanged: !sections || !pages);
+            SectionTabsUnavailable = !sections;
+            PageListUnavailable = !pages;
         }
     }
 
-    private void UpdateNativeTabs(bool visible)
+    private void UpdateNativeTabs()
     {
-        if (visible)
+        if (wantNativeTabs) notebookCollapse.Restore(Document);
+        if (wantNativeTabs && wantPageList)
         {
             ReleaseTabGeometry();
-            notebookCollapse.Restore(Document);
             if (Alive && FrameEnabled) SelectLandmark(DocumentBounds);
             return;
         }
@@ -118,6 +134,7 @@ internal sealed partial class NativeLayout
         var workspace = knownWorkspace != IntPtr.Zero ? knownWorkspace :
             FindWindowEx(Document, IntPtr.Zero, "OneNote::CWorkspace", null);
         if (workspace == IntPtr.Zero) return;
+        SectionTabsUnavailable = PageListUnavailable = false;
         var plan = new NativeTabLayout(Document, workspace, VerticalTabs, sectionClips, Dpi);
         var client = new Rectangle(Point.Empty, body.Size);
         bool recognized = VerticalTabs ? PlanVerticalTabs(plan, client, NavigationHeader, workspace) :
@@ -126,7 +143,7 @@ internal sealed partial class NativeLayout
         if (VerticalTabs && !recognized)
         {
             bool editorAtLeft = NavigationHeader == IntPtr.Zero && plan.Original(workspace).Left <= HostChrome.Px(8, Dpi);
-            bool nativeCommand = notebookCollapse.TryCollapse(Document);
+            bool nativeCommand = !wantNativeTabs && notebookCollapse.TryCollapse(Document);
             collapsed = editorAtLeft || nativeCommand;
             bool confirmed = editorAtLeft || notebookCollapse.ConfirmedCollapsed;
             if (NavigationHeader == IntPtr.Zero || notebookCollapse.ConfirmedCollapsed)
@@ -134,22 +151,54 @@ internal sealed partial class NativeLayout
             plan.FollowsNativeCollapse = recognized && nativeCommand;
             collapsed |= recognized;
         }
-        if (recognized && (plan.ApplyProjection(this) || plan.Apply()))
+        if (!wantPageList)
         {
-            hiddenTabs = plan;
-            if (KeepHiddenLandmark(body))
+            if (recognized && plan.PageList != IntPtr.Zero) plan.HidePageList(wantNativeTabs);
+            else if (plan.HideNestedPageList(wantNativeTabs || !recognized, Dpi))
             {
-                ReleaseUnusedClips(plan);
+                SectionTabsUnavailable = !wantNativeTabs && !recognized;
+                recognized = true;
+            }
+            else
+            {
+                PageListUnavailable = true;
+                if (wantNativeTabs) recognized = false;
+            }
+        }
+        if (recognized && TryApplyTabPlan(plan, body)) return;
+        if (recognized && !wantNativeTabs && !wantPageList && plan.HidesPageList)
+        {
+            // If Office owns the document mask, keep its page list and still
+            // honor the independent section setting with the usual section plan.
+            var fallback = new NativeTabLayout(Document, workspace, VerticalTabs, sectionClips, Dpi);
+            bool sectionsReady = VerticalTabs ? PlanVerticalTabs(fallback, client, NavigationHeader, workspace) :
+                PlanHorizontalTabs(fallback, client, landmark, workspace);
+            if (sectionsReady && TryApplyTabPlan(fallback, body))
+            {
+                PageListUnavailable = true;
                 return;
             }
-            ReleaseTabGeometry(hostChanged: true);
-            SelectLandmark(body);
         }
-        SectionTabsUnavailable = !collapsed;
+        SectionTabsUnavailable = !wantNativeTabs && !collapsed;
+        PageListUnavailable = !wantPageList;
         // A splitter or WM_SIZE can arrive in pieces. Keep an already
         // identified tab clipped between those samples; drop it immediately
         // if the same HWND has visibly become a different kind of surface.
         ReleaseUnusedClips(null, pendingLayout: true);
+    }
+
+    private bool TryApplyTabPlan(NativeTabLayout plan, Rectangle body)
+    {
+        if (!plan.ApplyProjection(this) && !plan.Apply()) return false;
+        hiddenTabs = plan;
+        if (KeepHiddenLandmark(body))
+        {
+            ReleaseUnusedClips(plan);
+            return true;
+        }
+        ReleaseTabGeometry(hostChanged: true);
+        SelectLandmark(body);
+        return false;
     }
 
     private bool KeepHiddenLandmark(Rectangle body)
@@ -163,7 +212,13 @@ internal sealed partial class NativeLayout
         try
         {
             if (!hiddenTabs.Maintain()) return false;
-            if (IsWindowVisible(hiddenTabs.Workspace))
+            if (ProjectionActive && hiddenTabs.FollowedRowOffsetY.HasValue &&
+                projectionOffset.Y != hiddenTabs.FollowedRowOffsetY.Value && DocumentBounds == PhysicalDocument(applied))
+            {
+                projectionOffset.Y = hiddenTabs.FollowedRowOffsetY.Value;
+                if (!PlaceDocument(applied) || !hiddenTabs.SetProjectionY(projectionOffset.Y)) return false;
+            }
+            if (!hiddenTabs.PageTransition && IsWindowVisible(hiddenTabs.Workspace))
             {
                 var editor = Rectangle.Intersect(body, Bounds(hiddenTabs.Workspace, Frame));
                 if (editor.Width < HostChrome.Px(48, Dpi) || editor.Height < HostChrome.Px(48, Dpi)) return false;
@@ -233,6 +288,11 @@ internal sealed partial class NativeLayout
         private readonly Dictionary<IntPtr, NativeTabClip> clips;
         private readonly int trim;
         internal readonly IntPtr Workspace;
+        internal IntPtr PageList;
+        private bool hidingPages, keepNavigation;
+        internal bool HidesPageList { get { return hidingPages; } }
+        private int rightExtension;
+        private NativeTabLayout nestedPages;
         internal readonly bool Vertical;
         internal bool FollowsNativeCollapse;
         internal Rectangle Header;
@@ -240,6 +300,21 @@ internal sealed partial class NativeLayout
         private Point? offset;
         private IntPtr sectionRow, bookColumn, sidePane;
         private bool projected;
+        internal bool PageTransition { get; private set; }
+        internal int? FollowedRowOffsetY { get; private set; }
+        private bool ResponsiveRow { get { return hidingPages && !Vertical && sectionRow != IntPtr.Zero; } }
+        private int measuredRowBottom;
+
+        // OneNote chooses its horizontal section-row height from the document width.
+        // The row, page list and editor receive the new layout in separate messages.
+        private bool MatchesRowTop(IntPtr hwnd, int top)
+        {
+            int before = Original(hwnd).Top;
+            if (top == before) return true;
+            if (!ResponsiveRow) return false;
+            int gutter = before - Original(sectionRow).Bottom;
+            return Math.Abs(gutter) <= trim && Math.Abs(top - measuredRowBottom - gutter) <= trim;
+        }
         private readonly Dictionary<IntPtr, Child> children = new Dictionary<IntPtr, Child>();
         private readonly List<IntPtr> moves = new List<IntPtr>();
 
@@ -271,6 +346,56 @@ internal sealed partial class NativeLayout
             moves.Add(hwnd);
         }
 
+        internal void HidePageList(bool keepSections)
+        {
+            hidingPages = true;
+            keepNavigation = keepSections;
+            if (keepSections)
+            {
+                moves.Clear();
+                Header = Rectangle.Empty;
+                offset = Point.Empty;
+            }
+            // OneNote positions Search and Full Page View during its document layout.
+            // Give the parent the missing column width and let Office lay out the
+            // workspace and its floating controls together. Never resize the canvas.
+            var source = nestedPages ?? this;
+            var editor = source.Original(source.Workspace);
+            var page = source.Original(source.PageList);
+            bool left = page.Left < editor.Left;
+            if (offset.HasValue)
+                offset = new Point(offset.Value.X - (left ? editor.Left - page.Left : 0), offset.Value.Y);
+            rightExtension = left ? 0 : page.Right - editor.Right;
+            if (!source.moves.Contains(source.PageList)) source.moves.Add(source.PageList);
+            source.children[source.PageList].Suppress = true;
+        }
+
+        internal bool HideNestedPageList(bool keepSections, uint dpi)
+        {
+            // Some OneNote layouts make the page list a sibling of the canvas inside CWorkspace.
+            var canvas = FindWindowEx(Workspace, IntPtr.Zero, "OneNote::DocumentCanvas", null);
+            if (!IsWindowVisible(canvas)) return false;
+            var nested = new NativeTabLayout(Workspace, canvas, Vertical, new Dictionary<IntPtr, NativeTabClip>(), dpi);
+            var editor = nested.Original(canvas);
+            var view = ClientScreenBounds(Workspace);
+            foreach (var pane in Children(Workspace, null))
+            {
+                if (!IsVerticalNavColumn(pane)) continue;
+                var page = nested.Original(pane);
+                bool left = Math.Abs(page.Right - editor.Left) <= trim && Math.Abs(page.Left) <= trim;
+                bool right = Math.Abs(page.Left - editor.Right) <= trim && Math.Abs(page.Right - view.Width) <= trim;
+                if ((!left && !right) || page.Width < HostChrome.Px(32, dpi) || editor.Width < HostChrome.Px(48, dpi) ||
+                    page.Height < view.Height / 2 || Math.Abs(page.Top - editor.Top) > trim || Math.Abs(page.Bottom - editor.Bottom) > trim ||
+                    ChildWindowFromPointEx(Workspace, new Point(page.Left + page.Width / 2, page.Top + page.Height / 2), 7) != pane) continue;
+                if (nested.PageList != IntPtr.Zero) return false;
+                nested.PageList = pane;
+            }
+            if (nested.PageList == IntPtr.Zero) return false;
+            nestedPages = nested;
+            HidePageList(keepSections);
+            return true;
+        }
+
         // The document moves as a unit. OneNote remains responsible for the
         // page list and editor and can replay their original bounds at any time.
         internal void Project(Point translation, IntPtr row, IntPtr notebooks, IntPtr sidebar)
@@ -283,7 +408,7 @@ internal sealed partial class NativeLayout
 
         internal bool ApplyProjection(NativeLayout layout)
         {
-            if (!offset.HasValue || !layout.InstallTabProjection(offset.Value.X, offset.Value.Y, Header, Original(sidePane).Width)) return false;
+            if (!offset.HasValue || !layout.InstallTabProjection(offset.Value.X, offset.Value.Y, Header, Original(sidePane).Width, rightExtension)) return false;
             projected = true;
             bool ready = false;
             try { return ready = Maintain(); }
@@ -308,6 +433,13 @@ internal sealed partial class NativeLayout
         {
             try
             {
+                if (projected && ResponsiveRow && !keepNavigation && hwnd == Workspace && IsWindowVisible(hwnd))
+                {
+                    var editor = Bounds(hwnd, document);
+                    return editor.Height > 0 && editor.Width > 0 && Header.Bottom - editor.Top != offset.Value.Y;
+                }
+                if (projected && keepNavigation && hwnd != IntPtr.Zero && (hwnd == sectionRow || hwnd == bookColumn))
+                    return IsWindowVisible(hwnd) && children[hwnd].After != Bounds(hwnd, document);
                 if (projected) return hwnd == sidePane && sidePane != IntPtr.Zero && IsWindowVisible(hwnd) &&
                     Bounds(hwnd, document).Location != new Point(-offset.Value.X, -offset.Value.Y);
                 return moves.Contains(hwnd) && IsWindowVisible(hwnd) && Bounds(hwnd, document) != children[hwnd].After;
@@ -330,12 +462,12 @@ internal sealed partial class NativeLayout
                 if (!IsWindowVisible(hwnd)) continue;
                 var bounds = Bounds(hwnd, document);
                 if (hwnd == sectionRow && (bounds.Top != 0 || bounds.Left != child.Before.Left ||
-                    bounds.Height != child.Before.Height)) return false;
+                    (!ResponsiveRow && bounds.Height != child.Before.Height))) return false;
                 if (hwnd == bookColumn && (bounds.Left != child.Before.Left || bounds.Width != child.Before.Width))
                     return false;
                 if (!child.Suppress)
                 {
-                    if (bounds.Top != child.Before.Top) return false;
+                    if (!MatchesRowTop(hwnd, bounds.Top)) return false;
                     leading = Math.Min(leading, bounds.Left);
                     nativeLeading = Math.Min(nativeLeading, child.Before.Left);
                 }
@@ -348,12 +480,68 @@ internal sealed partial class NativeLayout
 
         private bool MaintainProjection()
         {
-            return ProjectionTopologyValid() && MaintainClips() && (sidePane == IntPtr.Zero || AlignProjectedSidebar());
+            FollowedRowOffsetY = null;
+            if (ResponsiveRow)
+            {
+                if (!IsOriginalWindow(sectionRow, children[sectionRow])) return false;
+                var row = Bounds(sectionRow, document);
+                if (IsWindowVisible(sectionRow) && (row.Top != Original(sectionRow).Top ||
+                    row.Height < 12 || row.Height > GetDpiForWindow(document))) return false;
+                measuredRowBottom = row.Bottom;
+            }
+            if (hidingPages)
+            {
+                var source = nestedPages ?? this;
+                var pane = source.PageList;
+                if (!source.IsOriginalWindow(pane, source.children[pane]) ||
+                    !source.IsOriginalWindow(source.Workspace, source.children[source.Workspace])) return false;
+                var page = Bounds(pane, source.document);
+                var editor = Bounds(source.Workspace, source.document);
+                // During a page switch Office can withdraw a pane, then publish its
+                // bounds and visibility in separate messages. Keep the verified
+                // document width until both panes have measurable geometry again.
+                PageTransition = !IsWindowVisible(pane) || !IsWindowVisible(source.Workspace) ||
+                    page.Width <= 0 || page.Height <= 0 || editor.Width <= 0 || editor.Height <= 0;
+                if (PageTransition)
+                    return (nestedPages == null || nestedPages.MaintainClips()) && MaintainClips();
+                var nativeEditor = source.Original(source.Workspace);
+                var nativePage = source.Original(pane);
+                if (page.Width != nativePage.Width || !source.MatchesRowTop(source.Workspace, editor.Top) ||
+                    (page.Left < editor.Left) != (nativePage.Left < nativeEditor.Left)) return false;
+                if (nestedPages != null && !nestedPages.MaintainClips()) return false;
+                if (keepNavigation)
+                    return MaintainClips() && AlignKeptNavigation(sectionRow, true) && AlignKeptNavigation(bookColumn, false) &&
+                        (sidePane == IntPtr.Zero || AlignProjectedSidebar());
+            }
+            if (!ProjectionTopologyValid() || !MaintainClips() || (sidePane != IntPtr.Zero && !AlignProjectedSidebar())) return false;
+            if (ResponsiveRow && !keepNavigation && IsWindowVisible(Workspace))
+                FollowedRowOffsetY = Header.Bottom - Bounds(Workspace, document).Top;
+            return true;
+        }
+
+        private bool AlignKeptNavigation(IntPtr hwnd, bool row)
+        {
+            if (hwnd == IntPtr.Zero) return true;
+            var child = children[hwnd];
+            if (!IsOriginalWindow(hwnd, child) || !IsWindowVisible(hwnd)) return false;
+            var bounds = Bounds(hwnd, document);
+            var desired = new Rectangle(child.Before.Left - offset.Value.X, bounds.Top,
+                row ? ClientScreenBounds(document).Width - rightExtension - child.Before.Left + offset.Value.X : bounds.Width, bounds.Height);
+            if (desired.Width < 1) return false;
+            child.After = desired;
+            if (bounds != desired) { Move(hwnd, desired); child.Changed = true; }
+            return true;
         }
 
         internal bool TryRepairProjectedSidebar(IntPtr source)
         {
             return projected && source == sidePane && sidePane != IntPtr.Zero && ProjectionTopologyValid() && AlignProjectedSidebar();
+        }
+
+        internal bool SetProjectionY(int y)
+        {
+            offset = new Point(offset.Value.X, y);
+            return sidePane == IntPtr.Zero || AlignProjectedSidebar();
         }
 
         private bool AlignProjectedSidebar()
@@ -363,7 +551,8 @@ internal sealed partial class NativeLayout
             var current = Bounds(sidePane, document);
             var desired = new Point(-offset.Value.X, -offset.Value.Y);
             if (current.Location == desired) return true;
-            if (current.Location != Point.Empty || current.Width != side.Before.Width) return false;
+            if (current.Width != side.Before.Width ||
+                (current.Location != Point.Empty && !(side.Changed && current.Location == side.After.Location))) return false;
             // The independently pinned notebook pane or app rail still starts
             // at the old document origin. Keep that one control in its lane.
             var position = new Rectangle(desired, new Size(current.Width, current.Bottom - desired.Y));
@@ -426,7 +615,7 @@ internal sealed partial class NativeLayout
                 (Math.Abs(left - horizontalRow.Before.Left) > trim || Math.Abs(right - horizontalRow.Before.Right) > trim))
                 return false;
             if (!Vertical && horizontalRow != null) HeaderBackdropLeft = horizontalRow.Before.Left;
-            if (left < right) Header = Rectangle.FromLTRB(left, Header.Top, right, Header.Bottom);
+            if (left < right && Header.Height > 0) Header = Rectangle.FromLTRB(left, Header.Top, right, Header.Bottom);
             if (!MaintainClips()) return false;
             foreach (var hwnd in moves)
             {
@@ -448,6 +637,7 @@ internal sealed partial class NativeLayout
             {
                 var child = children[hwnd];
                 if (!child.Suppress) continue;
+                if (!IsOriginalWindow(hwnd, child)) return false;
                 NativeTabClip clip;
                 if (clips.TryGetValue(hwnd, out clip) && !clip.Matches(child.Class))
                 {
@@ -464,15 +654,30 @@ internal sealed partial class NativeLayout
         internal bool Apply()
         {
             bool success = false;
-            try { return success = moves.Count > 0 && Maintain(); }
+            try { return success = !hidingPages && moves.Count > 0 && Maintain(); }
             catch (Win32Exception) { return false; }
             finally { if (!success) Restore(); }
         }
 
         internal void Restore(bool hostChanged = false)
         {
+            if (nestedPages != null)
+            {
+                foreach (var entry in nestedPages.clips)
+                    entry.Value.Release(GetParent(entry.Key) == Workspace && entry.Value.Matches(WindowClass(entry.Key)) ? entry.Key : IntPtr.Zero);
+                nestedPages.clips.Clear();
+            }
             if (projected)
             {
+                // The native parent resize restores row and column sizes. Return
+                // compensated origins too, including hosts that retain the old X.
+                if (keepNavigation)
+                    foreach (var pane in new[] { sectionRow, bookColumn })
+                    {
+                        if (pane == IntPtr.Zero || !children[pane].Changed || !IsOriginalWindow(pane, children[pane])) continue;
+                        try { if (Bounds(pane, document) == children[pane].After) Move(pane, children[pane].Before); }
+                        catch (Win32Exception) { /* Office can replace panes independently during teardown. */ }
+                    }
                 if (sidePane != IntPtr.Zero && children[sidePane].Changed && IsOriginalWindow(sidePane, children[sidePane]))
                 {
                     try

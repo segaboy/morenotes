@@ -78,10 +78,13 @@ def make(args, work):
     files = [("ProgramFile", args.source / exe), ("LicenseFile", args.source / "LICENSE.txt")]
     if tabs:
         dll, = args.source.glob("MoreTabs.PageMenu.*.dll")
+        menu_hash = hashlib.sha256(dll.read_bytes()).hexdigest()
         files.append(("PageMenuFile", dll))
         files.extend((key, args.source / filename) for key, filename in [
             ("WebViewCore", "Microsoft.Web.WebView2.Core.dll"), ("WebViewWpf", "Microsoft.Web.WebView2.Wpf.dll"),
             ("WebViewLoader", "WebView2Loader.dll"), ("WebViewLicense", "WebView2-LICENSE.txt")])
+    if args.private_beta_1:
+        files.append(("BetaUninstaller", args.source / "Uninstall MoreTabs Beta.exe"))
     cab = work / "payload.cab"
     # Cabinet member names must exactly match primary keys in the MSI File table.
     ddf = [".OPTION EXPLICIT", ".Set Cabinet=ON", ".Set Compress=ON", ".Set CompressionType=MSZIP",
@@ -100,19 +103,25 @@ def make(args, work):
     product = guid(name + "/" + version)
     component = "ModuleFiles"
     brand = "MoreTabs" if tabs else "MoreNotes Tray"
+    if args.private_beta_1:
+        if not tabs:
+            raise ValueError("Private Beta 1 must use the MoreTabs upgrade family")
+        brand = "MoreTabs - Private Beta 1"
     regkey = "Software\\MoreNotes\\Modules\\" + name
     try:
         add("Property", "Property:s72 Value:l0", "Property", [
             ("ProductName", brand), ("Manufacturer", "MoreNotes"), ("ProductLanguage", "1033"),
             ("ProductVersion", version), ("ProductCode", product), ("UpgradeCode", upgrade),
             ("ARPNOMODIFY", "1"), ("ARPPRODUCTICON", "MoreNotes.ico"),
-        ("MSIRESTARTMANAGERCONTROL", "Disable"), ("REBOOT", "ReallySuppress"),
-            ("SecureCustomProperties", "OLDER;NEWER;MORENOTES_ALLOW_DOWNGRADE;MORENOTES_NOSTART")])
+            ("MSIRESTARTMANAGERCONTROL", "Disable"), ("REBOOT", "ReallySuppress"),
+            ("SecureCustomProperties", "OLDER;NEWER;MORENOTES_ALLOW_DOWNGRADE;MORENOTES_NOSTART")] +
+            ([("MsiLogging", "voicewarmup")] if args.private_beta_1 else []))
         add("Directory", "Directory:s72 Directory_Parent:S72 DefaultDir:l255", "Directory", [
             ("TARGETDIR", "", "SourceDir"), ("LocalAppDataFolder", "TARGETDIR", "."),
             ("Programs", "LocalAppDataFolder", "Programs"), ("Suite", "Programs", "MoreNotes"),
             ("INSTALLDIR", "Suite", "MoreTabs" if tabs else "Tray"),
-            ("ProgramMenuFolder", "TARGETDIR", "."), ("MenuFolder", "ProgramMenuFolder", "MoreNotes")])
+            ("ProgramMenuFolder", "TARGETDIR", "."), ("MenuFolder", "ProgramMenuFolder", "MoreNotes")] +
+            ([("PageMenuRoot", "Suite", "PageMenu"), ("PageMenuCache", "PageMenuRoot", "MENUHASH|" + menu_hash)] if tabs else []))
         add("Component", "Component:s72 ComponentId:S38 Directory_:s72 Attributes:i2 Condition:S255 KeyPath:S72", "Component",
             [(component, guid(name + "/files"), "INSTALLDIR", 260, "", "VersionKey")])
         add("Feature", "Feature:s38 Feature_Parent:S38 Title:L64 Description:L255 Display:I2 Level:i2 Directory_:S72 Attributes:i2",
@@ -121,7 +130,10 @@ def make(args, work):
         add("Shortcut", "Shortcut:s72 Directory_:s72 Name:l128 Component_:s72 Target:s72 Arguments:S255 "
             "Description:L255 Hotkey:I2 Icon_:S72 IconIndex:I2 ShowCmd:I2 WkDir:S72", "Shortcut",
             [("Launcher", "MenuFolder", "MoreTabs" if tabs else "MNOTRAY|MoreNotes Tray", component, "[#ProgramFile]",
-              "--installed" if tabs else "", brand, "", "MoreNotes.ico", 0, 1, "INSTALLDIR")])
+              "--installed" if tabs else "", brand, "", "MoreNotes.ico", 0, 1, "INSTALLDIR")] +
+            ([("UninstallBeta", "MenuFolder", "UNINBETA|Uninstall MoreTabs Beta", component, "[#BetaUninstaller]",
+               "", "Remove MoreTabs Private Beta from this account", "", "MoreNotes.ico", 0, 1, "INSTALLDIR")]
+             if args.private_beta_1 else []))
         add("RemoveFile", "FileKey:s72 Component_:s72 FileName:L255 DirProperty:s72 InstallMode:i2", "FileKey",
             [("CleanMenu", component, "", "MenuFolder", 2)])
         add("File", "File:s72 Component_:s72 FileName:l255 FileSize:i4 Version:S72 Language:S20 Attributes:I2 Sequence:i4",
@@ -141,8 +153,17 @@ def make(args, work):
             office = "Software\\Microsoft\\Office\\OneNote\\AddIns\\" + prog
             server = cls + "\\InprocServer32"
             assembly = dll.stem + ", Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
-            menu_hash = hashlib.sha256(dll.read_bytes()).hexdigest()
-            menu_copy = "[Suite]PageMenu\\" + menu_hash + "\\" + dll.name
+            menu_copy = "[PageMenuCache]" + dll.name
+            # Office can keep an identical build mapped across upgrades. Leave it in
+            # place and let the native copy action stage missing and changed builds.
+            add("Signature", "Signature:s72 FileName:s255 MinVersion:S20 MaxVersion:S20 MinSize:I4 MaxSize:I4 "
+                "MinDate:I4 MaxDate:I4 Languages:S255", "Signature",
+                [("CachedMenuFile", dll.name, "", "", dll.stat().st_size, dll.stat().st_size, "", "", "")])
+            add("DrLocator", "Signature_:s72 Parent:S72 Path:S255 Depth:I2", "Signature_ Parent Path",
+                [("CachedMenuFile", "", "[PageMenuCache]", 0)])
+            add("AppSearch", "Property:s72 Signature_:s72", "Property Signature_", [("CACHEDMENU", "CachedMenuFile")])
+            add("DuplicateFile", "FileKey:s72 Component_:s72 File_:s72 DestName:L255 DestFolder:S72", "FileKey",
+                [("CacheMenu", component, "PageMenuFile", "", "PageMenuCache")])
             rows += [("Surrogate", "Software\\Classes\\AppID\\" + clsid, "DllSurrogate", ""),
                      ("MenuClass", cls, "", "NativePageMenu"), ("AppID", cls, "AppID", clsid),
                      ("ProgID", cls + "\\ProgID", "", prog), ("Server", server, "", "mscoree.dll"),
@@ -165,8 +186,7 @@ def make(args, work):
         actions = [("StopModule", 2, "Lifecycle", name),
                    ("StartModule", 210, "ProgramFile", "--installed" if tabs else "")]
         if tabs:
-            actions += [("PrepareMenu", 1026, "Lifecycle", f'prepare-menu "[#PageMenuFile]" "{menu_copy}"'),
-                        ("PruneMenus", 66, "Lifecycle", f'prune-menus "{menu_copy}"'),
+            actions += [("PruneMenus", 66, "Lifecycle", f'prune-menus "{menu_copy}"'),
                         ("RemoveMenus", 66, "Lifecycle", f'remove-menus "{menu_copy}"')]
         add("CustomAction", "Action:s72 Type:i2 Source:S72 Target:S255", "Action", actions)
         steps = [(n, "", i) for i, n in [
@@ -179,8 +199,11 @@ def make(args, work):
         steps += [("StopModule", "(Installed OR OLDER OR NEWER) AND NOT UPGRADINGPRODUCTCODE", 1350),
                   ("StartModule", 'NOT (REMOVE ~= "ALL") AND NOT MORENOTES_NOSTART', 6700)]
         if tabs:
-            steps += [("PrepareMenu", 'NOT (REMOVE ~= "ALL")', 4400),
-                      ("PruneMenus", 'NOT (REMOVE ~= "ALL")', 6650),
+            # Search after costing so PageMenuCache resolves to this user's install path.
+            # Retire unlocked copies via RemoveMenus; RemoveDuplicateFiles could target a loaded DLL.
+            steps += [("AppSearch", 'NOT (REMOVE ~= "ALL")', 1050),
+                      ("DuplicateFiles", 'NOT (REMOVE ~= "ALL") AND NOT CACHEDMENU', 4400),
+                      ("PruneMenus", '(Installed OR OLDER OR NEWER) AND NOT (REMOVE ~= "ALL")', 6650),
                       ("RemoveMenus", 'REMOVE ~= "ALL" AND NOT UPGRADINGPRODUCTCODE', 6651)]
         add("InstallExecuteSequence", "Action:s72 Condition:S255 Sequence:I2", "Action", steps)
         sequence_schema = "Action:s72 Condition:S255 Sequence:I2"
@@ -216,6 +239,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("module", choices=["MoreTabs", "MoreNotes.Tray"])
     p.add_argument("version")
+    p.add_argument("--private-beta-1", action="store_true", help="label the standalone MoreTabs private beta installer")
     for field in ["source", "output", "lifecycle", "icon"]:
         p.add_argument(field, type=Path)
     a = p.parse_args()

@@ -182,7 +182,7 @@ internal sealed class GroupCollapseButton : ToolStripButton
     }
 }
 
-internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, GroupList, Floatie, Bookmarks, Dock, Killswitch,
+internal enum ToolIcon { Settings, Back, Forward, Home, NewNote, GroupList, Floatie, Bookmarks, Dock, Killswitch, SyncNotebook,
 #if MORETABS_DEVELOPMENT
     ExitPrototype
 #endif
@@ -429,6 +429,37 @@ internal sealed class NotebookCaptionButton : CheckBox
     }
 }
 
+internal class CaptionActionButton : Button
+{
+    protected CaptionActionButton()
+    {
+        FlatStyle = FlatStyle.Flat;
+        FlatAppearance.BorderSize = 0;
+        UseVisualStyleBackColor = false;
+        SetStyle(ControlStyles.Opaque | ControlStyles.Selectable, false);
+        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        BackColor = Color.Transparent;
+        TabStop = false;
+    }
+}
+
+internal sealed class GroupNotebookButton : CaptionActionButton
+{
+    internal BookmarkNotebook Book;
+    internal Color Face, Ink;
+    internal GroupNotebookButton()
+    {
+        Cursor = Cursors.Hand;
+        AccessibleRole = AccessibleRole.ButtonDropDown;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var label = (NotebookTabLabel)Parent;
+        if (label.Palette != null)
+            label.Palette.PaintPickerButton(e.Graphics, ClientRectangle, HostChrome.Px(13, label.Dpi), Face, Ink, Enabled);
+    }
+}
+
 internal sealed class NotebookTabLabel : Label
 {
     internal BookmarkNotebook Notebook;
@@ -439,6 +470,7 @@ internal sealed class NotebookTabLabel : Label
     internal GroupListButton ListButton;
     internal GroupCollapseButton CollapseButton;
     internal bool DropReady;
+    internal int OrderIndex;
     internal GroupDropFrame DropFrame;
     internal string Representative;
     internal readonly bool Pinned;
@@ -462,6 +494,8 @@ internal sealed class NotebookTabLabel : Label
     }
     internal TabRenderer Palette;
     internal event Action<string> DetachRequested;
+    internal event Action<GroupNotebookButton> BrowseRequested;
+    private readonly List<GroupNotebookButton> browseButtons = new List<GroupNotebookButton>();
     internal event Action<BookmarkNotebook> DetachHoverChanged;
     private string pressedBook, hoverBook;
     private bool justDetached;
@@ -583,51 +617,86 @@ internal sealed class NotebookTabLabel : Label
     internal int MinimumTabSpan(uint dpi, BookmarkNotebook member = null)
     {
         int radius = TabRenderer.CornerRadius(dpi);
+        int browseWidth = Notebook == null ? 0 : HostChrome.Px(18, dpi);
         if (member != null)
-            return 2 * radius + HostChrome.Px(18, dpi) + TextRenderer.MeasureText(member.Name, Font, Size.Empty, Flags).Width;
+            return 2 * radius + browseWidth + HostChrome.Px(18, dpi) + TextRenderer.MeasureText(member.Name, Font, Size.Empty, Flags).Width;
         if (!CanSeparateNotebook)
-            return 2 * radius + TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width;
+            return 2 * radius + browseWidth + TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width;
         int segment = 0;
         for (int i = 0; i < Books.Length; i++)
         {
             int gaps = (i > 0 ? radius / 2 : 0) + (i < Books.Length - 1 ? radius / 2 : 0);
             int name = TextRenderer.MeasureText(Books[i].Name, Font, Size.Empty, Flags).Width;
-            segment = Math.Max(segment, name + HostChrome.Px(18, dpi) + gaps);
+            segment = Math.Max(segment, browseWidth + name + HostChrome.Px(18, dpi) + gaps);
         }
         return 2 * radius + Books.Length * segment;
     }
-    private void MemberCaption(int index, out Rectangle name, out Rectangle button)
+    internal void MemberCaption(int index, out Rectangle browse, out Rectangle name, out Rectangle detach)
     {
-        name = button = Rectangle.Empty;
-        if (!CanSeparateNotebook || index < 0 || index >= Books.Length) return;
+        browse = name = detach = Rectangle.Empty;
+        if (Notebook == null || index < 0 || index >= Books.Length || Height <= 0) return;
+        int start = Boundary(index), end = Boundary(index + 1);
+        if (end <= start) return;
         bool expanded = memberBands != null && memberBands.Length == Books.Length;
-        int left = expanded ? memberBands[index].TabLeft + cornerRadius : index == 0 ? Padding.Left : Boundary(index);
-        // The first visible member owns the collapse arrow. Match the collapsed
-        // caption's inset from that item, even if earlier members are in overflow.
-        if (expanded && TextAlign == ContentAlignment.MiddleLeft && Boundary(index) == 0)
-            left = Padding.Left;
+        int left = start == 0 ? Padding.Left - cornerRadius : expanded ? memberBands[index].TabLeft : start;
+        left = Math.Max(start, left) + HostChrome.Px(1, Dpi);
         int right = expanded ? memberBands[index].TabRight - cornerRadius :
-            index == Books.Length - 1 ? Width - Padding.Right : Boundary(index + 1);
-        int width = right - left;
-        if (width <= 0 || Height <= 0) return;
-
-        // Leave a gap at the color seam when there is room. The action gets priority over a clipped name.
-        int buttonWidth = Math.Min(width, HostChrome.Px(18, Dpi));
-        int inset = Math.Min(cornerRadius / 2, (width - buttonWidth) / 2);
-        if (!expanded && index > 0) left += inset;
-        if (!expanded && index < Books.Length - 1) right -= inset;
-        int textWidth = Math.Min(right - left - buttonWidth,
+            index == Books.Length - 1 ? Width - Padding.Right : end - cornerRadius / 2;
+        if (right <= left) return;
+        int actionWidth = HostChrome.Px(18, Dpi);
+        int lineHeight = Math.Max(0, Height - Padding.Vertical);
+        browse = new Rectangle(left, 0, Math.Min(actionWidth, right - left), lineHeight);
+        int detachWidth = CanSeparateNotebook ? Math.Min(actionWidth, right - browse.Right) : 0;
+        int titleEnd = right - detachWidth;
+        int textWidth = Math.Min(titleEnd - browse.Right,
             TextRenderer.MeasureText(Books[index].Name, Font, Size.Empty, Flags).Width);
-        int block = textWidth + buttonWidth;
-        if (TextAlign == ContentAlignment.MiddleCenter) left += (right - left - block) / 2;
-        if (TextAlign == ContentAlignment.MiddleRight) left = right - block;
-        name = new Rectangle(left, 0, textWidth, Math.Max(0, Height - Padding.Vertical));
-        button = new Rectangle(name.Right, 0, buttonWidth, Height);
+        int x = browse.Right;
+        if (TextAlign == ContentAlignment.MiddleRight) x = titleEnd - textWidth;
+        if (TextAlign == ContentAlignment.MiddleCenter)
+        {
+            int midpoint = (start + end) / 2;
+            textWidth = Math.Min(textWidth, 2 * Math.Max(0, Math.Min(midpoint - x, titleEnd - midpoint)));
+            x = textWidth > 0 ? (start + end - textWidth) / 2 : x;
+        }
+        name = new Rectangle(x, 0, textWidth, lineHeight);
+        if (detachWidth > 0) detach = new Rectangle(name.Right, 0, detachWidth, lineHeight);
+    }
+    internal void AlignBrowseButtons(ToolTip tip, bool enabled)
+    {
+        int count = Notebook == null ? 0 : Books.Length;
+        while (browseButtons.Count > count)
+        {
+            int last = browseButtons.Count - 1;
+            browseButtons[last].Dispose();
+            browseButtons.RemoveAt(last);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (i == browseButtons.Count)
+            {
+                var button = new GroupNotebookButton();
+                button.Click += delegate { if (BrowseRequested != null) BrowseRequested(button); };
+                Controls.Add(button);
+                browseButtons.Add(button);
+            }
+            var item = browseButtons[i];
+            item.Book = Books[i];
+            string action = "Browse " + item.Book.Name + " notebook";
+            if (item.AccessibleName != action) { item.AccessibleName = action; tip.SetToolTip(item, action); }
+            Rectangle browse, name, detach;
+            MemberCaption(i, out browse, out name, out detach);
+            item.Bounds = browse;
+            item.Visible = !browse.IsEmpty;
+            item.Enabled = enabled;
+            item.Face = BandColors == null ? GroupFill.IsEmpty ? BackColor : GroupFill : BandColors[i];
+            item.Ink = BandInks == null ? ForeColor : BandInks[i];
+            item.Invalidate();
+        }
     }
     internal Rectangle DetachBounds(int memberIndex)
     {
-        Rectangle name, button;
-        MemberCaption(memberIndex, out name, out button);
+        Rectangle browse, name, button;
+        MemberCaption(memberIndex, out browse, out name, out button);
         return button;
     }
     private BookmarkNotebook BookAt(Point point)
@@ -774,18 +843,18 @@ internal sealed class NotebookTabLabel : Label
             horizontal = TextFormatFlags.HorizontalCenter;
         if (TextAlign == ContentAlignment.MiddleRight) horizontal = TextFormatFlags.Right;
         var flags = Flags | horizontal | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
-        if (!CanSeparateNotebook)
+        if (Notebook == null)
         {
             if (FloatieInset == 0 || title.Width >= TextRenderer.MeasureText(Text, Font, Size.Empty, Flags).Width)
                 TextRenderer.DrawText(e.Graphics, Text, Font, title, ForeColor, flags);
         }
         else for (int i = 0; i < Books.Length; i++)
         {
-            Rectangle name, button;
-            MemberCaption(i, out name, out button);
+            Rectangle browse, name, button;
+            MemberCaption(i, out browse, out name, out button);
             Color ink = BandInks == null ? ForeColor : BandInks[i];
             if (name.Width > 0) TextRenderer.DrawText(e.Graphics, Books[i].Name, Font, name, ink,
-                Flags | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                flags);
             if (Palette != null && button.Width > 0)
             {
                 Color face = BandColors == null ? Palette.Surface : BandColors[i];
@@ -845,6 +914,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     }
     // Tools, shelf icons and group commands share the detach glyph's drawing grid.
     internal static int GlyphSize(uint dpi) { return HostChrome.Px(13, dpi); }
+    internal int MenuEmblemSize { get { return Artwork.Icon == MenuLogo.NotebookIcon ? GlyphSize(Dpi) : HostChrome.Px(16, Dpi); } }
     internal static int DisclosureWidth(uint dpi) { return HostChrome.Px(20, dpi); }
     internal static int CornerRadius(uint dpi) { return HostChrome.Px(8, dpi); }
     internal static GraphicsPath TabOutline(int width, int height, int radius, bool bottomDock, bool roundLeft = true, bool roundRight = true)
@@ -877,7 +947,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         MutedInk = highContrast ? Ink : Blend(Ink, Surface, 13);
         Tab = highContrast ? Surface : Blend(Surface, toward, 9);
         Active = highContrast ? SystemColors.Highlight : Blend(Surface, toward, 22);
-        int gray = (299 * Active.R + 587 * Active.G + 114 * Active.B) / 1000;
+        var neutralBand = dark ? Active : Tab;
+        int gray = (299 * neutralBand.R + 587 * neutralBand.G + 114 * neutralBand.B) / 1000;
         ToolsBand = highContrast ? SystemColors.Control : Color.FromArgb(gray, gray, gray);
         PinnedBand = highContrast ? Color.Empty : dark ? Color.FromArgb(128, 89, 28) : Color.FromArgb(232, 197, 120);
         Color accent = dark ? Color.FromArgb(207, 169, 255) : Color.FromArgb(99, 48, 160);
@@ -970,6 +1041,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         var button = item as ToolStripButton;
         if (item.Pressed || (button != null && button.Checked)) return Active;
         if (item.Selected) return Hover;
+        var strip = item.GetCurrentParent() as PageStrip;
+        if (strip != null && strip.IsToolsTabItem(item)) return RestingPageFill;
         return item is StripMenuButton || item is ToolButton ? Tab : Surface;
     }
     internal Color PageFill(Color section, string name, bool current, bool selected, bool pressed)
@@ -1043,7 +1116,9 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Surface); }
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
     {
-        if (e.ToolStrip is ToolStripDropDown && !(e.ToolStrip is HierarchyPickerMenu))
+        var pages = e.ToolStrip as PageActionMenu;
+        if (e.ToolStrip is ToolStripDropDown && !(e.ToolStrip is HierarchyPickerMenu) && !(e.ToolStrip is SettingsMenu) &&
+            !(pages != null && pages.IsBookmarksMenu))
             ControlPaint.DrawBorder(e.Graphics, e.ToolStrip.ClientRectangle, contrast ? Ink : Hover, ButtonBorderStyle.Solid);
     }
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
@@ -1150,6 +1225,25 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
     {
         PaintPageAction(g, box, ink, face, TabAction.Bookmark, active, hovered);
     }
+    // The picker tools, section cells and tabs can have different brightnesses
+    // in the same window. Use the fourth accent pair for bookmarks, choosing
+    // the variant for the actual face and retaining its hue on similar colors.
+    private Color BookmarkInk(Color face)
+    {
+        if (!UsesCustomColors) return Artwork.WordmarkInk(face);
+        double background = Luminance(face);
+        bool onDark = background <= .179;
+        Color accent = Artwork.Accent(3, onDark);
+        Color limit = onDark ? Color.White : Color.Black;
+        background += .05;
+        for (int shift = 0; shift < 100; shift += 10)
+        {
+            Color mark = Blend(accent, limit, shift);
+            double foreground = Luminance(mark) + .05;
+            if (onDark ? foreground >= 3.5 * background : background >= 3.5 * foreground) return mark;
+        }
+        return limit;
+    }
     private void PaintPageAction(Graphics g, Rectangle box, Color ink, Color face, TabAction action, bool active, bool hovered)
     {
         float diameter = Math.Min(HostChrome.Px(13, Dpi), Math.Min(box.Width, box.Height) - 2);
@@ -1162,7 +1256,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             if (hovered)
             {
                 float extent = Math.Min(HostChrome.Px(16, Dpi), Math.Min(box.Width, box.Height));
-                using (var fill = new SolidBrush(contrast ? SystemColors.Highlight : Blend(face, ink, 18)))
+                face = contrast ? SystemColors.Highlight : Blend(face, ink, 18);
+                using (var fill = new SolidBrush(face))
                     g.FillEllipse(fill, -extent / 2, -extent / 2, extent, extent);
                 if (contrast) ink = SystemColors.HighlightText;
             }
@@ -1173,13 +1268,16 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 var points = StarPoints(0, 0, 5.25f);
                 if (active)
-                    using (var fill = new SolidBrush(contrast ? ink : Color.Gold)) g.FillPolygon(fill, points);
+                {
+                    if (!contrast) ink = BookmarkInk(face);
+                    using (var fill = new SolidBrush(ink)) g.FillPolygon(fill, points);
+                }
                 using (var pen = new Pen(ink, 1.2f) { LineJoin = LineJoin.Round }) g.DrawPolygon(pen, points);
             }
         }
         finally { g.Restore(saved); }
     }
-    internal void PaintCloseGlyph(Graphics g, Rectangle box, Color ink, Color background, bool hovered)
+    internal void PaintCloseGlyph(Graphics g, Rectangle box, Color ink, Color background, bool hovered, bool removeBookmark = false)
     {
         float cx = box.Left + (box.Width - 1) / 2f, cy = box.Top + (box.Height - 1) / 2f;
         var saved = g.Save();
@@ -1189,10 +1287,12 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             if (hovered)
             {
                 int radius = HostChrome.Px(8, Dpi);
-                using (var fill = new SolidBrush(contrast ? SystemColors.Highlight : Blend(background, ink, 18)))
+                background = contrast ? SystemColors.Highlight : Blend(background, ink, 18);
+                using (var fill = new SolidBrush(background))
                     g.FillEllipse(fill, cx - radius, cy - radius, 2 * radius, 2 * radius);
                 if (contrast) ink = SystemColors.HighlightText;
             }
+            if (removeBookmark && !contrast) ink = BookmarkInk(background);
             float arm = 3.25f * Dpi / 96f;
             using (var pen = new Pen(ink, 1.4f * Dpi / 96f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             {
@@ -1214,7 +1314,7 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         try
         {
             var strip = e.Item.Owner as PageStrip;
-            bool sharedTools = page == null && strip != null && !(e.Item is GroupListButton) && e.Item != strip.MoreTabs;
+            bool sharedTools = page == null && strip != null && strip.IsToolsTabItem(e.Item);
             if (sharedTools)
             {
                 // The tools share an outline while retaining individual hit targets.
@@ -1369,8 +1469,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
         }
         if (!(e.Item is BookmarkButton)) { DrawToolIcon(e, ToolIcon.Settings); return; }
         var content = PageContent(e.Item, new Rectangle(Point.Empty, e.Item.Size));
-        int size = Math.Min(GlyphSize(Dpi), Math.Min(e.Item.Width - e.Item.Padding.Left, content.Height));
-        Artwork.DrawIcon(e.Graphics, new Rectangle(e.Item.Padding.Left, content.Top + (content.Height - size) / 2, size, size));
+        int size = Math.Min(MenuEmblemSize, Math.Min(content.Width, content.Height));
+        Artwork.DrawIcon(e.Graphics, new Rectangle(content.Left + (content.Width - size) / 2, content.Top + (content.Height - size) / 2, size, size));
         DrawFocus(e, TextColor(e.Item));
     }
 
@@ -1522,7 +1622,8 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
 
     internal void PaintToolIcon(Graphics g, Rectangle bounds, ToolIcon icon, Color ink, bool compact = false, bool bottom = false)
     {
-        int size = Math.Min(compact ? GlyphSize(Dpi) : HostChrome.Px(16, Dpi), Math.Min(bounds.Width, bounds.Height));
+        int nominal = compact && icon == ToolIcon.Bookmarks ? MenuEmblemSize : compact ? GlyphSize(Dpi) : HostChrome.Px(16, Dpi);
+        int size = Math.Min(nominal, Math.Min(bounds.Width, bounds.Height));
         if (size < 1) return;
         if (icon == ToolIcon.Bookmarks)
         {
@@ -1541,6 +1642,12 @@ internal sealed class TabRenderer : ToolStripProfessionalRenderer
             {
                 switch (icon)
                 {
+                    case ToolIcon.SyncNotebook:
+                        g.DrawArc(pen, size * .16f, size * .16f, size * .68f, size * .68f, 198, 137);
+                        g.DrawLines(pen, new[] { grid.At(13, 2), grid.At(13, 6), grid.At(9, 6) });
+                        g.DrawArc(pen, size * .16f, size * .16f, size * .68f, size * .68f, 18, 137);
+                        g.DrawLines(pen, new[] { grid.At(3, 14), grid.At(3, 10), grid.At(7, 10) });
+                        break;
                     case ToolIcon.Killswitch:
                         g.DrawArc(pen, grid.At(2, 2).X, grid.At(2, 2).Y, grid.At(12, 0).X - grid.At(0, 0).X, grid.At(0, 12).Y - grid.At(0, 0).Y, -55, 290);
                         g.DrawLine(pen, grid.At(8, 1), grid.At(8, 8));

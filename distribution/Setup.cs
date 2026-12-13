@@ -12,6 +12,7 @@ using System.Xml.Linq;
 internal sealed class Setup : Form
 {
     private readonly bool update;
+    private readonly bool privateBeta;
     private readonly XElement build = XElement.Parse(Release.Resource("build.xml"));
     private readonly TextBox feed = new TextBox { Dock = DockStyle.Fill };
     private readonly ComboBox channel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
@@ -20,12 +21,14 @@ internal sealed class Setup : Form
     private bool working;
     private bool waitingForMenu;
     private bool needsRestart;
-    private readonly string logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MoreNotes", "Installer", "Logs");
+    private static readonly string LocalLogs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MoreNotes", "Installer", "Logs");
+    private string logs = LocalLogs;
 
     internal Setup(bool isUpdate)
     {
-        update = isUpdate;
-        Text = isUpdate ? "MoreNotes Update" : "MoreNotes Setup";
+        privateBeta = (bool?)build.Attribute("privateBeta") == true;
+        update = isUpdate && !privateBeta;
+        Text = privateBeta ? "MoreTabs Private Beta 1 Setup" : update ? "MoreNotes Update" : "MoreNotes Setup";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = SystemFonts.MessageBoxFont;
@@ -36,26 +39,29 @@ internal sealed class Setup : Form
         MaximizeBox = MinimizeBox = false;
         var grid = new TableLayoutPanel { ColumnCount = 1, Padding = new Padding(18), AutoSize = true, Dock = DockStyle.Fill };
         Controls.Add(grid);
-        Add(grid, new Label { Text = "MoreNotes for OneNote", AutoSize = true, Font = new Font(Font.FontFamily, 16) });
+        Add(grid, new Label { Text = privateBeta ? "MoreTabs Private Beta 1" : "MoreNotes for OneNote", AutoSize = true, Font = new Font(Font.FontFamily, 16) });
         Add(grid, new Label { Text = "MoreTabs " + Target("MoreTabs") + "     •     MoreNotes Tray " + Target("MoreNotes.Tray"), AutoSize = true });
-        Add(grid, new Label { Text = "Update share", AutoSize = true, Margin = new Padding(3, 14, 3, 2) });
-        feed.Width = 480;
-        feed.Text = Release.Setting("Feed", (string)build.Attribute("feed"));
-        Add(grid, feed);
-        Add(grid, new Label { Text = "Release channel", AutoSize = true });
-        channel.Items.AddRange(new object[] { "Stable", "Dev" });
-        string origin = new DirectoryInfo(Path.GetDirectoryName(Application.ExecutablePath)).Name;
-        string defaultChannel = origin == "Dev" || origin == "Stable" ? origin : (string)build.Attribute("channel");
-        channel.SelectedItem = Release.Setting("Channel", defaultChannel);
-        if (channel.SelectedIndex < 0) channel.SelectedIndex = 0;
-        Add(grid, channel);
-        if (update) { feed.ReadOnly = true; channel.Enabled = false; }
-        status.Text = isUpdate ? "Updating installed modules for this Windows account." : "Installs for this Windows account. Requires 64-bit desktop OneNote for MoreTabs.";
+        if (!privateBeta)
+        {
+            Add(grid, new Label { Text = "Update share", AutoSize = true, Margin = new Padding(3, 14, 3, 2) });
+            feed.Width = 480;
+            feed.Text = Release.Setting("Feed", (string)build.Attribute("feed"));
+            Add(grid, feed);
+            Add(grid, new Label { Text = "Release channel", AutoSize = true });
+            channel.Items.AddRange(new object[] { "Stable", "Dev" });
+            string origin = new DirectoryInfo(Path.GetDirectoryName(Application.ExecutablePath)).Name;
+            string defaultChannel = origin == "Dev" || origin == "Stable" ? origin : (string)build.Attribute("channel");
+            channel.SelectedItem = Release.Setting("Channel", defaultChannel);
+            if (channel.SelectedIndex < 0) channel.SelectedIndex = 0;
+            Add(grid, channel);
+            if (update) { feed.ReadOnly = true; channel.Enabled = false; }
+        }
+        status.Text = update ? "Updating installed modules for this Windows account." : "Installs for this Windows account. Requires 64-bit desktop OneNote for MoreTabs.";
         Add(grid, status);
         Add(grid, install);
         AcceptButton = install;
         install.Click += async delegate { if (completed) Close(); else await Install(); };
-        if (isUpdate) Shown += async delegate { await Install(); };
+        if (update) Shown += async delegate { await Install(); };
         FormClosing += delegate(object sender, FormClosingEventArgs e) { if (working && !waitingForMenu) e.Cancel = true; };
     }
 
@@ -73,7 +79,7 @@ internal sealed class Setup : Form
     {
         if (working || completed) return;
         string root = feed.Text.Trim();
-        if (String.IsNullOrEmpty(root) || !Path.IsPathRooted(root) || (!root.StartsWith(@"\\") && !System.Text.RegularExpressions.Regex.IsMatch(root, @"^[A-Za-z]:[\\/]")))
+        if (!privateBeta && (String.IsNullOrEmpty(root) || !Path.IsPathRooted(root) || (!root.StartsWith(@"\\") && !System.Text.RegularExpressions.Regex.IsMatch(root, @"^[A-Za-z]:[\\/]"))))
         { MessageBox.Show(this, "Enter a full update folder or UNC share path.", Text); return; }
         var changes = new List<string>();
         var downgrades = new List<string>();
@@ -90,8 +96,14 @@ internal sealed class Setup : Form
         working = true;
         feed.Enabled = channel.Enabled = install.Enabled = false;
         var resume = new List<string>();
+        bool reportStarted = false;
         try
         {
+            if (privateBeta)
+            {
+                logs = BeginBetaReport();
+                reportStarted = true;
+            }
             if (changes.Contains("MoreTabs"))
             {
                 var launcher = Release.InstalledLauncher("MoreTabs");
@@ -110,8 +122,19 @@ internal sealed class Setup : Form
                 status.Text = "Installing " + id + " " + Target(id) + "…";
                 await Task.Run(() => InstallModule(id, downgrades.Count > 0));
             }
-            if (!update) { Release.Save("Feed", root); Release.Save("Channel", (string)channel.SelectedItem); }
-            status.Text = needsRestart ? "Installed. Restart Windows when convenient to finish replacing files." : "MoreNotes is ready. Click its notification-area icon to check for updates.";
+            if (privateBeta && !needsRestart)
+            {
+                status.Text = "Starting MoreTabs and MoreNotes Tray…";
+                foreach (string id in Release.Modules)
+                {
+                    resume.Remove(id);
+                    await Task.Run(() => ModuleControl.Apply(id, ModuleCommand.Start, Release.InstalledLauncher(id)));
+                }
+            }
+            if (!update && !privateBeta) { Release.Save("Feed", root); Release.Save("Channel", (string)channel.SelectedItem); }
+            status.Text = needsRestart ? "Installed. Restart Windows when convenient to finish replacing files." :
+                privateBeta ? "MoreTabs is ready. Find MoreNotes in the system tray. To remove the beta, open Uninstall MoreTabs Beta from Start." :
+                "MoreNotes is ready. Click its notification-area icon to check for updates.";
             install.Text = "Close";
             install.Enabled = true;
             completed = true;
@@ -123,16 +146,63 @@ internal sealed class Setup : Form
             install.Enabled = true;
             install.Text = "Retry";
         }
-        finally
+        waitingForMenu = false;
+        foreach (string id in resume)
         {
-            working = false;
-            waitingForMenu = false;
-            foreach (string id in resume)
+            try { Release.StartInstalled(id); }
+            catch (System.ComponentModel.Win32Exception e) { status.Text += "\n" + id + ": " + e.Message; }
+        }
+        if (reportStarted)
+        {
+            string result = status.Text;
+            install.Enabled = false;
+            status.Text = "Saving setup diagnostics…";
+            try { await Task.Run(() => FinishBetaReport(logs, result)); }
+            catch (Exception e) { result += "\nCould not finish collecting diagnostics: " + e.Message; }
+            status.Text = result;
+            if (!completed) status.Text += "\nDiagnostics: " + logs;
+            install.Enabled = true;
+        }
+        working = false;
+    }
+
+    private static string BeginBetaReport()
+    {
+        string run = "Run-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+        string portable = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "MoreTabs-Diagnostics");
+        foreach (string parent in new[] { portable, LocalLogs })
+        {
+            string path = Path.Combine(parent, run);
+            try
             {
-                try { Release.StartInstalled(id); }
-                catch (System.ComponentModel.Win32Exception e) { status.Text += "\n" + id + ": " + e.Message; }
+                Directory.CreateDirectory(path);
+                File.WriteAllText(Path.Combine(path, "summary.txt"), "MoreTabs Private Beta 1 setup\r\nStarted: " + DateTime.Now.ToString("s") + "\r\n");
+                return path;
+            }
+            catch (UnauthorizedAccessException) { if (parent == LocalLogs) throw; }
+            catch (IOException) { if (parent == LocalLogs) throw; }
+        }
+        throw new IOException("Could not create the installer log folder.");
+    }
+
+    private static void FinishBetaReport(string report, string result)
+    {
+        File.AppendAllText(Path.Combine(report, "summary.txt"), result + "\r\n");
+        string work = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "MoreNotes-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("diagnostics.cmd"))
+            using (var output = File.Create(Path.Combine(work, "Collect.cmd"))) input.CopyTo(output);
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c Collect.cmd /embedded")
+                { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = work };
+            start.EnvironmentVariables["MORETABS_SETUP_REPORT"] = report;
+            using (var process = Process.Start(start))
+            {
+                process.WaitForExit();
+                if (process.ExitCode != 0) throw new IOException("Windows could not collect the additional event logs.");
             }
         }
+        finally { Directory.Delete(work, true); }
     }
 
     private bool completed;

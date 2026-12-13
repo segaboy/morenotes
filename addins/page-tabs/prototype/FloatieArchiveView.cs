@@ -46,7 +46,14 @@ internal sealed class FloatieArchiveView : Grid, IDisposable
         try
         {
             if (closed) return;
-            var archive = captureCanvas == null ? null : captureCanvas();
+            // The triangle preview used OneNote's displayed pixels when available
+            // and its continuous web export otherwise. Never print the page here.
+            FloatieWebArchive archive = null;
+            if (captureCanvas != null)
+            {
+                try { archive = captureCanvas(); }
+                catch (System.Runtime.InteropServices.COMException) { } // OneNote can change pages during capture.
+            }
             if (closed) return;
             if (archive == null) archive = ReadExport();
             if (closed) return;
@@ -79,7 +86,7 @@ internal sealed class FloatieArchiveView : Grid, IDisposable
                 if (e.Request.Method == "GET" && archive.Parts.TryGetValue(e.Request.Uri, out part))
                     e.Response = environment.CreateWebResourceResponse(new MemoryStream(part.Bytes, false), 200, "OK",
                         "Content-Type: " + part.Type + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n" +
-                        "Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+                        "Content-Security-Policy: default-src 'none'; img-src 'self'; font-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
                 else e.Response = environment.CreateWebResourceResponse(null, 403, "Blocked", "");
             };
             core.ContextMenuRequested += (s, e) => {
@@ -96,7 +103,8 @@ internal sealed class FloatieArchiveView : Grid, IDisposable
                 {
                     try
                     {
-                        string result = await core.ExecuteScriptAsync(archive.IsCanvas ? FloatieCanvas.SelectionScript : themeScript);
+                        string result = await core.ExecuteScriptAsync(archive.IsCanvas ? FloatieCanvas.SelectionScript :
+                            FloatieOfficeFonts.Prepare(archive) + themeScript);
                         if (closed) return;
                         if (result == "true")
                         {

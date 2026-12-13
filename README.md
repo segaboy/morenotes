@@ -36,7 +36,7 @@ Use the **life ring** in Tools to pin a reference page. Click the pin to read it
 
 ![A Field kit Floatie opens over Photo walk. The pointer selects “Spare battery and memory card,” chooses Copy, and clicks the arrow to open Field kit in a second tab.](addins/page-tabs/media/floaties.gif)
 
-The life-ring Floatie uses a selectable HTML export from desktop OneNote. It supports local notebooks, pages cached offline, and copying pictures. The **triangle** tests OneNote’s own rendering for fully visible text pages. [Floatie controls and rendering modes](addins/page-tabs/README.md#floaties)
+The life-ring Floatie uses OneNote’s own drawing when it can capture the complete text page. For long pages and pins without a current capture, it displays OneNote’s continuous HTML export, including the page color and pictures. You can select and copy text in both views. [Floatie controls](addins/page-tabs/README.md#floaties)
 
 ### Find a bookmark by notebook and section
 
@@ -46,7 +46,7 @@ Right-click a bookmarked page title and choose **Patterns** to give the bookmark
 
 ![The Field guide bookmark group contains the Morning route page and the Equipment section. Open Studio is bookmarked on its own.](addins/page-tabs/bookmarks.png)
 
-The gear shows your current theme, tab layout, visible buttons, and page destinations. Open a category to change it. [MoreTabs settings](addins/page-tabs/README.md#moretabs-settings)
+Open the gear and choose **Appearance** to browse themes by icon and description. Right-click a movable tool to move it into the MoreTabs menu. Right-click it there to bring it back to the strip. [MoreTabs settings](addins/page-tabs/README.md#moretabs-settings)
 
 ## About the collection
 

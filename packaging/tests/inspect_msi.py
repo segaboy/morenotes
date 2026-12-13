@@ -71,7 +71,14 @@ def inspect(msi_path, module):
         actions = dict(query(db, "SELECT Action, Sequence FROM InstallExecuteSequence", 2))
         assert int(actions["InstallInitialize"]) < int(actions["RemoveExistingProducts"]) < int(actions["InstallFiles"])
         assert int(actions["CreateShortcuts"]) < int(actions["InstallFinalize"]) < int(actions["StartModule"])
-        assert query(db, "SELECT Target FROM Shortcut", 1) == [["[#ProgramFile]"]]
+        beta_uninstaller = props["ProductName"] == "MoreTabs - Private Beta 1" and version >= (0, 2, 49)
+        shortcuts = dict(query(db, "SELECT Shortcut, Target FROM Shortcut", 2))
+        expected_shortcuts = {"Launcher": "[#ProgramFile]"}
+        if beta_uninstaller:
+            expected_shortcuts["UninstallBeta"] = "[#BetaUninstaller]"
+            assert query(db, "SELECT Directory_, Name FROM Shortcut WHERE Shortcut='UninstallBeta'", 2) == [
+                ["MenuFolder", "UNINBETA|Uninstall MoreTabs Beta"]]
+        assert shortcuts == expected_shortcuts
         assert all(folder == "MenuFolder" for folder, in query(db, "SELECT DirProperty FROM RemoveFile", 1))
         files = query(db, "SELECT File, FileName, FileSize FROM File", 3)
         cab = work / "payload.cab"
@@ -82,14 +89,27 @@ def inspect(msi_path, module):
             assert p.stat().st_size == int(size)
             p.rename(work / name.split("|")[-1])
         assert (work / "LICENSE.txt").exists()
+        assert (work / "Uninstall MoreTabs Beta.exe").exists() == beta_uninstaller
         if module == "MoreTabs":
             assert (work / "MoreTabs.exe").exists() and len(list(work.glob("MoreTabs.PageMenu.*.dll"))) == 1
         if isolated_menu:
             dll, = work.glob("MoreTabs.PageMenu.*.dll")
             digest = hashlib.sha256(dll.read_bytes()).hexdigest()
             registered = next(val for _, _, name, val in paths if name == "CodeBase")
-            assert registered == f"file:///[Suite]PageMenu\\{digest}\\{dll.name}"
-            assert int(actions["InstallFiles"]) < int(actions["PrepareMenu"]) < int(actions["WriteRegistryValues"])
+            native_copy = "DuplicateFiles" in actions
+            if native_copy:
+                assert registered == "file:///[PageMenuCache]" + dll.name
+                folders = {name: (parent, path.split("|")[-1])
+                           for name, parent, path in query(db, "SELECT Directory, Directory_Parent, DefaultDir FROM Directory", 3)}
+                assert folders["PageMenuCache"] == ("PageMenuRoot", digest) and folders["PageMenuRoot"] == ("Suite", "PageMenu")
+                assert query(db, "SELECT Component_, File_, DestFolder FROM DuplicateFile", 3) == [
+                    ["ModuleFiles", "PageMenuFile", "PageMenuCache"]]
+                assert int(actions["CostFinalize"]) < int(actions["AppSearch"]) < int(actions["DuplicateFiles"])
+                assert "PrepareMenu" not in actions and "RemoveDuplicateFiles" not in actions
+            else:
+                assert registered == f"file:///[Suite]PageMenu\\{digest}\\{dll.name}"
+            copy_action = "DuplicateFiles" if native_copy else "PrepareMenu"
+            assert int(actions["InstallFiles"]) < int(actions[copy_action]) < int(actions["WriteRegistryValues"])
             assert int(actions["InstallFinalize"]) < int(actions["PruneMenus"]) < int(actions["StartModule"])
             conditions = dict(query(db, "SELECT Action, Condition FROM InstallExecuteSequence", 2))
             assert "NOT UPGRADINGPRODUCTCODE" in conditions["RemoveMenus"]
@@ -97,24 +117,35 @@ def inspect(msi_path, module):
             query(db, "SELECT Data FROM Binary WHERE Name='Lifecycle'", 1, helper)
             cache = work / "PageMenu"
             cached = cache / digest / dll.name
-            subprocess.run([helper, "prepare-menu", dll, cached], check=True)
-            modified = cached.stat().st_mtime_ns
-            with cached.open("rb") as loaded:
+            if native_copy:
+                # Native placement is exercised by the live installer test. Seed a cached
+                # pair here to exercise the packaged helper's retirement behavior.
+                cached.parent.mkdir(parents=True)
+                cached.write_bytes(dll.read_bytes())
+            else:
                 subprocess.run([helper, "prepare-menu", dll, cached], check=True)
-                assert cached.stat().st_mtime_ns == modified
+            with cached.open("rb") as loaded:
+                if not native_copy:
+                    modified = cached.stat().st_mtime_ns
+                    subprocess.run([helper, "prepare-menu", dll, cached], check=True)
+                    assert cached.stat().st_mtime_ns == modified
                 assert loaded.read() == dll.read_bytes()
                 replacement = work / "updated" / dll.name
                 replacement.parent.mkdir()
                 replacement.write_bytes(dll.read_bytes() + b"fixture")
                 next_copy = cache / hashlib.sha256(replacement.read_bytes()).hexdigest() / dll.name
-                subprocess.run([helper, "prepare-menu", replacement, next_copy], check=True)
+                if native_copy:
+                    next_copy.parent.mkdir()
+                    next_copy.write_bytes(replacement.read_bytes())
+                else:
+                    subprocess.run([helper, "prepare-menu", replacement, next_copy], check=True)
                 subprocess.run([helper, "prune-menus", next_copy], check=True)
                 assert cached.exists() and next_copy.read_bytes() == replacement.read_bytes()
             subprocess.run([helper, "prune-menus", next_copy], check=True)
             assert not cached.exists() and next_copy.exists()
             subprocess.run([helper, "remove-menus", next_copy], check=True)
             assert not cache.exists()
-            print("PASS the packaged installer reuses a loaded menu, stages a changed menu alongside it and retires unlocked copies")
+            print("PASS the registered page-menu path matches the payload and locked copies survive cleanup")
         return props["ProductCode"], props["UpgradeCode"], props["ProductVersion"]
     finally:
         close(db)

@@ -3,7 +3,8 @@ param(
     [ValidateSet('Build', 'Measure', 'Placement', 'Com', 'Bind', 'Run', 'Verify', 'HandsOn', 'SelfTest')]
     [string]$Mode = 'Measure',
     [long]$WindowHandle,
-    [string]$DistributionDirectory
+    [string]$DistributionDirectory,
+    [switch]$DefaultThemesOnly
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
@@ -17,12 +18,17 @@ $pia = Join-Path $env:WINDIR 'assembly\GAC_MSIL\Microsoft.Office.Interop.OneNote
 $office = Join-Path $env:WINDIR 'assembly\GAC_MSIL\office\15.0.0.0__71e9bce111e9429c\office.dll'
 if (-not (Test-Path -LiteralPath $pia)) { throw 'The OneNote 15 desktop interop assembly is required for this prototype.' }
 $sources = Get-ChildItem -LiteralPath $source -Filter '*.cs' | Sort-Object Name | Select-Object -ExpandProperty FullName
-$art = 'moretabs-logo','notebook-shelf','fall-maple','fall-grove','christmas-tree','christmas-village' |
+$art = 'moretabs-logo','notebook-shelf','fall-maple','fall-grove','christmas-tree','christmas-village','alf-gordon','racecar-flag','robocop-visor' |
     ForEach-Object { '/resource:{0},{1}.png' -f (Join-Path $project "media\$_.png"), $_ }
 $art += Get-ChildItem -LiteralPath (Join-Path $project 'media\themes') -File | Where-Object { $_.BaseName -match '^(notebook|fall|winter|spring|summer|christmas)-' -and $_.Extension -in '.png','.jpg' } |
     ForEach-Object { '/resource:{0},{1}' -f $_.FullName, $_.Name }
-$art += Get-ChildItem -LiteralPath (Join-Path $project 'themes\optional') -Filter '*.moretabstheme' |
-    ForEach-Object { '/resource:{0},{1}' -f $_.FullName, $_.Name }
+$art += 'dream-theater-clock','marillion-jester','zappa-guitar' | ForEach-Object {
+    '/resource:{0},{1}.png' -f (Join-Path $project "media/themes/$_.png"), $_
+}
+if (!$DefaultThemesOnly) {
+    $art += Get-ChildItem -LiteralPath (Join-Path $project 'themes\optional') -Filter '*.moretabstheme' |
+        ForEach-Object { '/resource:{0},{1}' -f $_.FullName, $_.Name }
+}
 $stickyReader = '/resource:{0},Read-MoreTabsStickyNotes.ps1' -f (Join-Path $PSScriptRoot 'Read-MoreTabsStickyNotes.ps1')
 $art += '/resource:{0},FloatiePaper.js' -f (Join-Path $source 'FloatiePaper.js')
 $art += '/resource:{0},NotebookGraphAuth.ps1' -f (Join-Path $PSScriptRoot 'NotebookGraphAuth.ps1')

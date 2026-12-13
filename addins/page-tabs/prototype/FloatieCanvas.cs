@@ -14,13 +14,19 @@ using System.Windows.Automation.Text;
 using System.Xml.Linq;
 
 // The screen renderer belongs to OneNote's window. Capture only a verified page
-// in that window. Keep one capture in memory for reopening the pin on another page.
+// in that window. Recent captures can be reopened without navigating the editor.
 internal sealed class FloatieCanvas
 {
-    private string savedId, savedContent;
-    private Color savedPaper;
-    private uint savedDpi;
-    private FloatieWebArchive saved;
+    internal const int MaxXmlLength = 128 * 1024;
+    private sealed class CaptureEntry
+    {
+        internal string Id, Content;
+        internal Color Paper;
+        internal uint Dpi;
+        internal FloatieWebArchive Archive;
+        internal long Bytes;
+    }
+    private readonly List<CaptureEntry> recent = new List<CaptureEntry>();
 
     [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
@@ -31,12 +37,22 @@ internal sealed class FloatieCanvas
         {
             uint dpi = GetDpiForWindow(frame);
             bool active = current() == id;
-            if (!active && (saved == null || savedId != id || savedPaper != paper || savedDpi != dpi)) return null;
-            if (String.IsNullOrEmpty(xml) || xml.Length > 128 * 1024) return null;
+            var saved = recent.Find(entry => entry.Id == id);
+            if (!active && saved == null) return null;
+            if (String.IsNullOrEmpty(xml) || xml.Length > MaxXmlLength) return null;
             var page = XElement.Parse(xml);
             string content = ContentKey(page);
-            if (!active) return savedContent == content ? saved : null;
-            saved = null;
+            if (saved != null)
+            {
+                recent.Remove(saved);
+                if (saved.Content == content && saved.Paper.ToArgb() == paper.ToArgb() && saved.Dpi == dpi)
+                {
+                    recent.Add(saved);
+                    if (!active) return saved.Archive;
+                }
+                else if (!active) return null;
+                else saved = null;
+            }
             var labels = Labels(page);
             if (labels == null || dpi == 0) return null;
             var canvas = NativePaper.FindCanvas(frame);
@@ -48,15 +64,17 @@ internal sealed class FloatieCanvas
                 AutomationElement.NativeWindowHandleProperty, unchecked((int)canvas.ToInt64()))) ?? AutomationElement.FromHandle(canvas);
             var bounds = NativeLayout.ClientScreenBounds(canvas);
             var lines = Locate(canvasElement, bounds, labels);
-            if (lines == null || current() != id) return null;
+            if (current() != id) return null;
+            // Scrolling away from the title need not discard an earlier complete drawing.
+            if (lines == null) return saved == null ? null : saved.Archive;
             var capture = Capture(frame, bounds, lines, labels, paper, dpi);
             if (capture == null || NativeLayout.ClientScreenBounds(canvas) != bounds ||
                 current() != id || ContentKey(XElement.Parse(readXml())) != content || current() != id) return null;
-            savedId = id;
-            savedContent = content;
-            savedPaper = paper;
-            savedDpi = dpi;
-            saved = capture;
+            recent.RemoveAll(entry => entry.Id == id);
+            recent.Add(new CaptureEntry { Id = id, Content = content, Dpi = dpi, Paper = paper, Archive = capture,
+                Bytes = 2L * content.Length + capture.Parts.Values.Sum(part => part.Bytes.LongLength) });
+            while (recent.Count > 8 || recent.Sum(entry => entry.Bytes) > 16L * 1024 * 1024)
+                recent.RemoveAt(0);
             return capture;
         }
         catch (Exception e)
@@ -79,12 +97,12 @@ internal sealed class FloatieCanvas
     internal static List<string> Labels(XElement page)
     {
         var ns = page.Name.Namespace;
-        // Tables, ink, attachments and wrapped or ambiguous lines keep the full
-        // HTML viewer, including its separate Copy image command.
+        // Use the full page export for content we cannot faithfully capture and select.
         var supported = new HashSet<string> { "T", "OE", "OEChildren", "List", "Bullet", "Number",
-            "Position", "Size", "Indents", "Indent", "Meta" };
+            "Position", "Size", "Indents", "Indent", "Meta", "Tag" };
         if (page.Elements().Any(e => e.Name.LocalName != "Title" && e.Name.LocalName != "Outline" &&
-            e.Name.LocalName != "QuickStyleDef" && e.Name.LocalName != "PageSettings" && e.Name.LocalName != "Meta")) return null;
+            e.Name.LocalName != "QuickStyleDef" && e.Name.LocalName != "PageSettings" && e.Name.LocalName != "Meta" &&
+            e.Name.LocalName != "TagDef")) return null;
         if (page.Elements(ns + "Outline").Descendants().Any(e => !supported.Contains(e.Name.LocalName))) return null;
         var result = new List<string>();
         foreach (var oe in page.Descendants(ns + "OE"))
@@ -96,7 +114,7 @@ internal sealed class FloatieCanvas
             if (label.Length > 300 || label.Contains("\n") || result.Contains(label) || result.Count >= 48) return null;
             result.Add(label);
         }
-        return result.Count < 2 ? null : result;
+        return result.Count == 0 ? null : result;
     }
 
     private static Rectangle[] Locate(AutomationElement root, Rectangle bounds, List<string> labels)
@@ -142,12 +160,15 @@ internal sealed class FloatieCanvas
     private static FloatieWebArchive Capture(IntPtr frame, Rectangle canvas, Rectangle[] lines, List<string> labels, Color paper, uint dpi)
     {
         var client = NativeLayout.ClientScreenBounds(frame);
-        if (!client.Contains(canvas) || client.Width <= 0 || client.Height <= 0 ||
-            (long)client.Width * client.Height > 16000000) return null;
+        // The editor HWND can extend beyond the frame when navigation panes are hidden.
+        // Only the text and the pixels used for the snapshot need to fit inside the frame.
+        var visible = Rectangle.Intersect(client, canvas);
         var crop = lines.Aggregate(Rectangle.Union);
+        if (!visible.Contains(crop) || client.Width <= 0 || client.Height <= 0 ||
+            (long)client.Width * client.Height > 16000000) return null;
         int inset = (int)Math.Ceiling(24 * dpi / 96.0);
         crop.Inflate(inset, inset);
-        crop.Intersect(canvas);
+        crop.Intersect(visible);
         using (var framePixels = new Bitmap(client.Width, client.Height, PixelFormat.Format32bppRgb))
         {
             using (var g = Graphics.FromImage(framePixels))

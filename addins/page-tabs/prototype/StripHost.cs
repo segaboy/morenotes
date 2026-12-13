@@ -52,7 +52,10 @@ internal sealed class StripHost : Panel
         strip.Dock = DockStyle.Fill;
         Controls.Add(strip);
         Controls.Add(Captions);
-        Captions.Paint += delegate(object sender, PaintEventArgs e) { PaintTabBackdrop(e.Graphics, e.ClipRectangle, Captions.Location); };
+        Captions.Paint += delegate(object sender, PaintEventArgs e) {
+            PaintTabBackdrop(e.Graphics, e.ClipRectangle, Captions.Location);
+            tabRow.PaintInsertionMarker(e.Graphics, Captions.Location);
+        };
     }
 
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);

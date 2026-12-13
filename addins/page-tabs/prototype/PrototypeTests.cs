@@ -219,6 +219,7 @@ internal static class PrototypeTests
         CheckVerticalTabs();
         NativeSectionTabTests.Run();
         ConsoleCloseTests.Run();
+        EditorRecoveryTests.Run();
         NativeSectionHeaderTests.Run();
         StripResizeTests.Run();
         CheckLiveResize(false);
@@ -1057,6 +1058,137 @@ internal static class PrototypeTests
         SendCaptionDrag(from, 0x0202, finish);
     }
 
+    internal static void CheckGroupOrder(SessionStore store)
+    {
+        var pages = new TestPages();
+        pages.Navigate("b/1");
+        Func<string, SavedTab> tab = id => new SavedTab(id, new SavedPage(id, pages.Caption(id), "", pages.PageLocations(new[] { id })[id]));
+        store.Change(s => {
+            foreach (var id in new[] { "b/1", "a/1", "personal/quick/1", "a/2" }) s.Tabs.Add(tab(id));
+            return true;
+        });
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000,-16000), ClientSize = new Size(1400, 300) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, e => { throw e; }, store))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, 1400, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed(pages.Current);
+            Func<NotebookTabLabel[]> groups = () => strip.Host.Captions.Controls.OfType<NotebookTabLabel>()
+                .Where(l => l.Visible && l.Notebook != null).OrderBy(l => l.EffectBounds.Left).ToArray();
+            Func<string> names = () => String.Join("/", groups().Select(l => l.Text));
+            var sort = Option(strip, "Tab layout", "Sort notebook groups alphabetically");
+            Check(!sort.Checked && names() == "Workshop/Atlas/Personal", "Notebooks did not start in opening order.");
+            sort.PerformClick();
+            Check(sort.Checked && store.Read().AlphabeticalGroups && names() == "Atlas/Personal/Workshop", "The alphabetical layout option did not sort or save.");
+            sort.PerformClick();
+            Check(names() == "Workshop/Atlas/Personal", "Switching off alphabetical sorting lost the saved order.");
+            var active = strip.ActiveTabKey;
+            var slots = store.Read().Tabs.Select(t => t.Key).ToArray();
+            bool animateGap = true;
+            strip.ApplyAppearance(new HostChrome { Dpi = 96, Surface = Color.White, AllowAnimation = true });
+            Action<NotebookTabLabel, NotebookTabLabel, bool, bool> drag = (source, target, after, cancel) => {
+                var grab = source.PointToScreen(new Point(source.Width / 2, source.Height / 2));
+                var bounds = target.EffectBounds;
+                var before = groups().ToDictionary(g => g, g => g.EffectBounds);
+                var adjacent = after ? before.Keys.FirstOrDefault(g => g.OrderIndex == target.OrderIndex + 1)
+                    : before.Keys.FirstOrDefault(g => g.OrderIndex == target.OrderIndex - 1);
+                var seam = strip.PointToScreen(new Point(after ? bounds.Right : bounds.Left, bounds.Top + bounds.Height / 2));
+                SendCaptionDrag(source, 0x0201, grab);
+                SendCaptionDrag(source, 0x0200, seam);
+                Check(strip.InsertionGap.Width > 0 && groups().Any(g => g.DropReady), "The opening gap must accept a drop immediately.");
+                int inset = HostChrome.Px(6, target.Dpi);
+                int initialInset = bounds.Width - target.EffectBounds.Width;
+                if (animateGap)
+                {
+                    Check(initialInset > 0 && initialInset < inset, "Animated insertion should begin with a partial gap.");
+                    using (new AppearanceTests.StationaryPointer(source))
+                    {
+                        var timer = System.Diagnostics.Stopwatch.StartNew();
+                        while (bounds.Width - target.EffectBounds.Width < inset && timer.ElapsedMilliseconds < 2000)
+                        {
+                            Application.DoEvents();
+                            Thread.Sleep(5);
+                        }
+                    }
+                }
+                else Check(initialInset == inset, "Reduced motion should open the full gap on the first frame.");
+                foreach (var pair in before)
+                {
+                    int left = pair.Value.Left, right = pair.Value.Right;
+                    if (pair.Key == target) { if (after) right -= inset; else left += inset; }
+                    if (pair.Key == adjacent) { if (after) left += inset; else right -= inset; }
+                    Check(pair.Key.EffectBounds.Left == left && pair.Key.EffectBounds.Right == right,
+                        "Wrong insertion edges for " + pair.Key.Text + ": expected " + left + ".." + right + ", got " + pair.Key.EffectBounds);
+                }
+                var gap = strip.InsertionGap;
+                Check(strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Where(g => before.ContainsKey(g)).All(g =>
+                    g.Bounds.Width == g.EffectBounds.Width && g.Buttons.Left == strip.Left + g.EffectBounds.Left),
+                    "The group captions and toolboxes did not follow their inset edges.");
+                if (adjacent != null)
+                {
+                    var resting = before[adjacent];
+                    var cross = strip.PointToScreen(new Point(after ? resting.Left + 1 : resting.Right - 1, bounds.Top + bounds.Height / 2));
+                    SendCaptionDrag(source, 0x0200, cross);
+                    Check(strip.InsertionGap == gap, "Crossing the middle of an open gap restarted its animation.");
+                }
+                using (var surface = new Bitmap(strip.Width, strip.Host.Height))
+                using (var graphics = Graphics.FromImage(surface))
+                {
+                    strip.PaintInsertionMarker(graphics, new Point(strip.Left, strip.Top + gap.Top));
+                    Check(surface.GetPixel(gap.Left + gap.Width / 2, gap.Height / 2).A == 255 &&
+                        surface.GetPixel(gap.Left, gap.Height / 2).A == 0, "The accent should mark the center of the open gap.");
+                }
+                if (cancel)
+                {
+                    var inside = strip.PointToScreen(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+                    SendCaptionDrag(source, 0x0200, inside);
+                    Check(strip.InsertionGap.IsEmpty && !target.DropReady && target.DropFrame != null &&
+                        before.All(pair => pair.Key.EffectBounds == pair.Value), "Moving into a group should close the gap and start a fresh combine dwell.");
+                    source.Capture = false;
+                }
+                else SendCaptionDrag(source, 0x0202, seam);
+                Check(strip.InsertionGap.IsEmpty && (!cancel || before.All(pair => pair.Key.EffectBounds == pair.Value)),
+                    "The preview did not restore the resting edges after cancellation or drop.");
+            };
+            drag(groups()[2], groups()[0], true, true);
+            animateGap = false;
+            strip.ApplyAppearance(new HostChrome { Dpi = 144, Surface = Color.White, AllowAnimation = false });
+            drag(groups()[0], groups()[2], false, true);
+            strip.ApplyAppearance(new HostChrome { Dpi = 96, Surface = Color.White, AllowAnimation = true });
+            animateGap = true;
+            drag(groups()[2], groups()[0], false, true);
+            Check(names() == "Workshop/Atlas/Personal", "Canceling the drag moved the group.");
+            drag(groups()[2], groups()[0], false, false);
+            Check(names() == "Personal/Workshop/Atlas", "Dropping on the leading edge did not move the whole group.");
+            drag(groups()[0], groups()[2], true, false);
+            Check(names() == "Workshop/Atlas/Personal", "Dropping on the trailing edge did not move the whole group.");
+            sort.PerformClick();
+            drag(groups()[2], groups()[0], false, false);
+            Check(!sort.Checked && names() == "Workshop/Atlas/Personal" && store.Read().CombinedGroups.Count == 0 &&
+                slots.SequenceEqual(store.Read().Tabs.Select(t => t.Key)) && strip.ActiveTabKey == active && pages.Current == "b/1",
+                "Dragging an alphabetized group changed its tabs, active page or neighbors.");
+        }
+        var state = store.Change(s => s.Tabs.RemoveAll(t => t.Key == "a/1") > 0);
+        Check(String.Join("/", state.NotebookGroupOrder) == "id:b/id:a/id:personal", "Closing the first page shifted a surviving group.");
+        store.Change(s => s.Tabs.RemoveAll(t => t.Key == "a/2") > 0);
+        store.Change(s => { s.Tabs.Add(tab("a/1")); return true; });
+        Check(String.Join("/", store.Read().NotebookGroupOrder) == "id:b/id:personal/id:a", "Reopening a closed notebook did not append its group.");
+        store.Change(s => s.SetNotebookPinned("id:b", true));
+        store.Change(s => s.SetNotebookPinned("id:a", true));
+        state = store.Change(s => s.MoveGroup("id:a", "id:b", false));
+        Check(String.Join("/", state.PinnedNotebookKeys) == "id:a/id:b" && !state.MoveGroup("id:personal", "id:b", false),
+            "Reordering pinned notebooks lost the pinned boundary.");
+        state = store.Change(s => s.Combine("id:a", "id:b", null));
+        var combined = state.CombinedGroups.Single().Key;
+        Check(state.NotebookGroupOrder.SequenceEqual(new[] { "id:personal", combined }), "A combination lost its destination position.");
+        store.Change(s => s.SetNotebookPinned(combined, false));
+        store.Change(s => s.MoveGroup(combined, "id:personal", false));
+        state = store.Change(s => s.Separate(combined));
+        Check(String.Join("/", state.NotebookGroupOrder) == "id:a/id:b/id:personal", "Detached notebooks lost their group's moved position.");
+        Console.WriteLine("PASS notebook opening order, two-sided animated insertion gaps, stationary and reduced-motion drops, saved positions, pinned and combined groups.");
+    }
+
     internal static void CheckCombinedGroups(SessionStore store, bool reopen)
     {
         var pages = new TestPages();
@@ -1134,7 +1266,18 @@ internal static class PrototypeTests
                 combined.ListButton.HideDropDown();
                 AppearanceTests.CheckCaptionArrows(combined);
                 var alignment = combined.TextAlign;
-                ClickCaption(combined, location: new Point(combined.Padding.Left + 1, combined.Height / 2));
+                foreach (var browseButton in combined.Controls.OfType<GroupNotebookButton>())
+                {
+                    pages.PickerReads.Clear();
+                    FloatieTests.Click(browseButton, processEvents: false);
+                    Check(strip.TabSectionMenu.Visible && pages.PickerReads.SequenceEqual(new[] { browseButton.Book.Id }) &&
+                        combined.TextAlign == alignment && store.Read().CombinedGroups.Single().Books.Count == 3,
+                        "A combined notebook button browsed another member, cycled alignment or detached its notebook.");
+                    strip.TabSectionMenu.Close();
+                }
+                Rectangle browseBox, nameBox, detachBox;
+                combined.MemberCaption(0, out browseBox, out nameBox, out detachBox);
+                ClickCaption(combined, location: new Point(nameBox.Left + nameBox.Width / 2, combined.Height / 2));
                 Check(combined.TextAlign != alignment && store.Read().CombinedGroups.Single().Books.Count == 3,
                     "Clicking a combined notebook's name must still cycle alignment.");
                 int workshop = Array.FindIndex(combined.Books, book => book.Id == "b");
@@ -1871,6 +2014,14 @@ internal static class PrototypeTests
         open();
         var plus = row.ToolBounds("NewTab");
         var settings = row.ToolBounds("Settings");
+        Check(!note.Available && !strip.MoveButton.Available && !strip.Items["Killswitch"].Available &&
+            new[] { "NewNote", "Dock", "Killswitch" }.All(id => !row.ToolBounds(id).IsEmpty) &&
+            launcher.Width == strip.Items[WorkingSet.PagePickerToolId].Width,
+            "The compact defaults must put New note, Dock and Killswitch in the menu and use equal launcher cells.");
+        foreach (string id in new[] { "NewNote", "Dock", "Killswitch" }) { open(); restore(id); }
+        open();
+        plus = row.ToolBounds("NewTab");
+        settings = row.ToolBounds("Settings");
         var heading = menu.Items.OfType<BookmarkHeader>().First();
         var face = PageMenuRow.FaceBounds(heading, ((TabRenderer)menu.Renderer).Dpi);
         Check(!gear.Available && settings.Right == plus.Left && row.HeaderBounds.Left == face.Left && row.ToolsPillBounds.Right == face.Right &&
@@ -1884,14 +2035,42 @@ internal static class PrototypeTests
         var accessible = row.AccessibilityObject;
         Check(accessible.GetChildCount() == 2 && accessible.GetChild(0).Name == "Settings" && accessible.GetChild(1).Name == BookmarkPicker.CommandName,
             "Each icon in the menu toolstrip must have an accessible name.");
+        // The same header owns a second, independently sized notebook picker.
+        var previousBooks = source.ExtraNotebooks;
+        source.ExtraNotebooks = Enumerable.Range(1, 75).Select(n => new XElement("Notebook",
+            new XAttribute("ID", "placement-" + n), new XAttribute("name", "Notebook " + n))).ToArray();
+        try
+        {
+            row.OpenPicker(false);
+            Check(row.DropDown.Visible && row.DropDown.Height > ((StripMenuButton)gear).DropDown.GetPreferredSize(Size.Empty).Height,
+                "Settings placement needs a previously opened, taller notebook picker.");
+            row.HideDropDown();
+        }
+        finally { source.ExtraNotebooks = previousBooks; }
         ClickInlineTarget(row, settings);
         Application.DoEvents();
         var options = (StripMenuButton)gear;
         Check(options.DropDown.Visible && menu.Visible && options.DropDown.OwnerItem == row,
             "The gear must open Settings as a child of the visible MoreTabs menu.");
+        CheckSettingsPath(menu, row, options.DropDown);
+        PickerCreationTests.CheckOutline(options.DropDown);
         var category = (ToolStripMenuItem)options.DropDownItems[0];
         category.ShowDropDown();
         Check(menu.Visible && options.DropDown.Visible && category.DropDown.Visible, "Opening a category dismissed the parent menu.");
+        PickerCreationTests.CheckOutline(category.DropDown);
+        var list = category.DropDown as ThemeMenu;
+        var choices = category.DropDownItems.OfType<ThemeMenuItem>().Where(item => item.Tag is ThemeDefinition).ToArray();
+        Check(list != null && choices.Length >= 6 && choices.Count(i => i.Checked) == 1 &&
+            choices.All(i => i.Height >= list.TitleFont.Height + list.DetailFont.Height && i.Margin == Padding.Empty) &&
+            category.DropDownItems.OfType<NotebookGroupLabel>().Count(label => label.Available) == (choices.Length > 6 ? 3 : 2),
+            "Appearance needs two-line rows, a single active theme and picker section bands.");
+        if (list.MaximumOffset > 0)
+        {
+            var install = PrototypeTests.Option(strip, "Appearance", "Install theme...");
+            SendMessage(list.Handle, 0x0115, (IntPtr)7, list.ScrollBarHandle);
+            Check(install.Bounds.Bottom <= list.ClientRectangle.Bottom, "Last theme command was clipped.");
+            SendMessage(list.Handle, 0x0115, (IntPtr)6, list.ScrollBarHandle);
+        }
         LeftClickItem(category.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "Notebook Colors"));
         Check(!menu.Visible && !options.DropDown.Visible, "Choosing a Settings option must dismiss the menu chain.");
         open();
@@ -2225,6 +2404,50 @@ internal static class PrototypeTests
         SendMessage(menu.Handle, 0x0205, IntPtr.Zero, point);
     }
 
+    private static void CheckSettingsPath(PageActionMenu menu, MenuToolsRow row, ToolStripDropDown settings)
+    {
+        var original = menu.Location;
+        var work = Screen.FromControl(menu).WorkingArea;
+        foreach (var origin in new[] { work.Location, new Point(work.Right - menu.Width, work.Bottom - menu.Height) })
+        {
+            var escape = Message.Create(settings.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+            settings.PreProcessMessage(ref escape);
+            menu.Location = origin;
+            var cell = row.ToolBounds("Settings");
+            ClickInlineTarget(row, cell);
+            Application.DoEvents();
+            var gear = menu.PointToScreen(new Point(row.Bounds.Left + cell.Left + cell.Width / 2,
+                row.Bounds.Top + cell.Top + cell.Height / 2));
+            bool right = settings.Left == menu.Right - 1;
+            Check((right || settings.Right == menu.Left + 1) && gear.Y >= settings.Top && gear.Y < settings.Bottom &&
+                work.Contains(settings.Bounds), "Settings must meet the gear row on the available side of the menu: " +
+                settings.Bounds + " beside " + menu.Bounds + " at " + gear + ".");
+            int end = right ? settings.Left + 8 : settings.Right - 8;
+            for (int step = 0; step <= 16; step++)
+            {
+                var point = new Point(gear.X + (end - gear.X) * step / 16, gear.Y);
+                var target = settings.Bounds.Contains(point) ? settings : (ToolStripDropDown)menu;
+                var hit = NativeLayout.RootOf(NativeEditorActivity.WindowFromPoint(point));
+                Check(hit == menu.Handle || hit == settings.Handle, "The path from the gear to Settings crossed another window.");
+                var local = target.PointToClient(point);
+                SendMessage(target.Handle, 0x0200, IntPtr.Zero, (IntPtr)((local.Y << 16) | (local.X & 0xffff)));
+                Application.DoEvents();
+            }
+            Check(menu.Visible && settings.Visible, "Crossing from the gear into Settings dismissed a menu.");
+        }
+        menu.Location = original;
+        Console.WriteLine("PASS Settings stays beside the gear and reachable by mouse at opposite screen edges.");
+    }
+
+    internal static void ClickPlacedTool(PageStrip strip, ToolStripItem tool)
+    {
+        if (tool.Available) { tool.PerformClick(); return; }
+        var launcher = strip.Items.OfType<BookmarkButton>().Single();
+        launcher.ShowDropDown();
+        var row = (MenuToolsRow)launcher.DropDown.Items[0];
+        ClickInlineTarget(row, row.ToolBounds(tool.Name));
+    }
+
     internal static void ClickInlineTarget(ToolStripItem tab, Rectangle hit, bool releaseOnIcon = true)
     {
         var parent = tab.GetCurrentParent();
@@ -2464,17 +2687,17 @@ internal static class PrototypeTests
         using (var pane = new Panel { Bounds = Rectangle.FromLTRB(top.Right, top.Top, frame.ClientSize.Width, frame.ClientSize.Height) })
         {
             frame.Controls.Add(pane);
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             Check(!strip.AtBottom && layout.StillReserved(top), "Bottom docking would have covered a pane beside the document.");
             pane.Hide();
             CheckToolsPickerLocation(strip);
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             Check(strip.AtBottom && strip.Host.Right == layout.RibbonBounds.Right && layout.DocumentBounds.Right == top.Right,
                 "A ribbon wider than the document lost its free right edge.");
             CheckToolsPickerLocation(strip);
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             Check(strip.Host.Bounds == top, "Returning to the top changed the document-width strip.");
         }
@@ -2487,11 +2710,11 @@ internal static class PrototypeTests
             document.Controls.Add(footer);
             frame.Controls.Add(sibling);
             sibling.BringToFront();
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             Check(!strip.AtBottom && layout.StillReserved(strip.Host.Bounds), "Moving would have covered a frame control.");
             sibling.Hide();
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             var bottom = strip.Host.StripBounds;
             Check(strip.AtBottom && arrow.ToolTipText == "Move tabs to top" && strip.DefaultDropDownDirection == ToolStripDropDownDirection.AboveRight &&
@@ -2500,6 +2723,18 @@ internal static class PrototypeTests
                 "Bottom docking did not reserve a stable full-width slot below the native footer.");
             layout.CheckHitTargets(strip.Host.Handle, bottom);
             AppearanceTests.Controlled(strip, layout, bottom);
+            // Exercise strip overflow after the user moves the compact defaults back onto the strip.
+            var launcher = strip.Items.OfType<BookmarkButton>().Single();
+            var menu = (PageActionMenu)launcher.DropDown;
+            foreach (string id in new[] { "NewNote", "Dock", "Killswitch" })
+            {
+                launcher.ShowDropDown();
+                var row = (MenuToolsRow)menu.Items[0];
+                var hit = row.ToolBounds(id);
+                RightClickMenuItem(row, new Point(hit.Left + hit.Width / 2, hit.Top + hit.Height / 2));
+                LeftClickItem(menu.BookmarkContextMenu.Items.Cast<ToolStripItem>().Single(i => i.Text == "Move back to toolstrip"));
+                launcher.HideDropDown();
+            }
             // Leave room for one full caption while exercising compact overflow at this dock edge.
             var selectedGroup = strip.Items.OfType<PageTabButton>().Single(t => t.Checked).Group;
             strip.Host.Width = 245 + Math.Max(0, selectedGroup.MinimumTabSpan(layout.Dpi) - HostChrome.Px(48, layout.Dpi));
@@ -2549,13 +2784,13 @@ internal static class PrototypeTests
             Check(layout.DocumentBounds == full && !strip.Host.Visible, "Pausing left a bottom gap.");
             strip.Attach(layout.Reserve(), layout);
             Check(strip.AtBottom && layout.StillReserved(bottom), "Resuming did not restore bottom placement.");
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             Check(!strip.AtBottom && arrow.ToolTipText == "Move tabs to bottom" && layout.StillReserved(strip.Host.Bounds) &&
                 strip.Host.Top == full.Top && strip.Host.Left == full.Left && strip.Host.Right == full.Right &&
                 layout.DocumentBounds.Bottom == full.Bottom && strip.ActiveTabKey == selected,
                 "The up arrow did not restore top placement and the selected tab.");
-            arrow.PerformClick();
+            ClickPlacedTool(strip, arrow);
             Application.DoEvents();
             strip.PauseForDialog();
             layout.Dispose();

@@ -106,11 +106,14 @@ internal sealed class FloatieOnePagePaper
                 if (id != PageColorId || foundColor) throw new InvalidDataException();
                 foundColor = true;
                 uint value = UInt32();
-                // The four bytes on disk are R, G, B, then an explicit/automatic flag.
-                // The flag is independent of RGB, so an authored white is distinguishable.
+                // Desktop OneNote exports RGB paper with both 00 and FE as the
+                // fourth byte. FF is automatic, independent of the low RGB bytes.
                 switch (value >> 24)
                 {
-                    case 0: paper = Color.FromArgb((byte)value, (byte)(value >> 8), (byte)(value >> 16)); break;
+                    case 0:
+                    case 0xFE:
+                        paper = Color.FromArgb((byte)value, (byte)(value >> 8), (byte)(value >> 16));
+                        break;
                     case 0xFF: break;
                     default: throw new InvalidDataException();
                 }

@@ -5,16 +5,13 @@ A theme request can be a single word. The author supplies **a name, a stable ID,
 ## Prompt for ChatGPT, Claude, or another generator
 
 ```text
-Read https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/themes/README.md
-(or use the attached guide). Make a complete, downloadable MoreTabs theme for this brief:
+Create a MoreTabs theme using this guide. If you can’t open it, ask me for a copy.
+https://raw.githubusercontent.com/segaboy/morenotes/main/addins/page-tabs/themes/README.md
 
-[Anything from “rain” to a detailed art direction.]
+Use a 128 × 128 icon and matching bookmark colors in palette slot four. Fill in any missing details, validate the theme and attach one downloadable .moretabstheme file.
 
-Use my specific choices and design everything I left open, including the name and a short description for the theme list. Generate every asset in the complete-pack specification. Draw a distinctive transparent square icon.png at 128 × 128, then check it on the toolbar and in the Appearance list. Build both branded logo treatments, a custom motif and an original eight-frame effect.
-
-Match filled bookmark stars and the bookmark removal × to this theme. Put a darker shade of the chosen accent fourth in the light palette and a lighter shade fourth in the dark palette. Check both marks on colored and hovered rows.
-
-Inspect the artwork at display size, validate the finished archive with check --new, fix any failures, and return the actual .moretabstheme file with one sentence on how to try it.
+My theme idea
+[Describe the theme you want here.]
 ```
 
 A generator needs the ability to create images, write files, and attach a download. The [Summer Postcard pack](examples/summer-postcard.moretabstheme) is a working reference. Its summer artwork, identity and colors belong to that example. Give each new theme its own artwork and identity.

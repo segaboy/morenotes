@@ -118,9 +118,10 @@ internal sealed class WorkingSet
     // A child represents its parents until the last child is removed. Empty branches are stored separately.
     internal readonly List<BookmarkNotebook> BookmarkedNotebooks = new List<BookmarkNotebook>();
     internal readonly List<BookmarkLocation> BookmarkedSections = new List<BookmarkLocation>();
-    internal readonly List<SavedPage> LiveFloaties = new List<SavedPage>();
     internal readonly List<SavedPage> Floaties = new List<SavedPage>();
     internal readonly List<string> PinnedNotebookKeys = new List<string>();
+    internal readonly List<string> NotebookGroupOrder = new List<string>();
+    internal bool AlphabeticalGroups;
     internal readonly List<CombinedGroup> CombinedGroups = new List<CombinedGroup>();
     internal readonly GroupArtwork ManualArtwork = new GroupArtwork();
     internal readonly Dictionary<string, GroupArtwork> SuiteArtwork = new Dictionary<string, GroupArtwork>();
@@ -129,8 +130,8 @@ internal sealed class WorkingSet
     // A null tab key is valid for a notebook collapsed by an earlier version.
     internal readonly Dictionary<string, string> CollapsedGroups = new Dictionary<string, string>(StringComparer.Ordinal);
     internal string Revision;
-    // An absent preference upgrades older sessions to the trial layout. An empty list is an explicit choice.
-    internal readonly List<string> MenuTools = new List<string> { "Settings" };
+    internal static readonly string[] DefaultMenuTools = { "Settings", "Killswitch", "Dock", "NewNote" };
+    internal readonly List<string> MenuTools = new List<string>(DefaultMenuTools);
     internal const string MoreTabsToolId = "Bookmarks"; // Stable ID from older profiles.
     internal const string PagePickerToolId = "NewTab";
     internal static bool IsFixedTool(string id) { return id == MoreTabsToolId || id == PagePickerToolId; }
@@ -149,6 +150,7 @@ internal sealed class WorkingSet
     internal bool Killswitch;
     internal bool ThemesEnabled = true, UseThemeSuite, ShowNotebookLabels = true, GroupByNotebook = true;
     internal bool ShowNativeSectionTabs = true;
+    internal bool ShowNativePageList = true;
     internal bool ShowEmptyPage = true;
     internal bool ClosedLastTab;
     internal ThemeDefinition Theme = MoreTabsTheme.NotebookColors;
@@ -334,6 +336,56 @@ internal sealed class WorkingSet
         return position < 0 ? Int32.MaxValue : position;
     }
 
+    // Group positions outlive individual page tabs. A notebook that completely
+    // leaves the strip gets a fresh position the next time it opens.
+    internal void RefreshGroupOrder()
+    {
+        var known = KnownNotebooks();
+        var open = Tabs.Where(t => !t.Pinned).Select(t => BookFor(t, known).GroupKey)
+            .Select(key => { var group = GroupFor(key); return group == null ? key : group.Key; }).Distinct().ToList();
+        var remaining = new HashSet<string>(open);
+        var ordered = new List<string>();
+        foreach (string saved in NotebookGroupOrder)
+        {
+            var key = saved.StartsWith("name:", StringComparison.Ordinal) ? ResolveNamedPin(saved, known) : saved;
+            if (remaining.Remove(key)) ordered.Add(key);
+        }
+        ordered.AddRange(open.Where(remaining.Contains));
+        NotebookGroupOrder.Clear();
+        NotebookGroupOrder.AddRange(ordered);
+    }
+
+    internal IEnumerable<string> OrderedGroups(IEnumerable<string> keys)
+    {
+        var pinnedFirst = keys.OrderBy(NotebookPinOrder);
+        if (!AlphabeticalGroups) return pinnedFirst.ThenBy(NotebookGroupOrder.IndexOf);
+        var known = KnownNotebooks();
+        var books = Tabs.Where(t => !t.Pinned).Select(t => BookFor(t, known)).ToLookup(b => b.GroupKey);
+        return pinnedFirst.ThenBy(key => {
+            var group = CombinedGroups.Find(g => g.Key == key);
+            return group == null ? books[key].First().Name : String.Join(" / ",
+                group.Books.Where(books.Contains).Select(k => books[k].First().Name));
+        }, StringComparer.CurrentCultureIgnoreCase);
+    }
+
+    internal bool MoveGroup(string source, string target, bool after)
+    {
+        if (!GroupByNotebook || source == target || !NotebookGroupOrder.Contains(source) || !NotebookGroupOrder.Contains(target)) return false;
+        bool pinned = PinnedNotebookKeys.Contains(source);
+        if (pinned != PinnedNotebookKeys.Contains(target)) return false;
+        var order = pinned ? PinnedNotebookKeys : NotebookGroupOrder;
+        var arranged = !pinned && AlphabeticalGroups ? OrderedGroups(order).ToList() : order.ToList();
+        int from = arranged.IndexOf(source);
+        arranged.RemoveAt(from);
+        int to = arranged.IndexOf(target) + (after ? 1 : 0);
+        if (from == to) return false;
+        arranged.Insert(to, source);
+        order.Clear();
+        order.AddRange(arranged);
+        if (!pinned) AlphabeticalGroups = false;
+        return true;
+    }
+
     internal CombinedGroup GroupFor(string book)
     {
         return CombinedGroups.Find(group => group.Books.Contains(book));
@@ -423,6 +475,9 @@ internal sealed class WorkingSet
             foreach (var artwork in AllArtwork) artwork.RemoveGroup(old.Key);
         }
         CombinedGroups.Add(combined);
+        NotebookGroupOrder.Remove(source);
+        int position = NotebookGroupOrder.IndexOf(destination);
+        if (position >= 0) NotebookGroupOrder[position] = combined.Key;
         PinnedNotebookKeys.Remove(destination);
         PinnedNotebookKeys.Remove(source);
         if (index != Int32.MaxValue) PinnedNotebookKeys.Insert(index, combined.Key);
@@ -434,6 +489,12 @@ internal sealed class WorkingSet
         var group = CombinedGroups.Find(g => g.Key == key);
         if (group == null) return false;
         int index = PinnedNotebookKeys.IndexOf(key);
+        int position = NotebookGroupOrder.IndexOf(key);
+        if (position >= 0)
+        {
+            NotebookGroupOrder.RemoveAt(position);
+            NotebookGroupOrder.InsertRange(position, group.Books);
+        }
         if (index >= 0)
         {
             PinnedNotebookKeys.RemoveAt(index);
@@ -489,6 +550,8 @@ internal sealed class WorkingSet
         if (group.Books.Count == 2) return Separate(groupKey);
 
         group.Books.RemoveAt(bookIndex);
+        int position = NotebookGroupOrder.IndexOf(groupKey);
+        if (position >= 0) NotebookGroupOrder.Insert(bookIndex == 0 ? position : position + 1, bookKey);
         int pinIndex = PinnedNotebookKeys.IndexOf(groupKey);
         if (pinIndex >= 0) PinnedNotebookKeys.Insert(bookIndex == 0 ? pinIndex : pinIndex + 1, bookKey);
 
@@ -773,7 +836,7 @@ internal sealed class WorkingSet
     }
     private bool ForgetDeletedPages(Predicate<SavedPage> matches, bool changed)
     {
-        int removed = Tabs.RemoveAll(t => matches(t.Page)) + Floaties.RemoveAll(matches) + LiveFloaties.RemoveAll(matches);
+        int removed = Tabs.RemoveAll(t => matches(t.Page)) + Floaties.RemoveAll(matches);
         if (HomePage != null && matches(HomePage)) { HomePage = null; changed = true; }
         return changed || removed != 0;
     }
@@ -963,29 +1026,27 @@ internal sealed class WorkingSet
         return true;
     }
 
-    internal bool SetFloatieEmoji(SavedPage target, string emoji, bool live = false)
+    internal bool SetFloatieEmoji(SavedPage target, string emoji)
     {
-        var list = live ? LiveFloaties : Floaties;
-        int index = list.FindIndex(target.Matches);
+        int index = Floaties.FindIndex(target.Matches);
         if (index < 0 || (emoji != null && !FloatieIconPicker.IsIcon(emoji))) return false;
-        var saved = list[index];
+        var saved = Floaties[index];
         if (saved.FloatieEmoji == emoji) return false;
-        list[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, saved.PaperColor, saved.PaperRevision, emoji);
+        Floaties[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, saved.PaperColor, saved.PaperRevision, emoji);
         return true;
     }
 
     // Update the saved reference in place: observing a page must never recreate a removed Floatie.
-    internal bool SetFloatiePaper(SavedPage target, Color paper, string revision, bool live = false)
+    internal bool SetFloatiePaper(SavedPage target, Color paper, string revision)
     {
-        var pins = live ? LiveFloaties : Floaties;
-        int index = pins.FindIndex(target.Matches);
+        int index = Floaties.FindIndex(target.Matches);
         if (index < 0) return false;
-        var saved = pins[index];
+        var saved = Floaties[index];
         if (paper.IsEmpty || String.IsNullOrEmpty(revision)) revision = null;
         if (saved.PaperColor.ToArgb() == paper.ToArgb() && saved.PaperRevision == revision) return false;
         // The canvas read may have started before another window recorded a new paper.
         if (saved.PaperColor.ToArgb() != target.PaperColor.ToArgb() || saved.PaperRevision != target.PaperRevision) return false;
-        pins[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, paper, revision, saved.FloatieEmoji);
+        Floaties[index] = new SavedPage(saved.Id, saved.Caption, saved.Link, saved.Location, paper, revision, saved.FloatieEmoji);
         return true;
     }
 
@@ -1112,6 +1173,14 @@ internal sealed partial class SessionStore
                     if (WorkingSet.IsFixedTool(id)) repaired = true;
                     else if (!String.IsNullOrEmpty(id)) state.PlaceTool(id, true);
                 }
+                // The previous writer persisted its default as a Settings-only list.
+                // Tag new writes so moving those commands back to the strip sticks.
+                if (placements.Attribute("layout") == null && state.MenuTools.SequenceEqual(new[] { "Settings" }))
+                {
+                    state.MenuTools.Clear();
+                    state.MenuTools.AddRange(WorkingSet.DefaultMenuTools);
+                    repaired = true;
+                }
             }
             foreach (var tool in options.Elements("hiddenTool"))
             {
@@ -1135,7 +1204,10 @@ internal sealed partial class SessionStore
             }
             state.ShowNotebookLabels = (bool?)options.Attribute("showLabels") ?? true;
             state.GroupByNotebook = (bool?)options.Attribute("groupByNotebook") ?? true;
+            state.AlphabeticalGroups = (bool?)options.Attribute("alphabeticalGroups") ?? false;
+            state.NotebookGroupOrder.AddRange(options.Elements("groupPosition").Select(e => (string)e.Attribute("key")).Where(k => !String.IsNullOrEmpty(k)));
             state.ShowNativeSectionTabs = (bool?)options.Attribute("showNativeSectionTabs") ?? true;
+            state.ShowNativePageList = (bool?)options.Attribute("showNativePageList") ?? true;
             // 0.2.13 and 0.2.14 wrote showEmptyPage=false even when the user never chose it.
             // Only an opt-out saved under the new default should protect the last tab.
             state.ShowEmptyPage = !((bool?)options.Attribute("keepLastTabOpen") ?? false);
@@ -1200,9 +1272,24 @@ internal sealed partial class SessionStore
         if (version == "4" || version == "5")
             foreach (var element in Pages(root.Element("floaties"))) WorkingSet.Keep(state.Floaties, ReadPage(element, true));
         if (version == "5")
-            foreach (var element in root.Element("floaties").Elements("live").Elements("page"))
-                WorkingSet.Keep(state.LiveFloaties, ReadPage(element,true));
+        {
+            foreach (var trial in root.Element("floaties").Elements("live"))
+            {
+                // Keep the original shelf order and appearance when both buttons pinned the same page.
+                foreach (var element in trial.Elements("page"))
+                {
+                    var page = ReadPage(element, true);
+                    var current = state.Floaties.Find(page.Matches);
+                    WorkingSet.Keep(state.Floaties, current == null ? page : new SavedPage(current.Id, current.Caption,
+                        current.Link.Length == 0 ? page.Link : current.Link, current.Location ?? page.Location,
+                        current.PaperColor.IsEmpty ? page.PaperColor : current.PaperColor,
+                        current.PaperColor.IsEmpty ? page.PaperRevision : current.PaperRevision, current.FloatieEmoji ?? page.FloatieEmoji));
+                }
+                repaired = true;
+            }
+        }
         repaired |= state.MergeDuplicateTabs();
+        state.RefreshGroupOrder();
         state.ResolveSyncedArtwork();
         repaired |= state.MigrateBookmarkPatterns();
         return state;
@@ -1233,6 +1320,7 @@ internal sealed partial class SessionStore
             {
                 memory.MergeDuplicateTabs();
                 memory.ResolveNotebookPins();
+                memory.RefreshGroupOrder();
                 memory.Revision = Guid.NewGuid().ToString("N");
             }
             return memory;
@@ -1246,6 +1334,7 @@ internal sealed partial class SessionStore
             if (!changed && !repaired) return state;
             if (changed) state.MergeDuplicateTabs();
             state.ResolveNotebookPins();
+            state.RefreshGroupOrder();
             state.Revision = Guid.NewGuid().ToString("N");
             var root = Serialize(state);
             string temporary = path + "." + state.Revision + ".tmp";
@@ -1270,7 +1359,9 @@ internal sealed partial class SessionStore
                 state.Killswitch ? new XAttribute("killswitch", true) : null, new XAttribute("coloredLabels", state.ThemesEnabled), new XAttribute("theme", state.Theme),
                 state.UseThemeSuite ? new XAttribute("useThemeSuite", true) : null,
                 new XAttribute("showLabels", state.ShowNotebookLabels), new XAttribute("groupByNotebook", state.GroupByNotebook),
+                state.AlphabeticalGroups ? new XAttribute("alphabeticalGroups", true) : null,
                 new XAttribute("showNativeSectionTabs", state.ShowNativeSectionTabs),
+                new XAttribute("showNativePageList", state.ShowNativePageList),
                 state.ShowEmptyPage ? null : new XAttribute("keepLastTabOpen", true),
                 new XAttribute("showEmptyPage", state.ShowEmptyPage), new XAttribute("closedLastTab", state.ClosedLastTab),
                 new XAttribute("labelAlignment", state.LabelAlignment),
@@ -1282,6 +1373,7 @@ internal sealed partial class SessionStore
                 state.SuiteArtwork.Where(pair => pair.Value.HasChoices).OrderBy(pair => pair.Key).Select(pair =>
                     new XElement("themeArtwork", new XAttribute("theme", pair.Key), pair.Value.WriteXml())),
                 state.PinnedNotebookKeys.Select(key => new XElement("pinnedNotebook", new XAttribute("key", key))),
+                state.NotebookGroupOrder.Select(key => new XElement("groupPosition", new XAttribute("key", key))),
                 state.CollapsedGroups.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                     .Select(pair => new XElement(pair.Key == WorkingSet.PinnedGroupKey ? "collapsedPinned" : "collapsedNotebook",
                         pair.Key == WorkingSet.PinnedGroupKey ? null : new XAttribute("key", pair.Key),
@@ -1292,7 +1384,7 @@ internal sealed partial class SessionStore
                     g.Expanded ? new XAttribute("expanded", true) : null,
                     g.SelectedTab == null ? null : new XAttribute("selected", g.SelectedTab),
                     g.Books.Select(book => new XElement("book", new XAttribute("key", book))))),
-                new XElement("menuTools", state.MenuTools.Select(id => new XElement("tool", new XAttribute("id", id)))),
+                new XElement("menuTools", new XAttribute("layout", 2), state.MenuTools.Select(id => new XElement("tool", new XAttribute("id", id)))),
                 state.HiddenTools.OrderBy(id => id, StringComparer.Ordinal).Select(id => new XElement("hiddenTool", new XAttribute("id", id))),
                 state.StripEffects.OrderBy(p => p.Key).Select(p => new XElement("stripEffect", new XAttribute("theme", p.Key), new XAttribute("name", p.Value))),
                 state.HiddenStripImages.OrderBy(theme => theme).Select(theme => new XElement("hiddenStripImage", new XAttribute("theme", theme))),
@@ -1311,8 +1403,7 @@ internal sealed partial class SessionStore
                     section.RetainedAfterPageRemoval ? new XAttribute("retainedAfterPageRemoval", true) : null,
                     section.Notebook.ToXml(), section.SectionXml())),
                 state.Bookmarks.Select(page => page.ToXml(includeBookmarkSettings: true))),
-            new XElement("floaties", state.Floaties.Select(page => page.ToXml(true)),
-                state.LiveFloaties.Count == 0 ? null : new XElement("live", state.LiveFloaties.Select(page => page.ToXml(true)))));
+            new XElement("floaties", state.Floaties.Select(page => page.ToXml(true))));
     }
     private FileStream LockForWrite()
     {

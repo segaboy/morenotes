@@ -69,7 +69,7 @@ internal sealed class FloatieViewer : Form
             else
             {
                 var header = new DockPanel();
-                RenderMode = new TextBlock { Text = "Canvas trial", Foreground = FloatieContent.Brush(page.Foreground),
+                RenderMode = new TextBlock { Text = "Loading page…", Foreground = FloatieContent.Brush(page.Foreground),
                     FontSize = 11, VerticalAlignment = Wpf.VerticalAlignment.Center, Margin = new Wpf.Thickness(8,0,4,0) };
                 header.Children.Add(RenderMode);
                 header.Children.Add(OpenTabButton);
@@ -95,7 +95,9 @@ internal sealed class FloatieViewer : Form
         Controls.Add(host);
         try
         {
-            if (publishArchive == null) native = FloatieXpsExport.Open(publishLayout, paper, page.Foreground);
+            // Only a layout-only source can use the fixed document viewer.
+            if (publishArchive == null && publishLayout != null)
+                native = FloatieXpsExport.Open(publishLayout, paper, page.Foreground);
             if (native != null)
             {
                 documentView = native.Page.View;

@@ -68,11 +68,12 @@ internal static class PickerCreationTests
         return false;
     }
 
-    internal static void CheckOutline(HierarchyPickerMenu menu)
+    internal static void CheckOutline(ToolStripDropDown menu)
     {
         var palette = (TabRenderer)menu.Renderer;
         int radius = TabRenderer.CornerRadius(palette.Dpi), edge = Math.Max(1, HostChrome.Px(1, palette.Dpi));
-        Check(menu.Padding == new Padding(edge), "All four picker sides must reserve exactly the border width.");
+        if (menu is HierarchyPickerMenu)
+            Check(menu.Padding == new Padding(edge), "All four picker sides must reserve exactly the border width.");
         int border = (palette.HighContrast ? palette.Ink : palette.Hover).ToArgb();
         using (var painted = new Bitmap(menu.Width, menu.Height))
         {
@@ -226,6 +227,15 @@ internal static class PickerCreationTests
                 pageMenu.Items[0].Text == "New page", "Nested and right-click page lists must share the same layout and section color.");
             Check(direct.Width == HostChrome.Px(420, palette.Dpi), "Long titles and the scrollbar must fit inside the overall width cap.");
             CheckScrollableList(direct, work);
+            var rail = NativeLayout.ClientScreenBounds(direct.ScrollBarHandle);
+            int press = unchecked(Environment.TickCount + 1);
+            direct.DismissOnOutsidePress(new Point(rail.Left + rail.Width / 2, rail.Top + rail.Height / 2), press);
+            direct.DismissOnOutsidePress(direct.PointToScreen(new Point(35, 12)), press);
+            Check(direct.Visible, "Clicking the header or native scrollbar must keep the tab picker open.");
+            direct.DismissOnOutsidePress(frame.PointToScreen(new Point(4, 4)), press);
+            Check(!direct.Visible, "Clicking the host outside the tab picker must dismiss it.");
+            picker.ShowSection(direct, location, frame, center);
+            PrototypeTests.SendMessage(direct.Handle, 0x0115, (IntPtr)7, direct.ScrollBarHandle);
             PrototypeTests.LeftClickItem(direct.Items[0]);
             Check(createdIn == location.SectionId, "Clicking the pinned New page header after scrolling must invoke its command.");
             frame.Height += 120;

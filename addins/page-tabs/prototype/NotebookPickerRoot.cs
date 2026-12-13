@@ -242,16 +242,26 @@ internal sealed class NotebookPickerRoot
 
 internal sealed class NotebookGroupLabel : ToolStripLabel
 {
-    private readonly Font headingFont;
+    private Font headingFont;
 
-    internal NotebookGroupLabel(HierarchyPickerMenu menu, string text) : base(text)
+    internal NotebookGroupLabel(string text) : base(text)
     {
         AccessibleRole = AccessibleRole.StaticText;
         AccessibleName = text;
         AutoSize = false;
         Margin = Padding.Empty;
-        headingFont = new Font(menu.Font, menu.Font.Style | FontStyle.Bold);
-        Font = headingFont;
+    }
+    internal NotebookGroupLabel(HierarchyPickerMenu menu, string text) : this(text) { SetMetrics(menu); }
+
+    internal void SetMetrics(HierarchyPickerMenu menu)
+    {
+        if (headingFont == null || !headingFont.FontFamily.Equals(menu.Font.FontFamily) ||
+            headingFont.SizeInPoints != menu.Font.SizeInPoints)
+        {
+            var previous = headingFont;
+            Font = headingFont = new Font(menu.Font, menu.Font.Style | FontStyle.Bold);
+            if (previous != null) previous.Dispose();
+        }
         uint dpi = ((TabRenderer)menu.Renderer).Dpi;
         Height = Math.Max(HostChrome.Px(23, dpi), Font.Height + HostChrome.Px(4, dpi));
     }
@@ -272,6 +282,6 @@ internal sealed class NotebookGroupLabel : ToolStripLabel
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing) headingFont.Dispose();
+        if (disposing && headingFont != null) headingFont.Dispose();
     }
 }

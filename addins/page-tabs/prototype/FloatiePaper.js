@@ -3,6 +3,22 @@
     const root = document.documentElement;
     const body = document.body;
     if (!body) return false;
+    // Desktop OneNote adds a separate credit after the document. Exclude only
+    // that export block, never text inside an outline or a table.
+    const last = body.lastElementChild;
+    if (document.querySelector('meta[name="ProgId"][content="OneNote.File"]') &&
+        last && last.tagName === 'DIV' && last.previousElementSibling && !last.attributes.length &&
+        last.children.length === 2 && last.firstElementChild.tagName === 'P' &&
+        last.firstElementChild.innerHTML.trim() === '&nbsp;' && last.lastElementChild.tagName === 'P' &&
+        !last.lastElementChild.children.length && last.lastElementChild.style.fontSize === '9pt' &&
+        last.textContent.trim() === 'Created with OneNote.') last.remove();
+
+    // The Office font cache is optional. Stay in the same sans-serif family
+    // when Windows and Office both lack the requested Aptos face.
+    for (const e of [body, ...body.querySelectorAll('[style*="Aptos" i]')]) {
+        if (/^["']?Aptos(?: Display| Narrow)?["']?$/i.test(e.style.fontFamily))
+            e.style.fontFamily += ', Calibri, "Segoe UI", sans-serif';
+    }
     root.style.setProperty('color-scheme', 'only ' + scheme, 'important');
     for (const element of [root, body]) {
         element.style.setProperty('background-color', paper, 'important');

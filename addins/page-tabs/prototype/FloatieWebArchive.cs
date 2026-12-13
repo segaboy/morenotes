@@ -28,8 +28,12 @@ internal sealed class FloatieWebArchive
 
     internal FloatieWebArchive(string path)
     {
-        if (new FileInfo(path).Length > 64L * 1024 * 1024) throw new IOException("Archive exceeds the viewer's memory limit.");
-        string archive = File.ReadAllText(path, Encoding.GetEncoding(28591));
+        string archive;
+        using (var file = FloatiePaperExport.OpenPublishedFile(path))
+        {
+            if (file.Length > 64L * 1024 * 1024) throw new IOException("Archive exceeds the viewer's memory limit.");
+            using (var reader = new StreamReader(file, Encoding.GetEncoding(28591))) archive = reader.ReadToEnd();
+        }
         int offset = 0;
         var headers = FloatiePaperExport.Headers(archive, ref offset);
         var type = new ContentType(FloatiePaperExport.Header(headers, "Content-Type"));

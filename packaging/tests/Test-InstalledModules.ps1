@@ -27,6 +27,17 @@ function Check-Owner([string]$Id) {
     }
     throw "$Id did not start its installed helper."
 }
+function Check-PageMenuCopy($Module) {
+    if ([version]$Module.Version -lt [version]'0.2.12') { return }
+    $dll = Get-Item -Path (Join-Path (Split-Path $Module.Executable) 'MoreTabs.PageMenu.*.dll')
+    $clsid = ([guid]($dll.BaseName.Split('.')[-1])).ToString('B')
+    $codeBase = (Get-ItemProperty "HKCU:\Software\Classes\CLSID\$clsid\InprocServer32").CodeBase
+    $cached = ([uri]$codeBase).LocalPath
+    $digest = (Get-FileHash -LiteralPath $dll.FullName).Hash
+    if ((Split-Path (Split-Path $cached) -Leaf) -ne $digest -or (Get-FileHash -LiteralPath $cached).Hash -ne $digest) {
+        throw 'The registered page menu does not match the installed build.'
+    }
+}
 $marker = $null
 try {
     $stable = Join-Path $ExtractedPackages 'Stable'
@@ -34,6 +45,7 @@ try {
     Invoke-TestMsi /i (Join-Path $stable 'MoreTabs.msi')
     $initial = Get-ItemProperty "$base\MoreTabs"
     if (!(Test-Path -LiteralPath $initial.Executable) -or (Test-Path "$base\MoreNotes.Tray")) { throw 'Standalone install failed.' }
+    Check-PageMenuCopy $initial
     Check-Owner 'MoreTabs'
     if ((Get-ItemProperty $menu).LoadBehavior -ne 3) { throw 'Native page menu registration missing.' }
     $folder = [IO.Directory]::CreateDirectory($data).FullName
@@ -46,6 +58,7 @@ try {
         $previous = Get-ItemProperty "$base\$id"
         Invoke-TestMsi /i (Join-Path $dev "$id.msi")
         $current = Get-ItemProperty "$base\$id"
+        if ($id -eq 'MoreTabs') { Check-PageMenuCopy $current }
         if ([version]$current.Version -lt [version]$previous.Version) { throw 'Incorrect upgrade direction.' }
         if ($current.Version -ne $previous.Version) {
             Invoke-TestMsi /i (Join-Path $stable "$id.msi") -ExpectBlock

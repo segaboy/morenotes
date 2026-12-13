@@ -68,6 +68,7 @@ internal sealed partial class NativeLayout
     {
         int top = body.Top + NativeSectionHeader.HeightFor(Dpi);
         var span = pages == IntPtr.Zero ? editor : Rectangle.Union(editor, pagesBox);
+        plan.PageList = pages;
         plan.Header = Rectangle.FromLTRB(span.Left, body.Top, span.Right, top);
         if (pages != IntPtr.Zero)
             plan.Place(pages, Rectangle.FromLTRB(pagesBox.Left, top, pagesBox.Right, pagesBox.Bottom));

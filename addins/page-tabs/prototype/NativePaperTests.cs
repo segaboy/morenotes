@@ -11,6 +11,20 @@ internal static class NativePaperTests
         foreach (uint dpi in new uint[] { 96, 144, 192 })
         {
             var canvas = new Rectangle(-1100, 80, HostChrome.Px(540, dpi), HostChrome.Px(340, dpi));
+            var paper = Color.FromArgb(216, 236, 207);
+            foreach (bool left in new[] { false, true })
+            {
+                var extended = canvas;
+                int hidden = HostChrome.Px(206, dpi);
+                extended.Width += hidden;
+                if (left) extended.X -= hidden;
+                var observed = NativePaper.SampleVisible(extended, canvas, p => {
+                    if (!canvas.Contains(p)) throw new InvalidOperationException("Sampled past the OneNote frame.");
+                    return paper;
+                }, dpi);
+                if (observed.ToArgb() != paper.ToArgb())
+                    throw new InvalidOperationException("Hiding the page list lost the green paper.");
+            }
             foreach (var solid in new[] { green, muted, Color.White, dark })
             {
                 var result = NativePaper.Sample(canvas, p => {

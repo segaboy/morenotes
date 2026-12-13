@@ -3,14 +3,19 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 
+internal enum GroupDropAction { Combine, Before, After }
+internal delegate NotebookTabLabel GroupHitTest(Point pointer, NotebookTabLabel source, out GroupDropAction action);
+
 // Capture stays on the source caption so crossing native child-window boundaries
 // never turns the release into a tab click or changes the OneNote page.
 internal sealed class GroupDrag : IDisposable
 {
     internal const int HoldMilliseconds = 500;
-    private readonly Func<Point, NotebookTabLabel> hitTest;
-    private readonly Action<string, string> combine;
-    private readonly Action<NotebookTabLabel, NotebookTabLabel, int> preview;
+    internal const int GapMilliseconds = 100;
+    private readonly GroupHitTest hitTest;
+    private readonly Action<string, string, GroupDropAction> drop;
+    private readonly Action<NotebookTabLabel, NotebookTabLabel, GroupDropAction, int> preview;
+    private GroupDropAction action;
     private readonly Timer timer = new Timer { Interval = 16 };
     private readonly Stopwatch hover = new Stopwatch();
     private NotebookTabLabel source, target;
@@ -22,17 +27,17 @@ internal sealed class GroupDrag : IDisposable
     internal bool SuppressClick { get; private set; }
     internal bool Dragging { get { return source != null && SuppressClick; } }
 
-    internal GroupDrag(Func<Point, NotebookTabLabel> hitTest, Action<string, string> combine,
-        Action<NotebookTabLabel, NotebookTabLabel, int> preview)
+    internal GroupDrag(GroupHitTest hitTest, Action<string, string, GroupDropAction> drop,
+        Action<NotebookTabLabel, NotebookTabLabel, GroupDropAction, int> preview)
     {
         this.hitTest = hitTest;
-        this.combine = combine;
+        this.drop = drop;
         this.preview = preview;
         timer.Tick += delegate { Advance(); };
     }
     internal void Attach(NotebookTabLabel label)
     {
-        label.AccessibleDescription += " Drag this label onto another notebook group. When its frame reaches full strength, release to combine the groups.";
+        label.AccessibleDescription += " Drag to the gap between notebooks to move the group. Hold over the middle of another group until its frame is solid to combine.";
         label.MouseDown += delegate(object sender, MouseEventArgs e) {
             if (e.Button != MouseButtons.Left) return;
             Cancel();
@@ -51,8 +56,9 @@ internal sealed class GroupDrag : IDisposable
             Track(label.PointToScreen(e.Location));
             string key = target != null && target.DropReady ? target.GroupKey : null;
             string from = label.GroupKey;
+            var chosen = action;
             Cancel();
-            if (key != null) combine(key, from);
+            if (key != null) drop(key, from, chosen);
         };
         label.MouseCaptureChanged += delegate { if (source == label && !label.Capture) Cancel(); };
         label.VisibleChanged += delegate { if (!label.Visible) Forget(label); };
@@ -82,24 +88,26 @@ internal sealed class GroupDrag : IDisposable
         // Mouse capture supplies movement even outside the strip. While stationary, the
         // timer advances the same target without consulting a second cursor coordinate.
         if (!Dragging) return;
-        var next = hitTest(pointer);
-        if (next == source) next = null;
-        if (next != target)
+        GroupDropAction nextAction;
+        var next = hitTest(pointer, source, out nextAction);
+        if (next != target || nextAction != action)
         {
             ClearTarget();
             target = next;
+            action = nextAction;
             hover.Restart();
         }
         if (target != null)
         {
-            double t = Math.Min(1.0, hover.Elapsed.TotalMilliseconds / HoldMilliseconds);
-            target.DropReady = t >= 1.0;
-            // Ease from nearly transparent to solid. With reduced motion, use two distinct steps.
+            bool combine = action == GroupDropAction.Combine;
+            double t = Math.Min(1.0, hover.Elapsed.TotalMilliseconds / (combine ? HoldMilliseconds : GapMilliseconds));
+            target.DropReady = !combine || t >= 1.0;
+            // A gap accepts the drop on its first frame. Only combining requires a dwell.
             int strength = AllowAnimation ? 8 + (int)(247 * t * t * (3 - 2 * t)) : target.DropReady ? 255 : 72;
             if (strength != opacity)
             {
                 opacity = strength;
-                preview(target, source, opacity);
+                preview(target, source, action, opacity);
             }
         }
     }
@@ -111,7 +119,7 @@ internal sealed class GroupDrag : IDisposable
         if (previous != null)
         {
             previous.DropReady = false;
-            preview(previous, null, 0);
+            preview(previous, null, action, 0);
         }
     }
     private void Cancel()

@@ -10,11 +10,11 @@ using System.Windows.Forms;
 internal class HierarchyPickerMenu : ToolStripDropDown
 {
     private Rectangle editorArea, popupArea;
-    private int widthLimit, contentHeight, offset, wheelRemainder;
-    private bool measurePages, layingOut, scrolling, printing;
+    private int widthLimit, heightLimit, contentHeight, offset, wheelRemainder;
+    private bool measurePages, layingOut, scrolling;
     private Size fitted;
     private readonly PickerScrollBar scrollBar = new PickerScrollBar();
-    private readonly PickerCorners corners = new PickerCorners();
+    private readonly PickerCorners corners;
     private PickerCommandItem header;
     private int HeaderHeight { get { return header == null ? 0 : header.Height + header.Margin.Vertical; } }
     private int BodyTop { get { return Padding.Top + HeaderHeight; } }
@@ -25,6 +25,7 @@ internal class HierarchyPickerMenu : ToolStripDropDown
 
     internal HierarchyPickerMenu()
     {
+        corners = new PickerCorners(this, base.WndProc);
         AutoSize = false;
         LayoutStyle = ToolStripLayoutStyle.Flow;
         var flow = (FlowLayoutSettings)LayoutSettings;
@@ -64,11 +65,13 @@ internal class HierarchyPickerMenu : ToolStripDropDown
         }
     }
 
-    internal void Configure(int logicalWidth, Color accent, bool fitTitles)
+    internal void Configure(int logicalWidth, Color accent, bool fitTitles, int logicalHeight = 0)
     {
         Accent = accent;
         measurePages = fitTitles;
         widthLimit = Math.Min(popupArea.Width, HostChrome.Px(logicalWidth, ((TabRenderer)Renderer).Dpi));
+        heightLimit = logicalHeight <= 0 ? popupArea.Height : Math.Min(popupArea.Height,
+            HostChrome.Px(logicalHeight, ((TabRenderer)Renderer).Dpi));
         offset = wheelRemainder = 0;
         scrollBar.SetPalette((TabRenderer)Renderer);
     }
@@ -112,7 +115,7 @@ internal class HierarchyPickerMenu : ToolStripDropDown
                     if (item == header) commandWidth = width + item.Margin.Horizontal;
                     else wanted = Math.Max(wanted, width + item.Margin.Horizontal);
                 }
-                int height = Math.Min(popupArea.Height, contentHeight + Padding.Vertical);
+                int height = Math.Min(heightLimit, contentHeight + Padding.Vertical);
                 int bar = contentHeight + Padding.Vertical > height ? BarWidth : 0;
                 fitted = new Size(measurePages ? Math.Min(widthLimit, Math.Max(commandWidth, wanted + bar) + Padding.Horizontal) : widthLimit, Math.Max(1, height));
                 Size = fitted;
@@ -129,39 +132,11 @@ internal class HierarchyPickerMenu : ToolStripDropDown
         finally { layingOut = false; }
     }
 
-    private void UpdateOutline()
-    {
-        if (corners == null || !IsHandleCreated || !Visible) return;
-        var palette = Renderer as TabRenderer;
-        if (palette != null) corners.Update(this, palette);
-        else { corners.Dispose(); Region = null; }
-    }
-
-    protected override void OnVisibleChanged(EventArgs e)
-    {
-        base.OnVisibleChanged(e);
-        if (Visible) UpdateOutline();
-        else if (corners != null) corners.Dispose();
-    }
-
-    protected override void OnOpened(EventArgs e)
-    {
-        base.OnOpened(e);
-        corners.Align(this);
-    }
-
-    protected override void OnSizeChanged(EventArgs e)
-    {
-        base.OnSizeChanged(e);
-        UpdateOutline();
-    }
-
     protected override void OnRendererChanged(EventArgs e)
     {
         base.OnRendererChanged(e);
         var palette = Renderer as TabRenderer;
         if (palette != null) Padding = new Padding(PickerCorners.BorderWidth(palette.Dpi));
-        UpdateOutline();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -169,9 +144,7 @@ internal class HierarchyPickerMenu : ToolStripDropDown
         if (header == null || offset == 0) base.OnPaint(e);
         else PaintScrolledList(e);
 
-        // If Windows could not create the composited edge, draw the outline on the menu itself.
-        if (!printing && corners.Handle == IntPtr.Zero && Renderer is TabRenderer)
-            PickerCorners.PaintBorder(e.Graphics, ClientRectangle, (TabRenderer)Renderer);
+        corners.PaintFallback(e.Graphics);
     }
 
     private void PaintScrolledList(PaintEventArgs e)
@@ -228,19 +201,29 @@ internal class HierarchyPickerMenu : ToolStripDropDown
         ScrollTo(offset - ticks * (lines < 0 ? ViewHeight : lines * LineHeight));
     }
 
+    public override bool PreProcessMessage(ref Message message)
+    {
+        // WinForms may move the selection during command-key routing or dialog-key routing.
+        // Consult the final selection in the menu that received the original key.
+        bool handled = base.PreProcessMessage(ref message);
+        if (message.Msg == 0x0100) RevealSelection((Keys)message.WParam.ToInt32());
+        return handled;
+    }
+
     protected override bool ProcessDialogKey(Keys keyData)
     {
         bool handled = base.ProcessDialogKey(keyData);
-        if (handled && (keyData == Keys.Down || keyData == Keys.Up || keyData == Keys.Home || keyData == Keys.End))
-        {
-            var item = Items.Cast<ToolStripItem>().FirstOrDefault(i => i.Selected);
-            if (item != null && item != header)
-            {
-                if (item.Bounds.Top < BodyTop) ScrollTo(offset + item.Bounds.Top - BodyTop);
-                else if (item.Bounds.Bottom > Height - Padding.Bottom) ScrollTo(offset + item.Bounds.Bottom - Height + Padding.Bottom);
-            }
-        }
+        if (handled) RevealSelection(keyData);
         return handled;
+    }
+
+    private void RevealSelection(Keys key)
+    {
+        if (!Visible || MaximumOffset == 0 || (key != Keys.Down && key != Keys.Up && key != Keys.Home && key != Keys.End)) return;
+        var item = Items.Cast<ToolStripItem>().FirstOrDefault(i => i.Selected);
+        if (item == null || item == header) return;
+        if (item.Bounds.Top < BodyTop) ScrollTo(offset + item.Bounds.Top - BodyTop);
+        else if (item.Bounds.Bottom > Height - Padding.Bottom) ScrollTo(offset + item.Bounds.Bottom - Height + Padding.Bottom);
     }
 
     // WinForms can reposition an owned dropdown after layout, using the monitor's
@@ -309,12 +292,10 @@ internal class HierarchyPickerMenu : ToolStripDropDown
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        UpdateOutline();
         SyncScrollBar();
     }
     protected override void OnHandleDestroyed(EventArgs e)
     {
-        if (corners != null) corners.Dispose();
         if (scrollBar != null && scrollBar.Handle != IntPtr.Zero)
         {
             scrollBar.HideFace();
@@ -325,21 +306,6 @@ internal class HierarchyPickerMenu : ToolStripDropDown
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0046 && !popupArea.IsEmpty) FitToAnchorArea(m.LParam); // WM_WINDOWPOSCHANGING
-        // A printed menu omits its separate edge window. Include the same outline
-        // after Windows has painted the client and any requested child controls.
-        if ((m.Msg == 0x0318 || (m.Msg == 0x0317 && (m.LParam.ToInt64() & 4) != 0)) && // WM_PRINTCLIENT or WM_PRINT + PRF_CLIENT
-            !printing && m.WParam != IntPtr.Zero && Renderer is TabRenderer)
-        {
-            printing = true;
-            try
-            {
-                base.WndProc(ref m);
-                using (var graphics = Graphics.FromHdc(m.WParam))
-                    PickerCorners.PaintBorder(graphics, ClientRectangle, (TabRenderer)Renderer);
-            }
-            finally { printing = false; }
-            return;
-        }
         if (m.Msg == 0x0115 && scrollBar != null && m.LParam == scrollBar.Handle && MaximumOffset > 0) // WM_VSCROLL
         {
             switch ((int)m.WParam.ToInt64() & 0xffff)
@@ -357,9 +323,7 @@ internal class HierarchyPickerMenu : ToolStripDropDown
             }
             return;
         }
-        base.WndProc(ref m);
-        // Windows may reorder a cascading popup without changing its screen location.
-        if (m.Msg == 0x0047 && Visible && corners != null && corners.Handle != IntPtr.Zero) // WM_WINDOWPOSCHANGED
-            corners.Align(this);
+        if (corners == null) base.WndProc(ref m);
+        else corners.ProcessMenuMessage(ref m);
     }
 }

@@ -9,12 +9,11 @@ internal sealed class FloatiePicker : FloatiePageButton
 {
     internal readonly HierarchyPickerMenu Choices = new HierarchyPickerMenu { ShowItemToolTips = true };
 
-    internal FloatiePicker(PageStrip strip, IPages pages, Action<SavedPage> keep, ToolStripItem[] footer, bool live = false)
+    internal FloatiePicker(PageStrip strip, IPages pages, Action<SavedPage> keep, ToolStripItem[] footer)
     {
-        Live = live;
-        AccessibleName = live ? "Add experimental Floatie" : "Add Floatie";
+        AccessibleName = "Add Floatie";
         AccessibleRole = AccessibleRole.ButtonDropDown;
-        AccessibleDescription = live ? "Test the OneNote screen canvas for a pinned page" : "Add a page or Sticky Note as a Floatie";
+        AccessibleDescription = "Add a page or Sticky Note as a Floatie";
         Enabled = pages != null;
         var hierarchy = new HierarchyPicker(pages, keep, null);
         Choices.Items.AddRange(footer);
@@ -29,8 +28,7 @@ internal sealed class FloatiePicker : FloatiePageButton
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        if (Live) Triangle(e.Graphics, ArtworkBounds, false);
-        else if (Palette != null) Palette.PaintToolIcon(e.Graphics, ArtworkBounds, ToolIcon.Floatie, ForeColor, true);
+        if (Palette != null) Palette.PaintToolIcon(e.Graphics, ArtworkBounds, ToolIcon.Floatie, ForeColor, true);
     }
 
     protected override void Dispose(bool disposing)
@@ -40,27 +38,10 @@ internal sealed class FloatiePicker : FloatiePageButton
     }
 }
 
-internal class FloatiePageButton : Button
+internal class FloatiePageButton : CaptionActionButton
 {
-    internal bool Live;
     internal TabRenderer Palette;
-    protected void Triangle(Graphics g, Rectangle box, bool badge)
-    {
-        float side = box.Width * (badge ? .48f : .80f);
-        float x = badge ? box.Right-side : box.Left+(box.Width-side)/2;
-        float y = badge ? box.Bottom-side : box.Top+(box.Height-side)/2;
-        var points = new[] { new PointF(x+side/2,y), new PointF(x+side,y+side*.9f), new PointF(x,y+side*.9f) };
-        var saved = g.Save();
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var fill = new SolidBrush(ForeColor))
-        using (var edge = new Pen(ForeColor.GetBrightness()>.5f ? Color.Black : Color.White, Math.Max(1f,box.Width*.12f)) { LineJoin=LineJoin.Round })
-        {
-            if (badge) g.DrawPolygon(edge,points);
-            g.FillPolygon(fill,points);
-        }
-        g.Restore(saved);
-    }
-    internal string NoteTitle { get { var page = Tag as SavedPage; return page == null ? AccessibleName : (Live ? "Canvas trial: " : "") + page.BookmarkTitle; } }
+    internal string NoteTitle { get { var page = Tag as SavedPage; return page == null ? AccessibleName : page.BookmarkTitle; } }
     private string cachedEmoji;
     private Size cachedSize;
     private Color cachedInk;
@@ -88,19 +69,6 @@ internal class FloatiePageButton : Button
         }
     }
 
-    internal FloatiePageButton()
-    {
-        FlatStyle = FlatStyle.Flat;
-        FlatAppearance.BorderSize = 0;
-        UseVisualStyleBackColor = false;
-        // ButtonBase is opaque by default. Let WinForms paint the parent caption
-        // (including its current effect frame) behind the outline of the page.
-        SetStyle(ControlStyles.Opaque, false);
-        SetStyle(ControlStyles.Selectable, false);
-        SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        BackColor = Color.Transparent;
-        TabStop = false;
-    }
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
@@ -109,7 +77,6 @@ internal class FloatiePageButton : Button
         if (page.FloatieEmoji != null)
         {
             DrawEmoji(g, page.FloatieEmoji, GlyphBounds);
-            if (Live) Triangle(g,ArtworkBounds,true);
             return;
         }
         var box = ArtworkBounds;
@@ -122,7 +89,6 @@ internal class FloatiePageButton : Button
         g.ScaleTransform(scale, scale);
         DrawPage(g, page);
         g.Restore(state);
-        if (Live) Triangle(g,ArtworkBounds,true);
     }
 
     private void DrawEmoji(Graphics g, string emoji, Rectangle box)
@@ -186,7 +152,6 @@ internal class FloatiePageButton : Button
 internal sealed class FloatieShelf : IDisposable
 {
     internal readonly FloatiePicker Picker;
-    internal FloatieShelf LiveShelf;
     internal const string PickerId = "Floaties";
     private readonly List<FloatiePageButton> icons = new List<FloatiePageButton>();
     private readonly ContextMenuStrip iconMenu = new ContextMenuStrip();
@@ -197,7 +162,7 @@ internal sealed class FloatieShelf : IDisposable
     private List<SavedPage> references = new List<SavedPage>();
 
     internal FloatieShelf(PageStrip strip, IPages pages, Action<SavedPage> keep, Action<SavedPage, Func<Rectangle>> open,
-        Action<SavedPage> remove, Action<SavedPage, string> changeIcon, Action<bool> showStickyPicker, Action<SavedPage> inTab = null)
+        Action<SavedPage> remove, Action<SavedPage, string> changeIcon, Action<bool> showStickyPicker, Action<SavedPage> inTab)
     {
         this.strip = strip;
         this.open = open;
@@ -205,17 +170,18 @@ internal sealed class FloatieShelf : IDisposable
         // Removing the last Floatie disposes its button while the command is
         // still being dispatched. The shelf owns the menu across button changes.
         SavedPage target = null;
-        if (inTab != null) iconMenu.Items.Add("Open in tab",null,delegate { if (target != null) inTab(target); });
+        var openTab = iconMenu.Items.Add("Open in tab", null, delegate { if (target != null) inTab(target); });
         var reset = AddIconCommands(iconMenu.Items, () => target);
         iconMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
             var icon = iconMenu.SourceControl as FloatiePageButton;
             target = icon == null ? null : icon.Tag as SavedPage;
             if (target == null) { e.Cancel = true; return; }
+            openTab.Available = !StickyNotes.IsSticky(target) && !CloudStickyNotes.IsNote(target);
             reset.Enabled = target.FloatieEmoji != null;
             notice.HideTitle(icon);
         };
         iconMenu.Items.Add("Remove Floatie", null, delegate { if (target != null) remove(target); });
-        Picker = new FloatiePicker(strip, pages, keep, showStickyPicker == null ? new ToolStripItem[0] : StickyCommands(showStickyPicker), showStickyPicker == null);
+        Picker = new FloatiePicker(strip, pages, keep, StickyCommands(showStickyPicker));
         AttachHint(Picker);
     }
 
@@ -228,7 +194,6 @@ internal sealed class FloatieShelf : IDisposable
 
     internal void Style(TabRenderer palette, Font font)
     {
-        if (LiveShelf != null) LiveShelf.Style(palette,font);
         iconMenu.Renderer = palette;
         Picker.Choices.Renderer = palette.NotebookMenu;
         if (font != null) iconMenu.Font = Picker.Choices.Font = font;
@@ -255,7 +220,7 @@ internal sealed class FloatieShelf : IDisposable
         {
             if (i == icons.Count)
             {
-                var icon = new FloatiePageButton { Live = Picker.Live, ContextMenuStrip = iconMenu, Palette = Picker.Palette };
+                var icon = new FloatiePageButton { ContextMenuStrip = iconMenu, Palette = Picker.Palette };
                 icon.Click += delegate {
                     var page = (SavedPage)icon.Tag;
                     // Another editor may insert or remove references while this preview is open.
@@ -274,7 +239,7 @@ internal sealed class FloatieShelf : IDisposable
                 icons[i].Invalidate();
                 notice.RefreshTitle(icons[i]);
             }
-            icons[i].AccessibleName = (Picker.Live ? "Show experimental Floatie: " : "Show Floatie: ") + pages[i].BookmarkTitle;
+            icons[i].AccessibleName = "Show Floatie: " + pages[i].BookmarkTitle;
         }
     }
 
@@ -320,7 +285,7 @@ internal sealed class FloatieShelf : IDisposable
     // Reserve a full hit target for each pin before assigning space to notebook tabs.
     private int Count(bool showPicker)
     {
-        return icons.Count + (showPicker ? 1 : 0) + (LiveShelf == null ? 0 : LiveShelf.Count(showPicker));
+        return icons.Count + (showPicker ? 1 : 0);
     }
 
     internal int Columns(int availableWidth, uint dpi, bool showPicker)
@@ -341,18 +306,12 @@ internal sealed class FloatieShelf : IDisposable
         int count = Count(showPicker);
         int cell = CellWidth(dpi), rowHeight = HostChrome.CaptionRowHeight(dpi);
         Picker.Visible = showPicker;
-        if (LiveShelf != null) LiveShelf.Picker.Visible = showPicker;
-        // Leave a slot on the preceding row when the two pickers would split.
-        bool wrapPair = showPicker && LiveShelf != null && columns > 1 && count % columns == 1;
         for (int i = 0; i < count && columns > 0; i++)
         {
-            int index = i + (wrapPair && i>=count-2 ? 1 : 0);
-            int column = index % columns, row = index / columns;
-            int slots = Math.Min(columns, count + (wrapPair ? 1 : 0) - row * columns);
+            int column = i % columns, row = i / columns;
+            int slots = Math.Min(columns, count - row * columns);
             int x = label.Width - label.Padding.Right - (slots - column) * cell;
-            var button = i < icons.Count ? icons[i] :
-                LiveShelf != null && i-icons.Count < LiveShelf.icons.Count ? LiveShelf.icons[i-icons.Count] :
-                LiveShelf != null && i==count-2 ? LiveShelf.Picker : Picker;
+            var button = i < icons.Count ? icons[i] : Picker;
             button.Bounds = new Rectangle(x, row * rowHeight, cell, Math.Min(label.Height, rowHeight));
         }
         int width = columns * cell;
@@ -365,7 +324,6 @@ internal sealed class FloatieShelf : IDisposable
 
     public void Dispose()
     {
-        if (LiveShelf != null) LiveShelf.Dispose();
         Picker.Dispose();
         notice.Dispose();
         iconMenu.Dispose();

@@ -32,7 +32,11 @@ internal sealed class FloatiePaperResolver
             if (sample.IsEmpty) return;
             var stamp = revision();
             Color paper;
-            if (currentPage() == liveId && TryCanvas(reference, liveId, stamp, sample, out paper)) save(paper, stamp);
+            if (currentPage() != liveId || !TryCanvas(reference, liveId, stamp, sample, out paper)) return;
+            // The hierarchy and page XML can report different modification times.
+            // Don't replace a verified page stamp just because we sampled the same color.
+            if (paper.ToArgb() != reference.PaperColor.ToArgb() || String.IsNullOrEmpty(reference.PaperRevision))
+                save(paper, stamp);
         }
         catch (COMException) { } // OneNote can close or switch pages during observation.
     }

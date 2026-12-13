@@ -16,7 +16,9 @@ internal sealed class ThemeCatalog
     private readonly Dictionary<string, Entry> files = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
     internal int Revision { get; private set; }
     private static readonly string[] legacyIds = { "alf", "dream-theater", "marillion", "racecar", "robocop", "zappa" };
-    private static readonly Lazy<ThemeDefinition[]> sampleModules = new Lazy<ThemeDefinition[]>(() => legacyIds.Select(id => {
+    private static readonly string[] bundledLegacyIds = legacyIds.Where(id =>
+        typeof(ThemeCatalog).Assembly.GetManifestResourceInfo(id + ".moretabstheme") != null).ToArray();
+    private static readonly Lazy<ThemeDefinition[]> sampleModules = new Lazy<ThemeDefinition[]>(() => bundledLegacyIds.Select(id => {
         using (var stream = typeof(ThemeCatalog).Assembly.GetManifestResourceStream(id + ".moretabstheme"))
         using (var archive = new ZipArchive(stream, ZipArchiveMode.Read)) return ThemePackage.Read(archive);
     }).ToArray());
@@ -36,7 +38,7 @@ internal sealed class ThemeCatalog
         if (File.Exists(marker)) return;
         Directory.CreateDirectory(folder);
         if (existingProfile)
-            foreach (var id in legacyIds)
+            foreach (var id in bundledLegacyIds)
             {
                 string dest = Path.Combine(folder, "theme-" + id + ".moretabstheme");
                 if (File.Exists(dest)) continue;

@@ -74,7 +74,7 @@ internal sealed class ThemeSprites
         }
     }
 
-    private static Bitmap Load(string name, bool optional = false)
+    internal static Bitmap Load(string name, bool optional = false)
     {
         using (var stream = typeof(ThemeSprites).Assembly.GetManifestResourceStream(name))
         {
@@ -117,11 +117,15 @@ internal sealed class ThemeSprites
     }
     internal void DrawIcon(Graphics g, Rectangle bounds)
     {
-        double scale = Math.Min(bounds.Width / (double)Icon.Width, bounds.Height / (double)Icon.Height);
+        DrawIcon(g, Icon, bounds);
+    }
+    internal static void DrawIcon(Graphics g, Bitmap icon, Rectangle bounds)
+    {
+        double scale = Math.Min(bounds.Width / (double)icon.Width, bounds.Height / (double)icon.Height);
         if (scale <= 0) return;
-        int w = Math.Max(1, (int)Math.Round(Icon.Width * scale)), h = Math.Max(1, (int)Math.Round(Icon.Height * scale));
+        int w = Math.Max(1, (int)Math.Round(icon.Width * scale)), h = Math.Max(1, (int)Math.Round(icon.Height * scale));
         var target = new Rectangle(bounds.X + (bounds.Width - w) / 2, bounds.Y + (bounds.Height - h) / 2, w, h);
-        Draw(g, Icon, target, Icon == MenuLogo.NotebookIcon ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor);
+        Draw(g, icon, target, InterpolationMode.HighQualityBicubic);
     }
     internal static void DrawPanorama(Graphics g, Bitmap source, Rectangle target, bool anchorRight = false)
     {

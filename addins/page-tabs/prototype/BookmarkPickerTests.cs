@@ -2,11 +2,13 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Xml.Linq;
 
 internal static class BookmarkPickerTests
 {
+    [DllImport("user32.dll")] private static extern IntPtr GetDesktopWindow();
     private static void Check(bool success, string message)
     {
         if (!success) throw new InvalidOperationException(message);
@@ -82,12 +84,15 @@ internal static class BookmarkPickerTests
         return row;
     }
 
-    private sealed class TrashPages : PrototypeTests.TestPages, IPickerTrash, INotebookDiscovery
+    private sealed class TrashPages : PrototypeTests.TestPages, IPickerTrash, INotebookDiscovery, INotebookSync
     {
         internal int Calls;
         internal bool Permanent;
         internal Action DuringDelete;
         internal string DeletedId, ParentId;
+        internal string SyncedId, OpenedPath;
+        internal int SyncCalls, OpenCalls;
+        internal bool RefuseSync;
         internal const string ClosedPath = "https://example.test/Closed";
         public System.Threading.Tasks.Task<XElement[]> LocalNotebooks(string[] open, System.Threading.CancellationToken cancel)
         {
@@ -98,7 +103,18 @@ internal static class BookmarkPickerTests
             return System.Threading.Tasks.Task.FromResult(new XElement("result", new XElement("Notebook",
                 new XAttribute("name", "Closed"), new XAttribute("path", ClosedPath))));
         }
-        public BookmarkNotebook OpenExistingNotebook(string path) { throw new InvalidOperationException("Trash opened a closed notebook."); }
+        public BookmarkNotebook OpenExistingNotebook(string path)
+        {
+            OpenCalls++;
+            OpenedPath = path;
+            return new BookmarkNotebook("reopened", "Closed", Color.Empty, path);
+        }
+        public void SyncNotebook(string id)
+        {
+            SyncCalls++;
+            if (RefuseSync) throw new InvalidOperationException("Fixture sync error.");
+            SyncedId = id;
+        }
         public System.Threading.Tasks.Task DeleteItem(string parentId, XElement selected, bool permanently)
         {
             ParentId = parentId;
@@ -151,12 +167,27 @@ internal static class BookmarkPickerTests
             var book = Browse(root, "b");
             var folder = Row(book, "g");
             Check(book.PinBounds.IsEmpty && folder.PinBounds.IsEmpty && !book.TrashBounds.IsEmpty && !folder.TrashBounds.IsEmpty &&
-                book.TrashBounds.Left == book.BookmarkBounds.Right && folder.TrashBounds.Left == folder.BookmarkBounds.Right &&
+                book.SyncBounds.Left == book.BookmarkBounds.Right && book.SyncBounds.Right == book.TrashBounds.Left &&
+                folder.SyncBounds.IsEmpty && folder.TrashBounds.Left == folder.BookmarkBounds.Right &&
                 folder.TrashBounds.Right < folder.Width, "The trash target must be separate from the star and submenu arrow.");
+            PrototypeTests.ClickInlineTarget(book, book.SyncBounds, false);
+            Check(pages.SyncCalls == 0, "Dragging off a notebook sync button must cancel.");
+            PrototypeTests.ClickInlineTarget(book, book.SyncBounds);
+            Check(pages.SyncedId == "b" && pages.SyncCalls == 1 && pages.OpenCalls == 0 && pages.Calls == 0 &&
+                !book.Bookmarked && root.DropDown.Visible, "The first click must sync only the requested open notebook.");
+            book.Select();
+            pages.RefuseSync = true;
+            var f9 = Message.Create(root.DropDown.Handle, 0x0100, (IntPtr)Keys.F9, IntPtr.Zero);
+            Check(root.DropDown.PreProcessMessage(ref f9) && pages.SyncCalls == 2 && deleteError.Contains("Fixture sync error"),
+                "A failed keyboard sync must report the error.");
+            pages.RefuseSync = false;
+            deleteError = null;
+            book.ShowDropDown();
             folder.ShowDropDown();
             var section = Browse(folder, "bs");
             var pick = Row(section, "b/1");
-            Check(section.PinBounds.IsEmpty && section.BookmarkBounds.Right == section.TrashBounds.Left && !pick.PinBounds.IsEmpty &&
+            Check(section.SyncBounds.IsEmpty && pick.SyncBounds.IsEmpty && section.PinBounds.IsEmpty &&
+                section.BookmarkBounds.Right == section.TrashBounds.Left && !pick.PinBounds.IsEmpty &&
                 pick.PinBounds.Right == pick.BookmarkBounds.Left && pick.TrashBounds.Left == pick.BookmarkBounds.Right, "Picker actions are out of order.");
             PrototypeTests.ClickInlineTarget(pick, pick.PinBounds);
             PrototypeTests.ClickInlineTarget(pick, pick.PinBounds);
@@ -214,7 +245,10 @@ internal static class BookmarkPickerTests
             root.ShowDropDown();
             var closed = Row(root, NotebookDiscovery.PathId + TrashPages.ClosedPath);
             ChooseDelete(closed, DialogResult.Cancel);
-            Check(pages.DeletedId == "b" && !closed.IsDisposed, "Cancelling deleted or opened a closed notebook.");
+            Check(pages.OpenCalls == 0 && pages.DeletedId == "b" && !closed.IsDisposed, "Cancelling deleted or opened a closed notebook.");
+            PrototypeTests.ClickInlineTarget(closed, closed.SyncBounds);
+            Check(pages.OpenedPath == TrashPages.ClosedPath && pages.OpenCalls == 1 && pages.SyncedId == "reopened" &&
+                pages.SyncCalls == 3 && pages.Calls == 5, "Sync must resolve a closed notebook to its own OneNote ID.");
             ChooseDelete(closed, DialogResult.No);
             Check(pages.DeletedId == NotebookDiscovery.PathId + TrashPages.ClosedPath && pages.Permanent && pages.Calls == 6 &&
                 root.DropDownItems.Cast<ToolStripItem>().Any(l => !l.Enabled && l.Text == "No known closed notebooks"),
@@ -229,11 +263,21 @@ internal static class BookmarkPickerTests
                     picker.ShowSection(list, location, frame, new Point(rightEdge ? work.Right - 1 : work.Left + 1, work.Bottom - 1), true);
                     var last = list.Items.OfType<PickerRow>().Last();
                     PrototypeTests.ClickInlineTarget(last, last.TrashBounds);
+                    int press = unchecked(Environment.TickCount + 1);
+                    list.DismissOnOutsidePress(list.Handle, press);
+                    list.DismissOnOutsidePress(list.DeleteChoices.Handle, press);
+                    Check(list.Visible && list.DeleteChoices.Visible, "Clicks inside the picker or its confirmation dismissed it.");
                     Check(rightEdge ? list.DeleteChoices.Right == list.Left + 1 : list.DeleteChoices.Left == list.Right - 1,
                         "The delete menu must open toward the available side of the picker.");
                     ChooseDelete(last, DialogResult.Cancel, false);
-                    list.Close();
+                    list.DismissOnOutsidePress(rightEdge ? strip.Handle : frame.Handle, unchecked(Environment.TickCount + 1));
+                    Check(!list.Visible, "Clicking the strip or the editor did not dismiss the section picker.");
                 }
+                list.Show(work.Location);
+                var lastRow = list.Items.OfType<PickerRow>().Last();
+                PrototypeTests.ClickInlineTarget(lastRow, lastRow.TrashBounds);
+                list.DismissOnOutsidePress(GetDesktopWindow(), unchecked(Environment.TickCount + 1));
+                Check(!list.Visible && !list.DeleteChoices.Visible, "Clicking the desktop did not dismiss the whole picker.");
                 list.Show(work.Location);
                 var retained = list.Items.OfType<PickerRow>().First();
                 pages.DuringDelete = delegate { throw new InvalidOperationException("Fixture refused deletion."); };
@@ -249,6 +293,8 @@ internal static class BookmarkPickerTests
             !NotebookPages.CanDeleteItem(selected, XElement.Parse("<SectionGroup ID='h' name='Folder'/>")) &&
             !NotebookPages.CanDeleteItem(selected, XElement.Parse("<SectionGroup ID='g' name='Renamed'/>")),
             "Deletion accepted a protected, missing or changed folder.");
+        Console.WriteLine("PASS notebook-only sync by click and F9, closed notebook resolution and failure feedback.");
+        Console.WriteLine("PASS section picker dismissal outside the menu and preserved clicks inside its confirmation.");
         Console.WriteLine("PASS picker deletion for notebooks, section groups, sections and pages, with confirmation, cancellation and keyboard handling.");
     }
 
@@ -376,6 +422,43 @@ internal static class BookmarkPickerTests
         }
     }
 
+    private static void CheckBookmarkColors(PageStrip strip)
+    {
+        var box = new Rectangle(0, 0, 45, 45);
+        var accents = new System.Collections.Generic.HashSet<int>();
+        using (var image = new Bitmap(box.Width, box.Height))
+        using (var g = Graphics.FromImage(image))
+        foreach (var theme in PrototypeTests.AvailableThemes(strip))
+        {
+            var palette = new TabRenderer(Color.White, 192, false, false, theme);
+            var section = palette.SectionFill(Color.Gold, "Sketches");
+            foreach (var face in new[] { Color.White, Color.Black, Color.Gold, section, TabRenderer.Blend(section, Color.White, 32) })
+            foreach (bool hover in new[] { false, true })
+            {
+                var ink = palette.NotebookInk(face);
+                var background = hover ? TabRenderer.Blend(face, ink, 18) : face;
+                g.Clear(face);
+                palette.PaintBookmarkGlyph(g, box, ink, face, true, hover);
+                var star = image.GetPixel(22, 22);
+                if (!hover && face == Color.White && theme.Class == ThemeClass.Default)
+                    Check(accents.Add(star.ToArgb()), theme + " duplicated a built-in bookmark accent.");
+                double a = TabRenderer.Luminance(background) + .05, b = TabRenderer.Luminance(star) + .05;
+                Check(Math.Max(a, b) >= 3.5 * Math.Min(a, b), theme + " bookmark lost contrast against " + face);
+                g.Clear(face);
+                palette.PaintCloseGlyph(g, box, ink, face, hover, removeBookmark: true);
+                Check(image.GetPixel(22, 22).ToArgb() == star.ToArgb(), theme + " bookmark X lost its accent.");
+                g.Clear(face);
+                palette.PaintCloseGlyph(g, box, ink, face, hover);
+                Check(image.GetPixel(22, 22).ToArgb() == ink.ToArgb(), "Bookmark color leaked onto a tab close button.");
+            }
+            var high = new TabRenderer(SystemColors.Window, 192, true, false, theme);
+            g.Clear(high.Surface);
+            high.PaintBookmarkGlyph(g, box, high.Ink, high.Surface, true, true);
+            Check(image.GetPixel(22, 22).ToArgb() == SystemColors.HighlightText.ToArgb(), "High contrast lost its bookmark ink.");
+        }
+        Console.WriteLine("PASS bookmark star and removal color on light, dark, yellow, themed and hovered faces, including Windows high contrast.");
+    }
+
     private static void CheckSectionPickerAppearance()
     {
         var pages = new TrashPages();
@@ -429,9 +512,85 @@ internal static class BookmarkPickerTests
         Console.WriteLine("PASS borderless section picker, wide page titles, Office and theme colors, scaling and high contrast.");
     }
 
+    internal static void CheckGroupNotebookPickers()
+    {
+        var pages = new PrototypeTests.TestPages();
+        pages.Navigate("a/1");
+        using (var frame = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+            Location = new Point(-16000, -16000), ClientSize = new Size(1050, 350) })
+        using (var strip = new PageStrip(frame.Handle, pages, delegate {}, error => { throw error; }, new SessionStore(null)))
+        {
+            frame.Show();
+            strip.Attach(new Rectangle(0, 0, frame.ClientSize.Width, HostChrome.StripHeight(96)));
+            strip.RestoreOrSeed();
+            strip.OpenSaved(new SavedPage("b/1", "Dashboard", ""), newTab: true);
+            var groups = strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Where(l => l.Notebook != null).ToArray();
+            Check(groups.Length == 2, "Expected a caption for each open notebook.");
+            foreach (var label in groups)
+            {
+                var icon = label.Controls.OfType<GroupNotebookButton>().Single();
+                var fixedBounds = icon.Bounds;
+                for (int step = 0; step < 3; step++)
+                {
+                    Rectangle browse, name, detach;
+                    label.MemberCaption(0, out browse, out name, out detach);
+                    var align = label.TextAlign;
+                    Check(label.GetChildAtPoint(new Point(browse.Left + browse.Width / 2, browse.Height / 2)) == icon &&
+                        browse == fixedBounds && browse.Height == name.Height && browse.Top == name.Top &&
+                        name.Width > 0 && name.Left >= browse.Right &&
+                        (align == ContentAlignment.MiddleLeft ? name.Left == browse.Right :
+                        align == ContentAlignment.MiddleCenter ? Math.Abs(name.Left + name.Right - label.Width) <= 1 :
+                        name.Right == label.Width - label.Padding.Right), "Notebook icon or title misaligned at " + align);
+                    if (align == ContentAlignment.MiddleCenter)
+                    using (var bitmap = new Bitmap(label.Width, label.Height))
+                    using (var face = new Bitmap(label.Width, label.Height))
+                    {
+                        label.DrawToBitmap(bitmap, label.ClientRectangle);
+                        using (var g = Graphics.FromImage(face)) label.PaintCaptionBackground(g, label.ClientRectangle);
+                        int firstInk = name.Right, lastInk = name.Left;
+                        for (int x = name.Left; x < name.Right; x++)
+                            for (int y = name.Top; y < name.Bottom; y++)
+                                if (bitmap.GetPixel(x, y) != face.GetPixel(x, y))
+                                {
+                                    firstInk = Math.Min(firstInk, x);
+                                    lastInk = Math.Max(lastInk, x);
+                                }
+                        Check(firstInk <= lastInk && Math.Abs(firstInk + lastInk + 1 - label.Width) <= HostChrome.Px(3, label.Dpi),
+                            "Painted notebook title missed the group center: group " + label.Width + ", name " + name +
+                            ", ink " + firstInk + ".." + lastInk);
+                    }
+                    pages.PickerReads.Clear();
+                    FloatieTests.Click(icon, processEvents: false);
+                    var menu = strip.TabSectionMenu;
+                    string book = label.Notebook.Id, first = book == "a" ? "as" : "g";
+                    var row = menu.Items.OfType<PickerRow>().Single();
+                    Check(menu.Visible && (string)row.Tag == first && pages.PickerReads.SequenceEqual(new[] { book }) &&
+                        label.TextAlign == align && strip.IsSelected("b/1"), "The caption click must browse only its own notebook.");
+                    row.ShowDropDown();
+                    menu.DismissOnOutsidePress(row.DropDown.Handle, unchecked(Environment.TickCount + 1));
+                    Check(menu.Visible && row.DropDown.Visible, "A click inside a notebook submenu dismissed the picker.");
+                    menu.DismissOnOutsidePress(frame.Handle, unchecked(Environment.TickCount + 1));
+                    Check(!menu.Visible && !row.DropDown.Visible, "Clicking outside left a notebook picker open.");
+                    PrototypeTests.ClickCaption(label, location: new Point(name.Left + name.Width / 2, name.Height / 2));
+                    Check(label.TextAlign != align && icon.Bounds == fixedBounds, "Cycling the caption moved its notebook button.");
+                }
+            }
+            var workshop = groups.Single(l => l.Notebook.Id == "b").Controls.OfType<GroupNotebookButton>().Single();
+            FloatieTests.Click(workshop, processEvents: false);
+            var folder = strip.TabSectionMenu.Items.OfType<PickerRow>().Single();
+            folder.ShowDropDown();
+            var section = Browse(folder, "bs");
+            PrototypeTests.LeftClickItem(Row(section, "b/sibling"), false);
+            Check(strip.IsSelected("b/sibling") && strip.TabCount == 3 && !strip.TabSectionMenu.Visible,
+                "Opening a page from a group's notebook picker must select its new tab and close the picker.");
+        }
+        Console.WriteLine("PASS notebook-group buttons browse only their notebook, support nested page selection and remain fixed through all label alignments.");
+    }
+
     internal static void Run()
     {
         CheckFolderTrash();
+        CheckGroupNotebookPickers();
         CheckSectionPickerAppearance();
         CheckDeleteNavigation();
         PickerCreationTests.Run();
@@ -447,6 +606,7 @@ internal static class BookmarkPickerTests
             strip.Attach(new Rectangle(0, 0, frame.ClientSize.Width, HostChrome.StripHeight(96)));
             strip.RestoreOrSeed();
             var menu = strip.Items.OfType<BookmarkButton>().Single();
+            CheckBookmarkColors(strip);
             var original = strip.ActiveTabKey;
             var plus = PrototypeTests.ClickPicker(strip);
             Check(plus.DropDownItems.OfType<PickerRow>().Select(r => (string)r.Tag).SequenceEqual(new[] { "a", "b" }),
@@ -535,7 +695,12 @@ internal static class BookmarkPickerTests
             PrototypeTests.ClickInlineTarget(blank, blank.SectionCloseBounds);
             Check(menu.DropDown.Visible && !menu.DropDownItems.OfType<PageMenuRow>().Any() &&
                 Notebook(menu, "b").GroupLast == Notebook(menu, "b"),
-                "Deleting the last section must leave the open notebook heading as a standalone pill.");
+                "Deleting the last section must keep the notebook heading at the end of the bookmark list.");
+            using (var image = new Bitmap(menu.DropDown.Width, menu.DropDown.Height))
+            {
+                menu.DropDown.DrawToBitmap(image, menu.DropDown.ClientRectangle);
+                AppearanceTests.CheckNotebookPills(menu.DropDown, image);
+            }
             header = Notebook(menu, "b");
             PrototypeTests.ClickInlineTarget(header, header.PickerBounds);
             section = Browse(Browse(header, "g"), "bs");
@@ -551,6 +716,7 @@ internal static class BookmarkPickerTests
             PrototypeTests.ClickInlineTarget(header, header.CloseBounds);
             Reopen(menu);
             var emptyHeader = (MenuToolsRow)menu.DropDownItems[0];
+            PickerCreationTests.CheckOutline(menu.DropDown);
             Check(menu.DropDownItems.Count == 1 && emptyHeader.Name == "NewTab" &&
                 !emptyHeader.LogoBounds.IsEmpty && emptyHeader.LogoBounds.Right < emptyHeader.ToolsPillBounds.Left &&
                 emptyHeader.ToolsPillBounds.Right == emptyHeader.HeaderBounds.Right,

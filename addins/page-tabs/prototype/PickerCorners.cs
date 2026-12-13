@@ -3,13 +3,66 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 // USER window regions are binary. Clip the interactive menu to the opaque
 // silhouette and composite its outline above both the rows and native scrollbar.
 internal sealed class PickerCorners : LayeredPopup
 {
+    internal delegate void MenuProcedure(ref Message message);
+    private readonly ToolStripDropDown menu;
+    private readonly MenuProcedure dispatch;
+    private bool printing;
     private Size renderedSize;
     private TabRenderer renderedPalette;
+
+    internal PickerCorners(ToolStripDropDown menu, MenuProcedure dispatch)
+    {
+        this.menu = menu;
+        this.dispatch = dispatch;
+        menu.HandleCreated += RefreshOutline;
+        menu.HandleDestroyed += delegate { Dispose(); };
+        menu.VisibleChanged += RefreshOutline;
+        menu.Opened += RefreshOutline;
+        menu.SizeChanged += RefreshOutline;
+        menu.RendererChanged += RefreshOutline;
+    }
+
+    private void RefreshOutline(object sender, EventArgs e)
+    {
+        if (!menu.IsHandleCreated || !menu.Visible) { Dispose(); return; }
+        var palette = menu.Renderer as TabRenderer;
+        if (palette != null) Update(palette);
+        else { Dispose(); menu.Region = null; }
+    }
+
+    internal void PaintFallback(Graphics graphics)
+    {
+        if (!printing && Handle == IntPtr.Zero && menu.Renderer is TabRenderer)
+            PaintBorder(graphics, menu.ClientRectangle, (TabRenderer)menu.Renderer);
+    }
+
+    internal void ProcessMenuMessage(ref Message m)
+    {
+        // A printed menu omits its separate edge window. Include the same outline
+        // after Windows has painted the client and any requested child controls.
+        if ((m.Msg == 0x0318 || (m.Msg == 0x0317 && (m.LParam.ToInt64() & 4) != 0)) && // WM_PRINTCLIENT or WM_PRINT + PRF_CLIENT
+            !printing && m.WParam != IntPtr.Zero && menu.Renderer is TabRenderer)
+        {
+            printing = true;
+            try
+            {
+                dispatch(ref m);
+                using (var graphics = Graphics.FromHdc(m.WParam))
+                    PaintBorder(graphics, menu.ClientRectangle, (TabRenderer)menu.Renderer);
+            }
+            finally { printing = false; }
+            return;
+        }
+        dispatch(ref m);
+        // Windows may reorder a cascading popup without changing its screen location.
+        if (m.Msg == 0x0047 && menu.Visible && Handle != IntPtr.Zero) Align(); // WM_WINDOWPOSCHANGED
+    }
 
     internal static int BorderWidth(uint dpi) { return Math.Max(1, HostChrome.Px(1, dpi)); }
 
@@ -32,7 +85,7 @@ internal sealed class PickerCorners : LayeredPopup
         }
     }
 
-    internal void Update(HierarchyPickerMenu menu, TabRenderer palette)
+    private void Update(TabRenderer palette)
     {
         Size size = menu.ClientSize;
         if (size.Width < 2 || size.Height < 2) return;
@@ -75,10 +128,10 @@ internal sealed class PickerCorners : LayeredPopup
             renderedSize = size;
             renderedPalette = palette;
         }
-        Align(menu);
+        Align();
     }
 
-    internal void Align(HierarchyPickerMenu menu)
+    private void Align()
     {
         if (Handle == IntPtr.Zero) return;
         var above = GetWindow(menu.Handle, 3); // GW_HWNDPREV

@@ -50,6 +50,26 @@ internal static class NativeSectionTabTests
         private readonly Panel ribbon = new Panel { Height = 80, Width = 900 };
         private readonly Panel document = new Panel { Bounds = new Rectangle(0, 80, 900, 490) };
         internal readonly IntPtr Row, Books, Pages, Workspace;
+        internal readonly IntPtr Canvas;
+        internal IntPtr NestedPages;
+        private IntPtr search, fullPage;
+
+        internal void AddPageCommands()
+        {
+            var editor = NestedPages == IntPtr.Zero ? Workspace : Canvas;
+            search = Child(editor, "MoreTabsFixtureSearch");
+            fullPage = Child(editor, "MoreTabsFixtureFullPage");
+            Arrange();
+        }
+
+        internal void CheckPageCommands(Rectangle expectedEditor)
+        {
+            var first = NativeLayout.Bounds(search, Frame.Handle);
+            var last = NativeLayout.Bounds(fullPage, Frame.Handle);
+            Check(first.Left == expectedEditor.Right - 64 && last.Right == expectedEditor.Right - 8 &&
+                first.Top == expectedEditor.Top + 6 && last.Top == first.Top,
+                "Search or Full Page View remained in the old page-list column: " + first + ", " + last + ", editor " + expectedEditor);
+        }
         private readonly IntPtr navigationBacking, rail;
         private int pageWidth = 151;
         internal int RailWidth, HorizontalGutter;
@@ -69,8 +89,12 @@ internal static class NativeSectionTabTests
             Books = Child(document.Handle, "OneNote::NavigationUI");
             Pages = Child(document.Handle, "OneNote::NavigationUI");
             Workspace = Child(document.Handle, "OneNote::CWorkspace");
-            Child(Workspace, "OneNote::DocumentCanvas");
-            document.SizeChanged += delegate { Arrange(); };
+            Canvas = Child(Workspace, "OneNote::DocumentCanvas");
+            int lastWidth = document.Width;
+            document.SizeChanged += delegate {
+                if (lastWidth != document.Width) { DocumentWidthChanges++; lastWidth = document.Width; }
+                Arrange();
+            };
             Arrange();
             Layout = new NativeLayout(Frame.Handle, document.Handle, ribbon.Handle, readTheme: readTheme);
         }
@@ -80,16 +104,20 @@ internal static class NativeSectionTabTests
             return RibbonShadowFixture.CreateChild(parent, name, new Rectangle(0, 0, 40, 40));
         }
 
+        internal bool ResponsiveRow;
+        internal int ExtraRowHeight, DocumentWidthChanges;
+
         internal void Arrange()
         {
             int w = document.ClientSize.Width, h = document.ClientSize.Height;
             int left = Vertical ? RailWidth + (Collapsed ? 0 : BookWidth) : (Pinned ? BookWidth : 0);
-            int top = Vertical ? HostChrome.Px(12, Layout.Dpi) : RowHeight;
+            int rowHeight = ResponsiveRow && !Vertical ? (w > 1000 ? 48 : 43) + ExtraRowHeight : RowHeight;
+            int top = Vertical ? HostChrome.Px(12, Layout.Dpi) : rowHeight;
             NativeLayout.Move(navigationBacking, document.ClientRectangle);
             ShowWindow(navigationBacking, Vertical && Collapsed ? 0 : 8);
             NativeLayout.Move(rail, new Rectangle(0, 0, RailWidth, h));
             ShowWindow(rail, Vertical && RailWidth > 0 ? 8 : 0);
-            NativeLayout.Move(Row, Rectangle.FromLTRB(Vertical ? 0 : left, 0, w, RowHeight));
+            NativeLayout.Move(Row, Rectangle.FromLTRB(Vertical ? 0 : left, 0, w, rowHeight));
             NativeLayout.Move(Books, new Rectangle(Vertical ? RailWidth : 0, Vertical ? RowHeight : 0, BookWidth,
                 Vertical ? h - RowHeight : h));
             int right = w;
@@ -102,6 +130,22 @@ internal static class NativeSectionTabTests
             NativeLayout.Move(Pages, new Rectangle(PagesOnLeft ? left : right - pageWidth, top, pageWidth, h - top));
             NativeLayout.Move(Workspace, Rectangle.FromLTRB(left + (PagesOnLeft ? pageWidth : 0),
                 top, PagesOnLeft ? right : right - pageWidth, h));
+            if (NestedPages != IntPtr.Zero)
+            {
+                ShowWindow(Pages, 0);
+                NativeLayout.Move(Workspace, Rectangle.FromLTRB(left, top, right, h));
+                int width = right - left, height = h - top;
+                NativeLayout.Move(NestedPages, new Rectangle(PagesOnLeft ? 0 : width - pageWidth, 0, pageWidth, height));
+                NativeLayout.Move(Canvas, new Rectangle(PagesOnLeft ? pageWidth : 0, 0, width - pageWidth, height));
+            }
+            if (search != IntPtr.Zero)
+            {
+                // Office lays these out from the document width on its own layout pass.
+                // Merely resizing CWorkspace or DocumentCanvas does not reposition them.
+                int editorWidth = right - left - pageWidth;
+                NativeLayout.Move(search, new Rectangle(editorWidth - 64, 6, 22, 22));
+                NativeLayout.Move(fullPage, new Rectangle(editorWidth - 30, 6, 22, 22));
+            }
             ShowWindow(Books, (Vertical && !Collapsed) || (!Vertical && Pinned) ? 8 : 0);
             ShowWindow(Row, Vertical && Collapsed ? 0 : 8);
             // In vertical layout the page editor and page list cover the header
@@ -125,6 +169,12 @@ internal static class NativeSectionTabTests
         internal void SetPageListWidth(int width)
         {
             pageWidth = width;
+            Arrange();
+        }
+
+        internal void PutPagesInWorkspace()
+        {
+            NestedPages = Child(Workspace, "OneNote::NavigationUIHost");
             Arrange();
         }
 
@@ -655,7 +705,12 @@ internal static class NativeSectionTabTests
                 host.CheckHidden();
                 Check(GetWindowRgn(doc, actual) != 0 && EqualRgn(expected, actual),
                     "Hiding the native tabs replaced the host's existing document region.");
-                host.Layout.SetNativeSectionTabsVisible(true);
+                host.Layout.SetNativeNavigationVisible(false, false);
+                host.CheckHidden();
+                Check(host.Layout.PageListUnavailable && !host.Layout.SectionTabsUnavailable &&
+                    !host.Layout.ProjectionActive && GetWindowRgn(doc, actual) != 0 && EqualRgn(expected, actual),
+                    "The page-list fallback replaced the Office mask or lost the independent section setting.");
+                host.Layout.SetNativeNavigationVisible(true, true);
                 Check(NativeLayout.Bounds(doc, host.Frame.Handle) == original &&
                     GetWindowRgn(doc, actual) != 0 && EqualRgn(expected, actual),
                     "Restoring the native tabs changed the document's bounds or original window region.");

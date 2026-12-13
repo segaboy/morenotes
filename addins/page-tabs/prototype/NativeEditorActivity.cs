@@ -22,18 +22,21 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     private Size clientSize;
     private DateTime settleUntil;
     private readonly Action<int> markGesture;
+    private readonly BookmarkPickerMenu tabPicker;
     private readonly bool mouseRegistered;
     private int? secondaryPress;
     private readonly uint thread;
     private DateTime resume;
 
-    internal NativeEditorActivity(NativeLayout layout, Action<int> markGesture, Action wakeLayout, Action<IntPtr> editorFocus = null)
+    internal NativeEditorActivity(NativeLayout layout, Action<int> markGesture, Action wakeLayout, Action<IntPtr> editorFocus = null,
+        BookmarkPickerMenu tabPicker = null)
     {
         this.layout = layout;
         frame = layout.Frame;
         document = layout.Document;
         this.markGesture = markGesture;
         this.editorFocus = editorFocus;
+        this.tabPicker = tabPicker;
         this.wakeLayout = wakeLayout;
         invalidateAppearance = layout.InvalidateAppearance;
         clientSize = layout.ClientBounds.Size;
@@ -139,19 +142,23 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
             invalidateAppearance();
             wakeLayout();
         }
-        if (m.Msg == 0x00ff && GetForegroundWindow() == frame) // WM_INPUT
+        if (m.Msg == 0x00ff && ((tabPicker != null && tabPicker.Visible) || GetForegroundWindow() == frame)) // WM_INPUT
         {
             MouseInput mouse;
             uint size = MouseSize;
             if (GetRawInputData(m.LParam, 0x10000003, out mouse, ref size, (uint)(8 + 2 * IntPtr.Size)) == MouseSize &&
-                mouse.Type == 0 && (mouse.ButtonFlags & 5) != 0 &&
-                (mouse.ButtonFlags & (SystemInformation.MouseButtonsSwapped ? 1 : 4)) != 0)
+                mouse.Type == 0 && (mouse.ButtonFlags & 0x155) != 0)
             {
-                var hit = WindowFromPoint(new Point(GetMessagePos()));
-                if (hit == document || IsChild(document, hit))
+                var position = new Point(GetMessagePos());
+                if (tabPicker != null && tabPicker.Visible) tabPicker.DismissOnOutsidePress(position, GetMessageTime());
+                if ((mouse.ButtonFlags & (SystemInformation.MouseButtonsSwapped ? 1 : 4)) != 0 && GetForegroundWindow() == frame)
                 {
-                    secondaryPress = GetMessageTime();
-                    markGesture(secondaryPress.Value);
+                    var hit = WindowFromPoint(position);
+                    if (hit == document || IsChild(document, hit))
+                    {
+                        secondaryPress = GetMessageTime();
+                        markGesture(secondaryPress.Value);
+                    }
                 }
             }
         }
@@ -198,7 +205,7 @@ internal sealed class NativeEditorActivity : NativeWindow, IDisposable
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern int GetMessagePos();
     [DllImport("user32.dll")] private static extern int GetMessageTime();
-    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] internal static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
     private delegate void WinEvent(IntPtr hook, uint kind, IntPtr window, int obj, int child, uint thread, uint time);
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback, uint process, uint thread, uint flags);

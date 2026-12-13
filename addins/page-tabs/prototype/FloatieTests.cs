@@ -126,6 +126,9 @@ internal static class FloatieTests
         now += 1000;
         Check(resolver.Read(reference(), "r10", Color.White, record) == Color.Orchid &&
             writes.SequenceEqual(new[] { Color.Orchid }), "A neutral canvas erased the saved color before verifying the native paper.");
+        canvas = Color.Orchid;
+        resolver.Observe(reference(), current, () => "older-hierarchy-stamp", save);
+        Check(reference().PaperRevision == "r10", "A matching observation replaced the page revision with a different hierarchy stamp.");
         Console.WriteLine("PASS page-specific Floatie paper observations, revision changes, editor switches and return to automatic.");
     }
 

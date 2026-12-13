@@ -6,6 +6,7 @@ using System.Windows.Forms;
 
 internal static class NativeSectionHeaderTests
 {
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr handle, int command);
     [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr parent, Point point, uint flags);
 
     private static void Check(bool success, string message)
@@ -49,6 +50,7 @@ internal static class NativeSectionHeaderTests
 
     internal static void Run()
     {
+        CheckPageLists();
         foreach (bool bottom in new[] { false, true })
         foreach (bool pinned in new[] { false, true })
             CheckInsetBackdrop(bottom, pinned);
@@ -105,6 +107,150 @@ internal static class NativeSectionHeaderTests
             CheckHiddenThemeChange(true, true);
             Console.WriteLine("PASS running Office theme changes with projected tabs, cached wallpaper tint, read-only strip and active section colors.");
         }
+    }
+
+    internal static void CheckPageLists()
+    {
+        foreach (bool left in new[] { false, true })
+        using (var host = new NativeSectionTabTests.Editor { PagesOnLeft = left })
+        {
+            host.PutPagesInWorkspace();
+            host.AddPageCommands();
+            host.Layout.Reserve();
+            var canvas = NativeLayout.Bounds(host.Canvas, host.Layout.Frame);
+            var list = NativeLayout.Bounds(host.NestedPages, host.Layout.Frame);
+            host.Layout.SetNativeNavigationVisible(true, false);
+            var wide = NativeLayout.Bounds(host.Canvas, host.Layout.Frame);
+            var relative = NativeLayout.Bounds(host.Canvas, host.Workspace);
+            Check(wide == Rectangle.Union(canvas, list) &&
+                ChildWindowFromPointEx(host.Workspace, new Point(left ? relative.Left + 60 : relative.Right - 60, relative.Top + 40), 7) == host.Canvas,
+                "The nested page list kept part of the canvas on the " + (left ? "left" : "right") + ".");
+            host.CheckPageCommands(wide);
+            host.Layout.SetNativeNavigationVisible(false, false);
+            var band = host.Layout.HiddenSectionHeaderBounds;
+            var paper = NativeLayout.Bounds(host.Canvas, host.Layout.Frame);
+            Check(band.Left == paper.Left && band.Right == paper.Right && band.Bottom == paper.Top && band.Height > 0,
+                "The nested layout's section band did not reach both edges: " + band + " vs " + paper);
+            host.Layout.SetNativeNavigationVisible(true, true);
+            var restoredList = NativeLayout.Bounds(host.NestedPages, host.Workspace);
+            Check(NativeLayout.Bounds(host.Canvas, host.Layout.Frame) == canvas &&
+                ChildWindowFromPointEx(host.Workspace, new Point(restoredList.Left + restoredList.Width / 2, restoredList.Top + 40), 7) == host.NestedPages,
+                "The nested page list was not restored to its original side and width.");
+        }
+        foreach (bool vertical in new[] { false, true })
+        foreach (bool left in new[] { false, true })
+        foreach (bool bottom in new[] { false, true })
+        using (var host = new NativeSectionTabTests.Editor { Vertical = vertical, PagesOnLeft = left, Pinned = true })
+        {
+            // At the widths seen in a live jitter trace, Office changed its native
+            // section row from 43 to 48 px as it reclaimed the 206 px page-list column.
+            host.ResponsiveRow = !vertical;
+            host.AddPageCommands();
+            var layout = host.Layout;
+            var pages = new PrototypeTests.TestPages();
+            pages.Navigate("b/1");
+            var store = new SessionStore(null);
+            using (var strip = new PageStrip(host.Frame.Handle, pages, delegate {}, e => { throw e; }, store))
+            {
+                strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                strip.RestoreOrSeed();
+                var list = PrototypeTests.Option(strip, "Tab layout", "Show OneNote page list");
+                var sections = PrototypeTests.Option(strip, "Tab layout", "Show OneNote section tabs");
+                Func<IntPtr, Rectangle> box = hwnd => NativeLayout.Bounds(hwnd, layout.Frame);
+                var original = box(host.Workspace);
+                var page = box(host.Pages);
+                var books = box(host.Books);
+                Check(list.Checked && sections.Checked, "Both native navigation controls should start visible.");
+                list.PerformClick();
+                var expanded = box(host.Workspace);
+                var doc = layout.DocumentBounds;
+                Check(!list.Checked && !store.Read().ShowNativePageList && sections.Checked &&
+                    expanded.Left == Math.Min(original.Left, page.Left) && expanded.Right == Math.Max(original.Right, page.Right) &&
+                    expanded.Bottom == original.Bottom && expanded.Top == original.Top + (host.ResponsiveRow ? 5 : 0) && box(host.Books) == books &&
+                    host.Hit(page.Left - doc.Left + page.Width / 2, page.Top - doc.Top + 60) == host.Workspace,
+                    "Hiding only the page list did not reclaim its input area or moved the notebook pane: " + expanded + " vs " + original + ", pages " + page);
+                host.CheckPageCommands(expanded);
+                Action<Rectangle> switchPage = expected => {
+                    var projected = layout.DocumentBounds;
+                    ShowWindow(host.Pages, 0);
+                    NativeLayout.Move(host.Pages, Rectangle.Empty);
+                    strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                    Check(layout.DocumentBounds == projected && box(host.Workspace) == expected,
+                        "A page switch briefly restored the hidden page-list column.");
+                    host.Arrange();
+                    ShowWindow(host.Pages, 8);
+                    strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                    host.CheckPageCommands(expected);
+                };
+                switchPage(expanded);
+                var tab = strip.Items.OfType<PageTabButton>().Single(b => b.Checked);
+                PrototypeTests.RightClick(strip, new Point(tab.Bounds.Left + tab.Width / 2, tab.Bounds.Top + tab.Height / 2));
+                Check(strip.TabSectionMenu.Visible && strip.TabSectionMenu.Items.OfType<PickerRow>().Any(),
+                    "The tab's page picker was unavailable with OneNote's page list hidden.");
+                strip.TabSectionMenu.Close();
+                sections.PerformClick();
+                var light = new HostChrome { Dpi = layout.Dpi, Surface = Color.Gainsboro };
+                strip.ApplyAppearance(light);
+                strip.RefreshActive();
+                var band = layout.HiddenSectionHeaderBounds;
+                var editor = NativeLayout.Bounds(host.Workspace, layout.Frame);
+                Check(band.Left == editor.Left && band.Right == editor.Right && band.Bottom == editor.Top && !band.IsEmpty,
+                    "The section band must span the expanded editor: " + band + " vs " + editor);
+                CheckPaint(strip, layout, SectionPalette.Native(pages.SectionColor("b/1"), false), light.Surface);
+                host.Arrange(); // Office replays both native column bounds after a resize.
+                Check(box(host.Workspace) == editor, "The editor snapped back during an Office layout replay.");
+                host.CheckPageCommands(editor);
+                switchPage(editor);
+                if (host.ResponsiveRow)
+                {
+                    int changes = host.DocumentWidthChanges;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        var rowBounds = NativeLayout.Bounds(host.Row, layout.Document);
+                        host.ExtraRowHeight = i % 2 == 0 ? -5 : 0;
+                        rowBounds.Height = 48 + host.ExtraRowHeight;
+                        NativeLayout.Move(host.Row, rowBounds);
+                        layout.Reserve(atBottom: bottom); // The editor still has the preceding row height.
+                        host.Arrange();
+                        strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                        Check(host.DocumentWidthChanges == changes && box(host.Workspace) == editor &&
+                            layout.HiddenSectionHeaderBounds == band,
+                            "Reflowing the native section row reopened the hidden column or displaced the editor.");
+                        host.CheckPageCommands(editor);
+                    }
+                }
+                strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                editor = NativeLayout.Bounds(host.Workspace, layout.Frame);
+                band = layout.HiddenSectionHeaderBounds;
+                Check(band.Left == editor.Left && band.Right == editor.Right && band.Bottom == editor.Top,
+                    "A replay of native bounds broke the band above the expanded editor.");
+                list.PerformClick();
+                Check(list.Checked && !sections.Checked && layout.HiddenSectionHeaderBounds.Width >= editor.Width &&
+                    NativeLayout.Bounds(host.Pages, layout.Frame).Width == page.Width, "Showing pages changed the section preference or list width.");
+                sections.PerformClick();
+                Check(box(host.Pages) == page && box(host.Workspace) == original,
+                    "Restoring both controls lost the native page side or splitter position.");
+                list.PerformClick();
+                host.PagesOnLeft = !left;
+                host.ResizeHost();
+                host.SetPageListWidth(184);
+                var relocated = box(host.Pages);
+                var resized = box(host.Workspace);
+                strip.Attach(layout.Reserve(atBottom: bottom), layout);
+                var reflowed = box(host.Workspace);
+                var expectedWidth = Rectangle.Union(relocated, resized);
+                doc = layout.DocumentBounds;
+                Check(reflowed.Left == expectedWidth.Left && reflowed.Right == expectedWidth.Right &&
+                    host.Hit(relocated.Left - doc.Left + 80, relocated.Top - doc.Top + 60) == host.Workspace,
+                    "Changing the native page list side or splitter while hidden left an unusable column. Expected " +
+                    expectedWidth + ", got " + reflowed + "; page list " + relocated + ", vertical=" + vertical + ", bottom=" + bottom);
+                list.PerformClick();
+                Check(box(host.Pages).Left == relocated.Left && box(host.Pages).Width == 184 &&
+                    box(host.Workspace).Left == resized.Left && box(host.Workspace).Right == resized.Right,
+                    "Showing the page list lost its new side or width after a resize.");
+            }
+        }
+        Console.WriteLine("PASS left and right page lists, anchored Search and Full Page View through native reflow, both docks and navigation layouts, right-click picker and section-band edge pixels.");
     }
 
     private static void CheckInsetBackdrop(bool bottom, bool pinned)

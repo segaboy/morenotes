@@ -111,7 +111,7 @@ internal static class SettingsSyncTests
             using(var output=File.Create(pack)) input.CopyTo(output);
             var alf=a.Themes.Install(pack);
             a.Change(s=>{
-                s.LiveFloaties.Add(new SavedPage("live-demo","Live reference",""));
+                s.Floaties.Add(new SavedPage("live-demo","Live reference",""));
                 s.Theme=alf;
                 s.UseThemeSuite=true;
                 s.SetGroupPattern("tools",GroupPattern.Pinstripes);
@@ -146,7 +146,7 @@ internal static class SettingsSyncTests
             File.Copy(pack,blob,true);
             RunSync(right,right.Heads.Single());
             var state=b.Read();
-            Assert(state.LiveFloaties.Single().Id=="live-demo" && state.Theme.Id=="alf" && state.UseThemeSuite && state.Tabs.Single().Key=="keep" &&
+            Assert(state.Floaties.Single().Id=="live-demo" && state.Theme.Id=="alf" && state.UseThemeSuite && state.Tabs.Single().Key=="keep" &&
                 state.StripEffects["alf"].Equals(state.Theme.Suite.Effect) &&
                 state.SuiteArtwork["alf"].Patterns.ContainsKey("tools") && state.SuiteArtwork["alf"].Patterns.ContainsKey("id:two") &&
                 state.SuiteArtwork["alf"].Effects.ContainsKey("tools"),"ALF settings or local tabs lost");

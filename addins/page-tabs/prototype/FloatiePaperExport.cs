@@ -41,8 +41,7 @@ internal static class FloatiePaperExport
         try
         {
             publish(path, format);
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
-                FileShare.Read | FileShare.Delete, 4096, FileOptions.DeleteOnClose))
+            using (var stream = OpenPublishedFile(path, FileOptions.DeleteOnClose))
                 return read(stream);
         }
         catch (COMException) { return null; }
@@ -53,6 +52,26 @@ internal static class FloatiePaperExport
             try { File.Delete(path); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    internal static FileStream OpenPublishedFile(string path, FileOptions options = FileOptions.None)
+    {
+        // Publish can return just before OneNote releases its writer. Retry only
+        // sharing/lock violations, for at most 150 ms, without reading partial data.
+        for (int delay = 10; ; delay *= 2)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete, 4096, options);
+            }
+            catch (IOException error)
+            {
+                if (delay > 80 || (error.HResult != unchecked((int)0x80070020) &&
+                    error.HResult != unchecked((int)0x80070021))) throw;
+                System.Threading.Thread.Sleep(delay);
+            }
         }
     }
 

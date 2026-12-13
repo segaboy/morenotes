@@ -12,13 +12,15 @@ internal sealed partial class PageActionMenu
     private Func<ArtChoice<GroupEffect>> readTabGroupEffect;
     private Func<ArtChoice<GroupPattern>> readTabGroupPattern;
     private Func<bool> tabPatternAnimated;
-    private BookmarkHeader firstTabHeader;
-    private BookmarkScopeItem lastTabItem;
+    internal BookmarkHeader FirstHeader { get; private set; }
+    internal BookmarkScopeItem LastRow { get; private set; }
     private Func<bool> motionAllowed;
     private readonly Dictionary<ArtChoice<GroupEffect>, GroupAnimation> animations = new Dictionary<ArtChoice<GroupEffect>, GroupAnimation>();
     private Timer effectClock;
     private int effectFrame, patternFrame;
+    private PickerCorners corners;
     internal ContextMenuStrip BookmarkContextMenu { get; private set; }
+    internal bool IsBookmarksMenu { get { return BookmarkContextMenu != null; } }
 
     internal void ConfigureBookmarkStyles(Func<BookmarkNotebook, ArtChoice<GroupEffect>> read, Func<BookmarkNotebook, ArtChoice<GroupPattern>> pattern, Func<BookmarkNotebook, bool> animated,
         Action<ToolStripItemCollection, BookmarkNotebook> createMenu, Func<bool> motionAllowed)
@@ -29,6 +31,19 @@ internal sealed partial class PageActionMenu
         createBookmarkCommands = createMenu;
         this.motionAllowed = motionAllowed;
         BookmarkContextMenu = new ContextMenuStrip { ShowImageMargin = false };
+        corners = new PickerCorners(this, base.WndProc);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (corners == null) base.WndProc(ref m);
+        else corners.ProcessMenuMessage(ref m);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        if (corners != null) corners.PaintFallback(e.Graphics);
     }
 
     internal void ConfigureTabGroupStyles(Func<ArtChoice<GroupEffect>> read, Func<ArtChoice<GroupPattern>> pattern, Func<bool> animated, Func<bool> motionAllowed)
@@ -41,15 +56,14 @@ internal sealed partial class PageActionMenu
 
     internal void UpdateGroupViewport()
     {
-        if (readTabGroupEffect == null) return;
-        firstTabHeader = null;
-        lastTabItem = null;
+        FirstHeader = null;
+        LastRow = null;
         foreach (ToolStripItem item in Items)
         {
             var header = item as BookmarkHeader;
-            if (header == null) continue;
-            if (firstTabHeader == null) firstTabHeader = header;
-            lastTabItem = header.GroupLast;
+            if (header == null || !header.Available) continue;
+            if (FirstHeader == null) FirstHeader = header;
+            LastRow = header.GroupLast;
         }
     }
 
@@ -93,8 +107,8 @@ internal sealed partial class PageActionMenu
         if (motionAllowed == null || item.GroupHeader == null ||
             area.Width <= 0 || area.Height <= 0 || (((TabRenderer)Renderer).HighContrast || ((TabRenderer)Renderer).SuppressDecorations)) return;
         bool tabList = readTabGroupEffect != null;
-        var header = tabList ? firstTabHeader : item.GroupHeader;
-        var last = tabList ? lastTabItem : item.GroupLast;
+        var header = tabList ? FirstHeader : item.GroupHeader;
+        var last = tabList ? LastRow : item.GroupLast;
         if (header == null || last == null) return;
         var kind = tabList ? readTabGroupEffect() : readBookmarkEffect(header.Notebook);
         var pattern = tabList ? readTabGroupPattern() : readBookmarkPattern(header.Notebook);

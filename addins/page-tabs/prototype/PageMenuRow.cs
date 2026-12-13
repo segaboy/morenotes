@@ -26,8 +26,26 @@ internal abstract class BookmarkScopeItem : ToolStripMenuItem
             if (header != null) header.LastItem = member;
         }
     }
-    private bool RoundTop { get { return this is BookmarkHeader || this is MenuToolsRow; } }
-    private bool RoundBottom { get { return this == GroupLast || this is MenuToolsRow; } }
+    // The bookmark list shares one outline. Each notebook keeps its own group
+    // for its actions, pattern and animation, including headings without pages.
+    private bool RoundTop
+    {
+        get
+        {
+            var menu = Owner as PageActionMenu;
+            if (menu != null && menu.IsBookmarksMenu) return this is MenuToolsRow || this == menu.FirstHeader;
+            return this is BookmarkHeader;
+        }
+    }
+    private bool RoundBottom
+    {
+        get
+        {
+            var menu = Owner as PageActionMenu;
+            if (menu != null && menu.IsBookmarksMenu) return this is MenuToolsRow || this == menu.LastRow;
+            return this == GroupLast;
+        }
+    }
     internal int TopInset(uint dpi) { return GroupHeader == null || RoundTop ? HostChrome.Px(2, dpi) : 0; }
     internal int BottomInset(uint dpi) { return GroupHeader == null || RoundBottom ? HostChrome.Px(2, dpi) : 0; }
     protected int RowHeight(uint dpi)
@@ -475,7 +493,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
                 using (var border = new Pen(ink, Px(1)) { Alignment = PenAlignment.Inset }) g.DrawPath(border, shape);
         }
         g.Restore(saved);
-        if (close != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close);
+        if (close != null) palette.PaintCloseGlyph(g, CloseBounds, ink, fill, hovered == PageMenuAction.Close, removeBookmark: bookmark == null);
         else if (bookmark != null && Pinned) palette.PaintCloseGlyph(g, ButtonBounds(0), SystemColors.GrayText, fill, false);
         if (pin != null) palette.PaintPinGlyph(g, PinBounds, ink, fill, Pinned, hovered == PageMenuAction.Pin);
         if (bookmark != null) palette.PaintBookmarkGlyph(g, BookmarkBounds, ink, fill, Bookmarked, hovered == PageMenuAction.Bookmark);
@@ -489,7 +507,7 @@ internal sealed class PageMenuRow : BookmarkScopeItem
             sectionRight = PickerBounds.Left - Px(7);
             if (!SectionCloseBounds.IsEmpty)
                 palette.PaintCloseGlyph(g, SectionCloseBounds, removeSection == null ? SystemColors.GrayText : sectionInk,
-                    sectionFill, removeSection != null && hovered == PageMenuAction.RemoveSection);
+                    sectionFill, removeSection != null && hovered == PageMenuAction.RemoveSection, removeBookmark: removeSection != null);
             palette.PaintGroupGlyph(g, PickerBounds, GroupGlyph.Expand, sectionInk, sectionFill, hovered == PageMenuAction.Browse);
         }
         var sectionBox = new Rectangle(sectionLeft, face.Top, Math.Max(0, sectionRight - sectionLeft), face.Height);

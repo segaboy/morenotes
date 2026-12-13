@@ -15,8 +15,19 @@ internal interface INotebookDiscovery
     BookmarkNotebook OpenExistingNotebook(string path);
 }
 
-internal sealed partial class NotebookPages : INotebookDiscovery
+internal interface INotebookSync
 {
+    void SyncNotebook(string id);
+}
+
+internal sealed partial class NotebookPages : INotebookDiscovery, INotebookSync
+{
+    public void SyncNotebook(string id)
+    {
+        if (String.IsNullOrWhiteSpace(id) || id.StartsWith(NotebookDiscovery.PathId, StringComparison.Ordinal))
+            throw new InvalidOperationException("OneNote has not opened this notebook.");
+        App.SyncHierarchy(id);
+    }
     public Task<XElement[]> LocalNotebooks(string[] openPaths, CancellationToken cancel)
     {
         // OneNote COM belongs to the editor's STA. Only filesystem work goes to the worker.

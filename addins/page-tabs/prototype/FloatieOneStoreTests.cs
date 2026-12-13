@@ -56,6 +56,13 @@ internal static class FloatieOneStoreTests
         return bytes;
     }
 
+    internal static byte[] TaggedPageExport(Color color, byte tag)
+    {
+        var bytes = PageExport(color);
+        bytes[PageData + 21] = tag; // Fourth byte of this fixture's page color, after the RGB bytes.
+        return bytes;
+    }
+
     private static void WriteProperties(BinaryWriter writer, int position, Color color)
     {
         writer.BaseStream.Position = position;
@@ -226,6 +233,10 @@ internal static class FloatieOneStoreTests
     {
         foreach (var color in new[] { Color.FromArgb(39, 201, 82), Color.White, Color.Black, Color.Empty })
             Verify(PageExport(color), true, color, "authored RGB and automatic paper must keep distinct values");
+        var accent = Color.FromArgb(12, 192, 87);
+        Verify(TaggedPageExport(accent, 0xFE), true, accent, "FE paper lost its RGB channels");
+        Verify(TaggedPageExport(accent, 0xFF), true, Color.Empty, "automatic paper inherited the low RGB bytes");
+        Verify(TaggedPageExport(accent, 0xFD), false, Color.Empty, "an unknown paper marker was accepted");
 
         var missing = PageExport(Color.Crimson);
         // Change only the paper property ID to a different 4-byte page property. The

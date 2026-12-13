@@ -58,7 +58,7 @@ internal static class SavedSessionTests
         Directory.CreateDirectory(directory);
         try
         {
-            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "racecar-restart", "overflow", "pin-groups", "reopen-groups", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins", "close-group" })
+            foreach (string phase in new[] { "save", "restore", "empty", "alf-restart", "christmas-restart", "racecar-restart", "overflow", "pin-groups", "reopen-groups", "group-order", "combine", "reopen-combined", "collapse", "reopen-collapsed", "collapse-pins", "reopen-collapsed-pins", "close-group" })
             {
                 var start = new ProcessStartInfo(Application.ExecutablePath, "sessiontest " + run.ToString("D") + " " + phase) {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true
@@ -78,7 +78,11 @@ internal static class SavedSessionTests
             string toolsPath = Path.Combine(directory, "tools.xml");
             File.WriteAllText(toolsPath, "<workingSet version='5' revision='old'><options/><tabs/><bookmarks/><floaties/></workingSet>");
             var placements = new SessionStore(toolsPath);
-            Check(placements.Read().MenuTools.SequenceEqual(new[] { "Settings" }), "Legacy sessions must put Settings in the menu.");
+            Check(placements.Read().MenuTools.SequenceEqual(WorkingSet.DefaultMenuTools), "Legacy sessions must use the compact toolstrip.");
+            File.WriteAllText(toolsPath, "<workingSet version='5' revision='old'><options><menuTools><tool id='Settings'/></menuTools></options><tabs/><bookmarks/><floaties/></workingSet>");
+            Check(placements.Read().MenuTools.SequenceEqual(WorkingSet.DefaultMenuTools), "The old default menu did not upgrade.");
+            foreach (string tool in new[] { "NewNote", "Dock", "Killswitch" }) placements.Change(s => s.PlaceTool(tool, false));
+            Check(new SessionStore(toolsPath).Read().MenuTools.SequenceEqual(new[] { "Settings" }), "An explicit Settings-only menu was migrated twice.");
             placements.Change(s => s.PlaceTool("Settings", false));
             Check(new SessionStore(toolsPath).Read().MenuTools.Count == 0, "An explicitly empty menu regained Settings after restart.");
             Parallel.ForEach(new[] { "Home", "Forward" }, id => new SessionStore(toolsPath).Change(s => s.PlaceTool(id, true)));
@@ -204,6 +208,7 @@ internal static class SavedSessionTests
         var legacy = store.Read();
         Check(legacy.ThemesEnabled && legacy.Theme == MoreTabsTheme.NotebookColors, "Existing sessions must keep Notebook Colors.");
         Check(legacy.ShowNativeSectionTabs, "Existing sessions must leave OneNote's own section tabs visible by default.");
+        Check(legacy.ShowNativePageList, "Existing sessions must leave the native page list visible by default.");
         Check(legacy.LabelAlignment == ContentAlignment.MiddleLeft, "Existing sessions must start with left-aligned labels.");
         Check(legacy.PinnedNotebookKeys.Count == 0, "Older sessions must start without notebook pins.");
         var first = legacy.Tabs[0];
@@ -426,6 +431,11 @@ internal static class SavedSessionTests
     }
     private static void RunPhase(Guid run, string phase)
     {
+        if (phase == "group-order")
+        {
+            PrototypeTests.CheckGroupOrder(new SessionStore(Path.Combine(DirectoryFor(run), "group-order.xml")));
+            return;
+        }
         if (phase == "close-group")
         {
             PrototypeTests.CheckCloseNotebookGroups(new SessionStore(Path.Combine(DirectoryFor(run), "close-group.xml")));
@@ -491,6 +501,7 @@ internal static class SavedSessionTests
                     var nativeTabs = PrototypeTests.Option(strip, "Tab layout", "Show OneNote section tabs");
                     Check(nativeTabs.Checked && nativeTabs.Enabled, "Native section tabs must be controllable with grouping off.");
                     nativeTabs.PerformClick();
+                    PrototypeTests.Option(strip, "Tab layout", "Show OneNote page list").PerformClick();
                     PrototypeTests.Option(strip, "Appearance", "Fall").PerformClick();
                     PrototypeTests.Option(strip, "Toolbar buttons", "Forward").PerformClick();
                     break;
@@ -500,6 +511,11 @@ internal static class SavedSessionTests
                     Check(!stored.ShowNativeSectionTabs && !restoredNativeTabs.Checked && restoredNativeTabs.Enabled,
                         "A fresh process lost the native section tabs preference while grouping was off.");
                     restoredNativeTabs.PerformClick();
+                    var restoredPageList = PrototypeTests.Option(strip, "Tab layout", "Show OneNote page list");
+                    Check(!stored.ShowNativePageList && !restoredPageList.Checked && !store.Read().ShowNativePageList,
+                        "Restoring section tabs must preserve the independently saved hidden page list.");
+                    restoredPageList.PerformClick();
+                    Check(restoredPageList.Checked && store.Read().ShowNativePageList, "The page list preference did not restore.");
                     Check(store.Read().ShowNativeSectionTabs && restoredNativeTabs.Checked,
                         "Showing the native section tabs again did not save the preference.");
                     Check(stored.LabelAlignment == ContentAlignment.MiddleCenter &&
@@ -507,7 +523,7 @@ internal static class SavedSessionTests
                         "Restarting MoreTabs must restore the shared label alignment. Saved " + stored.LabelAlignment + ", labels " +
                         String.Join(", ", strip.Host.Captions.Controls.OfType<NotebookTabLabel>().Select(l => l.Text + "=" + l.TextAlign)));
                     Check(stored.HiddenTools.SetEquals(new[] { "Forward" }) &&
-                        strip.Items.OfType<ToolButton>().All(t => t.Available == (t.Name != "Forward")),
+                        strip.Items.OfType<ToolButton>().All(t => t.Available == (t.Name != "Forward" && !stored.MenuTools.Contains(t.Name))),
                         "A fresh process did not restore individual tool visibility.");
                     Check(stored.HomePage.Matches(stored.Bookmarks.Single()) && stored.NewNoteSectionId == "section-b" &&
                         stored.NewNoteSectionName == "B & C / Projects", "A restart lost the Tools destinations.");

@@ -1,5 +1,25 @@
 # Native OneNote rendering in a Floatie
 
+## Current behavior in Dev 0.2.67
+
+The life ring uses a complete OneNote canvas capture when available. Otherwise it shows a continuous, selectable page from desktop OneNote’s web export. Keep the original page color and continuous scrolling for long notes. The life ring does not request XPS or navigate the editor. The earlier green **OneNote page layout** test in Dev 0.2.55 used the print renderer described below.
+
+### Recovering color without a saved observation
+
+On December 13, 2026, desktop OneNote 16.0.20808.20006 x64 at 100% scaling omitted the paper color from a page’s XML. Its native export used an `FE` byte after the three RGB bytes. The export also briefly remained locked after OneNote returned. MoreTabs now accepts both observed RGB markers, `00` and `FE`, and continues to treat `FF` as automatic. A sharing or lock error triggers a short bounded retry. The same sampled color no longer replaces a page revision with a different hierarchy timestamp.
+
+A synthetic single-page file tested all 256 marker values in builds 0.2.29, 0.2.31, 0.2.55, 0.2.62, 0.2.65, 0.2.66 and 0.2.67. The first six could recover color from the editor or a saved observation but rejected the `FE` form in the file. Dev 0.2.67 accepted it and left the other 255 results unchanged. The viewer test also checked a real OneNote export with the saved color and editor sampling excluded. The original paper appeared in both the balloon header and the scrolling document.
+
+### Continuous preview checks in Dev 0.2.66
+
+On December 13, 2026, OneNote 16.0.20808.20006 x64 at 100% scaling exported a synthetic inactive page with 72 numbered rows. Its page XML and native page export both reported `#D8ECCF`. Its web export omitted the paper color and requested Aptos for the title. The active page and window count stayed unchanged.
+
+Two viewer checks used that same web export. One read the original XML color, and the other read the native file after substituting white for the XML color. Both previews showed `#D8ECCF` at the top and bottom. Text selection included all 72 rows. The browser reported Aptos for the title after MoreTabs supplied the locally cached Office font. The Calibri heading kept its 16-point size and blue ink. If the Office cache is unavailable, the viewer can use an installed sans-serif alternative.
+
+Separate tests simulated a canvas extending past the left or right edge of the window with the page list hidden at 100%, 150% and 200% scaling. MoreTabs samples only the visible margins and can retry an incomplete capture after navigation settles.
+
+## Earlier experiments
+
 On December 3, 2026, desktop OneNote for Microsoft 365, build 16.0.20729.20000 x64, supplied the text, fonts, artwork, and positions for a continuous, selectable Floatie proof. MoreTabs used the same fixed-document viewer as the life-ring Floatie. The proof used synthetic local notebooks and the installed desktop renderer. In Dev 0.2.29, the triangle used its HTML export.
 
 ## What worked

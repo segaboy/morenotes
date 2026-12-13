@@ -23,7 +23,7 @@ internal sealed class SettingsSync
     readonly string local, themes, working, remote, baseline, backup;
     readonly Dictionary<string, Tuple<long,long,string>> hashes = new Dictionary<string,Tuple<long,long,string>>();
     readonly Dictionary<string, string[]> history = new Dictionary<string,string[]>();
-    static readonly string[] session = { "collapsedPinned", "collapsedNotebook", "combinedGroup", "pinnedNotebook" };
+    static readonly string[] session = { "collapsedPinned", "collapsedNotebook", "combinedGroup", "pinnedNotebook", "groupPosition" };
     internal string[] Earlier = new string[0];
     readonly Dictionary<string,DateTime> dates=new Dictionary<string,DateTime>();
     internal string[] Heads = new string[0];

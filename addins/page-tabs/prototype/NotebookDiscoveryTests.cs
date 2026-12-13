@@ -50,6 +50,24 @@ internal static class NotebookDiscoveryTests
         return item.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text).ToArray();
     }
 
+    private static void CheckStarWithOpenSections(ToolStripDropDownItem opener)
+    {
+        var menu = opener.DropDown;
+        var row = menu.Items.OfType<PickerRow>().Single(r => (string)r.Tag == "desktop");
+        row.ShowDropDown();
+        foreach (bool starred in new[] { true, false })
+        {
+            int previousTop = row.Bounds.Top;
+            PrototypeTests.ClickInlineTarget(row, row.BookmarkBounds);
+            var bounds = menu.RectangleToScreen(row.Bounds);
+            Require(row.Bookmarked == starred && row.Bounds.Top != previousTop &&
+                row.GetCurrentParent() == menu && menu.Visible && row.DropDown.Visible &&
+                row.DropDown.Top < bounds.Bottom && row.DropDown.Bottom > bounds.Top,
+                "Starring or unstarring a notebook must move its open sections menu with the row.");
+        }
+        row.HideDropDown();
+    }
+
     private static void CheckRootAppearance(ToolStripDropDownItem opener)
     {
         var menu = (HierarchyPickerMenu)opener.DropDown;
@@ -120,6 +138,7 @@ internal static class NotebookDiscoveryTests
             direct.ShowDropDown();
             var before = Entries(direct);
             CheckRootAppearance(direct);
+            CheckStarWithOpenSections(direct);
             Require(before.Take(6).SequenceEqual(new[] { "New notebook...", "Bookmarked - Local", "Local favorite", "OneDrive", "Twin", "Local" }) &&
                 Array.IndexOf(before, "New Book") > Array.IndexOf(before, "Closed notebooks") &&
                 before.Count(s => s == "Twin") == 2 && !before.Contains("Already open") && pages.Opened == 0,
@@ -141,6 +160,7 @@ internal static class NotebookDiscoveryTests
             }
             var sharedEntries = Entries(global);
             CheckRootAppearance(global);
+            CheckStarWithOpenSections(global);
             Require(sharedEntries[2] == "New Book" && pages.CloudReads == 2 && pages.LocalReads == 2,
                 "Both launchers must refresh their sources independently.");
             global.HideDropDown();

@@ -32,7 +32,7 @@ internal class AnchoredPicker : StripMenuButton
 }
 
 internal enum PickerRowKind { Notebook, SectionGroup, Section, Page }
-internal enum PickerAction { None, Pin, Bookmark, Trash }
+internal enum PickerAction { None, Pin, Bookmark, Sync, Trash }
 
 internal class PickerCommandItem : ToolStripMenuItem
 {
@@ -103,6 +103,8 @@ internal sealed class PickerRow : ToolStripMenuItem
     private Func<bool> isPinned;
     private Action pinPage;
     private Action deleteItem;
+    private Action syncNotebook;
+    private string syncTip;
     private string rowTip;
     internal Point? DeleteMenuLocation;
     // WinForms asks the owner row for its popup location, even for a separate
@@ -164,12 +166,13 @@ internal sealed class PickerRow : ToolStripMenuItem
     }
     internal Rectangle PinBounds { get { return pinPage == null ? Rectangle.Empty : ActionCell(0); } }
     internal Rectangle BookmarkBounds { get { return setBookmark == null ? Rectangle.Empty : ActionCell(pinPage == null ? 0 : 1); } }
-    internal Rectangle TrashBounds { get { return deleteItem == null ? Rectangle.Empty : ActionCell((pinPage == null ? 0 : 1) + (setBookmark == null ? 0 : 1)); } }
+    internal Rectangle SyncBounds { get { return syncNotebook == null ? Rectangle.Empty : ActionCell(1); } }
+    internal Rectangle TrashBounds { get { return deleteItem == null ? Rectangle.Empty : ActionCell((pinPage == null ? 0 : 1) + (setBookmark == null ? 0 : 1) + (syncNotebook == null ? 0 : 1)); } }
     internal int PageWidth(uint dpi)
     {
         int text = TextRenderer.MeasureText(AccessibleName, Font, Size.Empty,
             TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding).Width;
-        return text + PinBounds.Width + BookmarkBounds.Width + TrashBounds.Width + HostChrome.Px(21 + 16 * PageDepth, dpi);
+        return text + PinBounds.Width + BookmarkBounds.Width + SyncBounds.Width + TrashBounds.Width + HostChrome.Px(21 + 16 * PageDepth, dpi);
     }
     internal void EnableTrash(Action action)
     {
@@ -177,10 +180,18 @@ internal sealed class PickerRow : ToolStripMenuItem
         AccessibleDescription += " Press Delete for " + KindName + " deletion options.";
     }
     internal void RequestDeletion() { if (deleteItem != null) deleteItem(); }
+    internal void EnableSync(Action sync, bool closed)
+    {
+        syncNotebook = sync;
+        syncTip = closed ? "Open and sync this notebook" : "Sync this notebook";
+        AccessibleDescription += " F9: " + syncTip + ".";
+    }
+    internal void RequestSync() { if (syncNotebook != null) syncNotebook(); }
     internal PickerAction ActionAt(Point p)
     {
         if (PinBounds.Contains(p)) return PickerAction.Pin;
         if (BookmarkBounds.Contains(p)) return PickerAction.Bookmark;
+        if (SyncBounds.Contains(p)) return PickerAction.Sync;
         return TrashBounds.Contains(p) ? PickerAction.Trash : PickerAction.None;
     }
     internal void SetBookmark(bool keep)
@@ -211,6 +222,7 @@ internal sealed class PickerRow : ToolStripMenuItem
     {
         if (setBookmark == null) return;
         ToolTipText = hovered == PickerAction.Trash ? "Delete " + KindName + "..." :
+            hovered == PickerAction.Sync ? syncTip :
             hovered == PickerAction.Pin ? (Pinned ? "Already in pinned tabs" : "Add to pinned tabs") :
             hovered == PickerAction.Bookmark ? (Bookmarked ? "Remove bookmark" : "Add bookmark") : rowTip;
         Invalidate();
@@ -229,7 +241,8 @@ internal sealed class PickerRow : ToolStripMenuItem
         var pin = PinBounds;
         var star = BookmarkBounds;
         var trash = TrashBounds;
-        int actions = pin.Width + star.Width + trash.Width;
+        Rectangle sync = SyncBounds;
+        int actions = pin.Width + star.Width + sync.Width + trash.Width;
         Color toolsFace = background, toolsInk = ink;
         var menu = Owner as HierarchyPickerMenu;
         if (actions > 0 && menu != null && !menu.Accent.IsEmpty && !palette.HighContrast)
@@ -241,6 +254,7 @@ internal sealed class PickerRow : ToolStripMenuItem
         }
         if (!pin.IsEmpty) palette.PaintPinGlyph(g, pin, toolsInk, toolsFace, Pinned, hovered == PickerAction.Pin);
         if (!star.IsEmpty) palette.PaintBookmarkGlyph(g, star, toolsInk, toolsFace, Bookmarked, hovered == PickerAction.Bookmark);
+        if (!sync.IsEmpty) palette.PaintToolIcon(g, sync, ToolIcon.SyncNotebook, toolsInk, compact: hovered != PickerAction.Sync);
         if (!trash.IsEmpty) DrawTrash(g, trash, toolsInk, hovered == PickerAction.Trash, palette.Dpi);
         int left = inset + actions;
         int textLeft = actions + HostChrome.Px(kind == PickerRowKind.Page ? 12 + 16 * PageDepth : 36, palette.Dpi);
@@ -373,13 +387,19 @@ internal sealed class HierarchyPicker
         }
     }
 
+    internal void PopulateNotebook(BookmarkPickerMenu menu, BookmarkNotebook notebook)
+    {
+        Configure(menu, notebook, null);
+        Populate(menu, notebook.Id, notebook, null, notebook.Name, 0);
+    }
+
     private void Configure(HierarchyPickerMenu menu, BookmarkNotebook notebook, BookmarkLocation section)
     {
         var palette = (TabRenderer)menu.Renderer;
         bool pageList = section != null && !section.IsSectionGroup;
         Color accent = pageList ? palette.SectionFill(section.SectionColor, section.SectionName) :
             notebook == null ? palette.StartBand : palette.NotebookFill(palette.NotebookCover(notebook.Color, notebook.GroupKey));
-        menu.Configure(pageList ? 420 : bookmarks == null ? 220 : 242, accent, pageList);
+        menu.Configure(pageList ? 420 : bookmarks == null ? 220 : notebook == null && pages is INotebookSync ? 264 : 242, accent, pageList);
     }
 
     private void AttachMenu(ToolStripDropDownItem parent, bool root, string id, BookmarkNotebook notebook,
