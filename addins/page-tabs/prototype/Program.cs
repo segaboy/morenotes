@@ -37,6 +37,12 @@ internal static class Program
             {
                 if (!first) return 0;
                 if (installed) return InstalledEditor.Run(InstalledStop);
+                if (args.Length == 1 && String.Equals(args[0], "run", StringComparison.OrdinalIgnoreCase))
+                {
+                    using (var console = new ConsoleCloseRequest())
+                    using (var stop = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset))
+                        return InstalledEditor.Run(stop, console);
+                }
                 return RunLoop(args);
             }
         }
@@ -55,6 +61,7 @@ internal static class Program
         bool reconnect = false;
         IntPtr previousFrame = IntPtr.Zero;
         string previousTab = null;
+        int retry = 50;
         for (;;)
         {
             if (InstalledStop != null && InstalledStop.WaitOne(0)) return 0;
@@ -68,8 +75,9 @@ internal static class Program
             if (result != WaitForEditor) return result;
             if (!reconnect) Console.WriteLine("Waiting for a compatible OneNote editor. Ctrl+C stops MoreTabs.");
             reconnect = true;
-            if (InstalledStop == null) System.Threading.Thread.Sleep(750);
-            else if (InstalledStop.WaitOne(750)) return 0;
+            if (InstalledStop == null) System.Threading.Thread.Sleep(retry);
+            else if (InstalledStop.WaitOne(retry)) return 0;
+            retry = Math.Min(500, retry * 2);
         }
     }
 
@@ -100,23 +108,18 @@ internal static class Program
         }
         if (mode != "measure" && mode != "placement" && mode != "run" && mode != "verify" && mode != "handson" && mode != "bind")
             throw new ArgumentException("Use Measure, Placement, Com, Bind, Run, Verify, HandsOn or SelfTest.");
-        IntPtr frame = !reconnect && args.Length == 2 ? new IntPtr(long.Parse(args[1])) : IntPtr.Zero;
-        var layouts = NativeLayout.Discover(mode != "run" || (!reconnect && frame != IntPtr.Zero), hostPid);
+        // A reconnect may replace the document or ribbon, never the assigned frame.
+        IntPtr frame = args.Length == 2 ? new IntPtr(long.Parse(args[1])) : IntPtr.Zero;
+        if (mode == "run" && frame != IntPtr.Zero && !NativeLayout.IsWindow(frame)) return 0;
+        var layouts = NativeLayout.Discover(mode != "run", hostPid, frame);
         if (layouts.Count == 0) return WaitForEditor;
         if (mode == "run")
         {
-            // Recheck the original HWNDs before activating automation. A frame can
-            // briefly be visible during shutdown or startup recovery.
-            if (InstalledStop != null && InstalledStop.WaitOne(500)) return 0;
-            if (InstalledStop == null) System.Threading.Thread.Sleep(500);
+            // Verify the actual HWNDs just before binding. A ready editor need
+            // not pay a startup delay for another editor that is still loading.
+            if (InstalledStop != null && InstalledStop.WaitOne(0)) return 0;
             layouts.RemoveAll(candidate => !candidate.ReadyForAutomation);
-            if (layouts.Count == 0) return WaitForEditor;
-        }
-        if (reconnect)
-        {
-            IntPtr prior = previousFrame;
-            if (layouts.Exists(candidate => candidate.Frame == prior)) frame = prior;
-            else { previousFrame = IntPtr.Zero; previousTab = null; }
+            if (layouts.Count != 1) return WaitForEditor;
         }
         foreach (var candidate in layouts)
         {
@@ -157,7 +160,7 @@ internal static class Program
             try { source = NotebookPages.Bind(layouts, frame, fixtureDirectory == null ? null : Path.Combine(fixtureDirectory, "MoreTabs B", "Test.one")); }
             catch (System.Runtime.InteropServices.COMException error)
             {
-                if (reconnect || (mode == "run" && (EditorBusy(error) || ServerClosed(error)))) return WaitForEditor;
+                if (reconnect || (mode == "run" && (hostPid != 0 || EditorBusy(error) || ServerClosed(error)))) return WaitForEditor;
                 throw;
             }
             catch (InvalidOperationException) { if (mode == "run" && (hostPid != 0 || frame != IntPtr.Zero || layouts.Count == 1)) return WaitForEditor; throw; }
@@ -206,6 +209,7 @@ internal static class Program
             Action<Exception> stop = delegate(Exception e) { failure = e; Application.ExitThread(); };
             bool closeRequested = false;
             Action close = delegate { closeRequested = true; Application.ExitThread(); };
+            if (mode == "run") SessionStore.PrepareNavigation(layout);
             var store = mode == "run" ? SessionStore.ForUser() : null;
             using (var strip = new PageStrip(layout.Frame, source, close, stop, store))
             {
@@ -227,7 +231,11 @@ internal static class Program
                         }
                         layout.ReleaseForDialog();
                         if (consoleClose != null && consoleClose.Requested) return 0;
-                        System.Threading.Thread.Sleep(500);
+                        if (InstalledStop != null)
+                        {
+                            if (InstalledStop.WaitOne(100)) return 0;
+                        }
+                        else System.Threading.Thread.Sleep(100);
                         if (!NativeLayout.IsIconic(layout.Frame)) slot = layout.Reserve(true);
                     }
                     if (slot.IsEmpty) return WaitForEditor;
@@ -278,12 +286,15 @@ internal static class Program
                 else if (mode == "run")
                 {
                     if (consoleClose.Requested) return 0;
+                    // Paint saved controls before asking OneNote for the opening page's metadata.
+                    strip.Host.Refresh();
                     strip.RestoreOrSeed(previousFrame == frame ? previousTab : null);
                     if (consoleClose.Requested) return 0;
                     strip.ConnectNativePageMenu(source.App);
                     previousFrame = frame;
                     Console.WriteLine("Tabs restored. Click + to pick a page or create a Quick Note.");
                     bool detached = RunInteractive(layout, strip, null, consoleClose);
+                    if (closeRequested && InstalledStop != null) return InstalledEditor.ExitAll;
                     if (consoleClose.Requested) return 0;
                     previousTab = strip.ActiveTabKey;
                     if (!closeRequested && failure == null && detached) return WaitForEditor;
@@ -334,7 +345,11 @@ internal static class Program
                         Application.ExitThread();
                         return;
                     }
-                    if (NativeLayout.IsIconic(layout.Frame)) return;
+                    if (NativeLayout.IsIconic(layout.Frame))
+                    {
+                        strip.UpdateFocusShortcut();
+                        return;
+                    }
                     Rectangle fileRow, fileSlot;
                     if (!layout.Alive)
                     {

@@ -21,7 +21,7 @@ internal static class ThemePackage
 
     internal static ThemeDefinition Read(string path) { return Read(path, false); }
 
-    internal static ThemeDefinition Read(string path, bool existingWinterPack)
+    internal static ThemeDefinition Read(string path, bool existingWinterPack, bool catalogOnly = false)
     {
         try
         {
@@ -29,7 +29,7 @@ internal static class ThemePackage
             {
                 Require(input.Length <= MaxArchiveBytes, "The package exceeds 16 MiB.");
                 using (var zip = new ZipArchive(input, ZipArchiveMode.Read))
-                    return Read(zip, existingWinterPack);
+                    return Read(zip, existingWinterPack, catalogOnly);
             }
         }
         catch (XmlException ex) { throw new InvalidDataException("Invalid theme.xml: " + ex.Message, ex); }
@@ -40,7 +40,7 @@ internal static class ThemePackage
         if (!valid) throw new InvalidDataException(message);
     }
 
-    internal static ThemeDefinition Read(ZipArchive zip, bool existingWinterPack = false)
+    internal static ThemeDefinition Read(ZipArchive zip, bool existingWinterPack = false, bool catalogOnly = false)
     {
         var parts = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         long total = 0;
@@ -89,7 +89,7 @@ internal static class ThemePackage
         var dark = Colors(palette, "dark");
         Color inkLight = Color.FromArgb(unchecked((int)0xff000000) | Rgb((string)palette.Attribute("wordmarkOnLight")));
         Color inkDark = Color.FromArgb(unchecked((int)0xff000000) | Rgb((string)palette.Attribute("wordmarkOnDark")));
-        foreach (var part in parts.Where(p => p.Key != "theme.xml")) ValidateImage(part.Key, part.Value);
+        foreach (var part in parts.Where(p => p.Key != "theme.xml")) ValidateImage(part.Key, part.Value, catalogOnly);
         Require(!parts.ContainsKey("pattern.png") || suite.Pattern != GroupPattern.None, "Choose a suite pattern for pattern.png.");
         Require(!parts.ContainsKey("effect.png") || suite.Effect != GroupEffect.None, "Choose a suite effect for effect.png.");
         bool hasPattern = parts.ContainsKey("pattern.png"), hasEffect = parts.ContainsKey("effect.png");
@@ -99,9 +99,11 @@ internal static class ThemePackage
         if (format != "2" || description.Length == 0 || description.Length > 64 ||
             description.Any(c => Char.IsControl(c) || c == '\u2028' || c == '\u2029')) description = null;
         return new ThemeDefinition(id, title, suite, imageEffect, () => new ThemeSprites(icon.Value,
-            BitmapOf(parts["fallback.png"]), BitmapOf(parts["menu.jpg"]), BitmapOf(parts["strip.jpg"]), inkLight, inkDark, light, dark,
+            BitmapOf(parts["fallback.png"]), Scene(parts["menu.jpg"], () => ThemeSprites.For(MoreTabsTheme.NotebookColors).Panorama),
+            Scene(parts["strip.jpg"], () => ThemeSprites.For(MoreTabsTheme.NotebookColors).StripPanorama), inkLight, inkDark, light, dark,
             hasPattern ? Pattern(parts["pattern.png"]) : null, hasEffect ? BitmapOf(parts["effect.png"]) : null,
-            format == "2" ? BitmapOf(parts["start.jpg"]) : null, format == "2" ? BitmapOf(parts["guides.png"]) : null),
+            format == "2" ? Scene(parts["start.jpg"], () => ThemeSprites.For(MoreTabsTheme.NotebookColors).StartScene) : null,
+            format == "2" ? BitmapOf(parts["guides.png"]) : null),
             hasPattern, hasEffect, icon: icon, paletteDescription: ThemeDescriptions.FromPalette(light), description: description);
     }
 
@@ -153,6 +155,22 @@ internal static class ThemePackage
         using (var stream = new MemoryStream(bytes))
         using (var original = new Bitmap(stream)) return new Bitmap(original);
     }
+    private static bool InvalidImage(Exception ex)
+    {
+        return ex is ArgumentException || ex is IOException || ex is FormatException || ex is NotSupportedException ||
+            ex is System.Runtime.InteropServices.ExternalException || ex is OutOfMemoryException;
+    }
+    // A damaged installed JPEG may have a readable header but fail on first use.
+    // Keep the rest of the pack and its saved selections available in this case.
+    internal static Bitmap Scene(byte[] bytes, Func<Bitmap> fallback)
+    {
+        try { return BitmapOf(bytes); }
+        catch (Exception ex)
+        {
+            if (!InvalidImage(ex)) throw;
+            return fallback();
+        }
+    }
     private static Rectangle[] Pattern(byte[] bytes)
     {
         var spans = new List<Rectangle>();
@@ -167,7 +185,7 @@ internal static class ThemePackage
                 }
         return spans.ToArray();
     }
-    private static void ValidateImage(string name, byte[] bytes)
+    private static void ValidateImage(string name, byte[] bytes, bool catalogOnly)
     {
         try
         {
@@ -190,6 +208,10 @@ internal static class ThemePackage
                     default: valid = w == 896 && h == 40; break;
                 }
                 Require(valid, "Unsupported dimensions for " + name + ": " + w + " x " + h);
+                // Each OneNote window scans the catalog. Avoid rasterizing every installed
+                // panorama here. The lazy artwork factory uses this same in-memory snapshot.
+                // Installation and sync still fully decode every image before accepting it.
+                if (catalogOnly && decoder is JpegBitmapDecoder) return;
                 using (var decoded = BitmapOf(bytes))
                 {
                     if (name == "guides.png")
@@ -212,8 +234,7 @@ internal static class ThemePackage
         catch (InvalidDataException) { throw; }
         catch (Exception ex)
         {
-            if (!(ex is ArgumentException || ex is IOException || ex is FormatException || ex is NotSupportedException ||
-                ex is System.Runtime.InteropServices.ExternalException || ex is OutOfMemoryException)) throw;
+            if (!InvalidImage(ex)) throw;
             throw new InvalidDataException("Unreadable image: " + name, ex);
         }
     }

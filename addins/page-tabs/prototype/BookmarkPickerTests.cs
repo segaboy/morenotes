@@ -587,6 +587,42 @@ internal static class BookmarkPickerTests
         Console.WriteLine("PASS notebook-group buttons browse only their notebook, support nested page selection and remain fixed through all label alignments.");
     }
 
+    private static void CheckEmptyMenuHover(PageStrip strip, BookmarkButton launcher)
+    {
+        var menu = launcher.DropDown;
+        PrototypeTests.LeftClickItem(launcher);
+        Check(menu.Visible && menu.Items.Count == 1, "A fresh profile should open the tools-only MoreTabs menu.");
+        var picker = strip.Items[WorkingSet.PagePickerToolId];
+        int x = picker.Bounds.Left + picker.Width / 2, y = picker.Bounds.Top + picker.Height / 2;
+        var point = (IntPtr)((y << 16) | x);
+        // Synthetic moves leave the hardware pointer still, so explicitly model
+        // WinForms hot selection if the underlying tool receives the move.
+        MouseEventHandler select = delegate { picker.Select(); };
+        picker.MouseMove += select;
+        try
+        {
+            PrototypeTests.SendMessage(menu.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero); // WM_MOUSELEAVE
+            PrototypeTests.SendMessage(strip.Handle, 0x0200, IntPtr.Zero, point);
+            Check(menu.Visible, "Moving back across the strip dismissed the empty MoreTabs menu.");
+        }
+        finally { picker.MouseMove -= select; }
+        var row = (MenuToolsRow)menu.Items[0];
+        PrototypeTests.ClickInlineTarget(row, row.ToolBounds("Settings"));
+        var settings = PrototypeTests.Option(strip, "Appearance").Owner as ToolStripDropDown;
+        Check(menu.Visible && settings.Visible, "The gear must still work after overshooting the menu.");
+        foreach (var popup in new[] { settings, menu })
+        {
+            var escape = Message.Create(popup.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+            popup.PreProcessMessage(ref escape);
+            Check(!popup.Visible, "Escape failed to dismiss the active menu.");
+        }
+        launcher.ShowDropDown();
+        var outside = Message.Create(strip.Handle, 0x0201, (IntPtr)1, point);
+        Application.FilterMessage(ref outside);
+        Check(!menu.Visible, "An outside click must still dismiss the empty MoreTabs menu.");
+        Console.WriteLine("PASS empty MoreTabs menu survives pointer overshoot and dismisses on Escape or outside click.");
+    }
+
     internal static void Run()
     {
         CheckFolderTrash();
@@ -607,6 +643,7 @@ internal static class BookmarkPickerTests
             strip.RestoreOrSeed();
             var menu = strip.Items.OfType<BookmarkButton>().Single();
             CheckBookmarkColors(strip);
+            CheckEmptyMenuHover(strip, menu);
             var original = strip.ActiveTabKey;
             var plus = PrototypeTests.ClickPicker(strip);
             Check(plus.DropDownItems.OfType<PickerRow>().Select(r => (string)r.Tag).SequenceEqual(new[] { "a", "b" }),

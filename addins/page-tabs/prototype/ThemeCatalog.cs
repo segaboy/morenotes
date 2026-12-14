@@ -120,7 +120,7 @@ internal sealed class ThemeCatalog
             try
             {
                 // Lowercase "winter" was a legal user ID before Winter became a default.
-                var theme = ThemePackage.Read(path, Path.GetFileName(path) == "theme-winter.moretabstheme");
+                var theme = ThemePackage.Read(path, Path.GetFileName(path) == "theme-winter.moretabstheme", catalogOnly: true);
                 if (Path.GetFileName(path) == FileName(theme)) entry.Theme = theme;
             }
             catch (InvalidDataException) { }

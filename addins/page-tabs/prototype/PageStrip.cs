@@ -71,19 +71,30 @@ internal sealed partial class NotebookPages : IPages, IFloatiePages, IBookmarkCa
             app = new One.Application();
             windows = app.Windows;
             IntPtr current = IntPtr.Zero;
-            One.Window currentWindow = null;
-            try { currentWindow = windows.CurrentWindow; current = HandleOf(currentWindow); }
-            catch (COMException error) { Console.WriteLine("Current COM window unavailable (0x{0:X8}).", error.HResult); }
-            finally { OfficeReference.Release(currentWindow); }
+            if (requested == IntPtr.Zero)
+            {
+                One.Window currentWindow = null;
+                try { currentWindow = windows.CurrentWindow; current = HandleOf(currentWindow); }
+                catch (COMException error) { Console.WriteLine("Current COM window unavailable (0x{0:X8}).", error.HResult); }
+                finally { OfficeReference.Release(currentWindow); }
+            }
             var matches = new List<KeyValuePair<IntPtr, One.Window>>();
             uint count = windows.Count;
             for (uint i = 0; i < count; i++)
             {
-                var window = windows[i];
-                acquired.Add(window);
-                var root = NativeLayout.RootOf(HandleOf(window));
-                if (layouts.Exists(layout => layout.Frame == root))
-                    matches.Add(new KeyValuePair<IntPtr, One.Window>(root, window));
+                try
+                {
+                    var window = windows[i];
+                    acquired.Add(window);
+                    var root = NativeLayout.RootOf(HandleOf(window));
+                    if (layouts.Exists(layout => layout.Frame == root))
+                        matches.Add(new KeyValuePair<IntPtr, One.Window>(root, window));
+                }
+                catch (COMException)
+                {
+                    // A sibling may be closing. An assigned worker still needs an exact match.
+                    if (requested == IntPtr.Zero) throw;
+                }
             }
             var frame = SelectFrame(matches.Select(pair => pair.Key).ToList(), NativeLayout.RootOf(current), requested);
             var selected = matches.Single(pair => pair.Key == frame).Value;
@@ -446,7 +457,8 @@ internal sealed partial class PageStrip : ToolStrip
     private DateTime navigationDeadline;
     private readonly Action<Exception> onError;
     private const int FocusShortcut = 1;
-    private bool shortcutRegistered, shortcutAttempted;
+    private bool shortcutRegistered;
+    private DateTime retryShortcut;
     private IntPtr returnFocus;
     internal PageStrip(IntPtr frame, IPages pages, Action close, Action<Exception> onError, SessionStore store = null,
         Func<List<SavedPage>> listSticky = null)
@@ -850,24 +862,24 @@ internal sealed partial class PageStrip : ToolStrip
 
     internal void UpdateFocusShortcut()
     {
-        if (GetForegroundWindow() != frame)
+        if (GetForegroundWindow() != frame || NativeLayout.IsIconic(frame))
         {
             ReleaseFocusShortcut();
             return;
         }
-        if (shortcutAttempted) return;
-        shortcutAttempted = true;
+        // A sibling window may still hold the shortcut until its next idle tick.
+        if (shortcutRegistered || DateTime.UtcNow < retryShortcut) return;
         const uint ctrlAltNoRepeat = 0x4003;
         shortcutRegistered = RegisterHotKey(Handle, FocusShortcut, ctrlAltNoRepeat, (uint)Keys.F6);
-        Console.WriteLine(shortcutRegistered ? "Ctrl+Alt+F6 ready for this editor." :
-            "Ctrl+Alt+F6 unavailable; Windows error " + Marshal.GetLastWin32Error());
+        if (shortcutRegistered) Console.WriteLine("Ctrl+Alt+F6 ready for this editor.");
+        else retryShortcut = DateTime.UtcNow.AddMilliseconds(500);
     }
 
     private void ReleaseFocusShortcut()
     {
         if (shortcutRegistered) UnregisterHotKey(Handle, FocusShortcut);
         shortcutRegistered = false;
-        shortcutAttempted = false;
+        retryShortcut = DateTime.MinValue;
     }
     internal void PauseForDialog()
     {

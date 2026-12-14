@@ -220,6 +220,7 @@ internal static class PrototypeTests
         NativeSectionTabTests.Run();
         ConsoleCloseTests.Run();
         EditorRecoveryTests.Run();
+        MultiWindowTests.Run();
         NativeSectionHeaderTests.Run();
         StripResizeTests.Run();
         CheckLiveResize(false);

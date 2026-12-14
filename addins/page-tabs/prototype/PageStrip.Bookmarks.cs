@@ -8,6 +8,15 @@ using System.Windows.Forms;
 
 internal sealed partial class PageStrip
 {
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        // Crossing the strip on the way to the single-row menu selects a sibling
+        // tool or tab in WinForms, which auto-hides the launcher's dropdown.
+        // Leave clicks, keyboard navigation and the popup's own hover handling alone.
+        if (e.Button == MouseButtons.None && bookmarks.DropDown.Visible) return;
+        base.OnMouseMove(e);
+    }
+
     private void ConfigureBookmarksMenu(ToolStripDropDownItem button)
     {
         var menu = (PageActionMenu)button.DropDown;

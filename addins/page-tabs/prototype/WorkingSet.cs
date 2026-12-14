@@ -1075,9 +1075,30 @@ internal sealed partial class SessionStore
         Themes = themes ?? new ThemeCatalog(null);
     }
 
+    private static string UserRoot
+    {
+        get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MoreNotes", "MoreTabs"); }
+    }
+
+    // Apply the saved native layout as soon as we own a verified editor. Loading
+    // theme packs, building the strip and asking Office for pages can all take longer.
+    internal static void PrepareNavigation(NativeLayout layout, string sessionPath = null)
+    {
+        var root = ReadRoot(sessionPath ?? Path.Combine(UserRoot, "working-set.xml"));
+        var options = root == null ? null : root.Element("options");
+        if (options == null) return;
+        bool sections = (bool?)options.Attribute("showNativeSectionTabs") ?? true;
+        bool pages = (bool?)options.Attribute("showNativePageList") ?? true;
+        if (sections && pages) return;
+        layout.ShowCaptions = ((bool?)options.Attribute("groupByNotebook") ?? true) &&
+            ((bool?)options.Attribute("showLabels") ?? true);
+        layout.SetNativeNavigationVisible(sections, pages);
+        layout.Reserve(true);
+    }
+
     internal static SessionStore ForUser()
     {
-        string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MoreNotes", "MoreTabs");
+        string root = UserRoot;
         var store = new SessionStore(Path.Combine(root, "working-set.xml"), new ThemeCatalog(Path.Combine(root, "Themes")));
         Directory.CreateDirectory(root);
         using (store.LockForWrite()) store.Themes.MigrateLegacy(File.Exists(store.path));
@@ -1094,9 +1115,8 @@ internal sealed partial class SessionStore
         return repaired ? Change(s => false) : state;
     }
 
-    private WorkingSet ReadFile(out bool repaired)
+    private static XElement ReadRoot(string path)
     {
-        repaired = false;
         XElement root;
         try
         {
@@ -1105,13 +1125,22 @@ internal sealed partial class SessionStore
                 DtdProcessing = System.Xml.DtdProcessing.Prohibit, XmlResolver = null }))
                 root = XElement.Load(reader);
         }
-        catch (FileNotFoundException) { return new WorkingSet(); }
-        catch (DirectoryNotFoundException) { return new WorkingSet(); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
         catch (System.Xml.XmlException ex) { throw new InvalidDataException("Cannot read the saved MoreTabs file: " + path, ex); }
         string version = (string)root.Attribute("version");
         if (root.Name != "workingSet" || (version != "1" && version != "2" && version != "3" && version != "4" && version != "5") ||
             String.IsNullOrEmpty((string)root.Attribute("revision")))
             throw new InvalidDataException("Unrecognized MoreTabs file: " + path);
+        return root;
+    }
+
+    private WorkingSet ReadFile(out bool repaired)
+    {
+        repaired = false;
+        var root = ReadRoot(path);
+        if (root == null) return new WorkingSet();
+        string version = (string)root.Attribute("version");
         var state = new WorkingSet { Revision = (string)root.Attribute("revision") };
         if (catalogRevision != state.Revision) { Themes.Refresh(); catalogRevision = state.Revision; }
         var options = root.Element("options");

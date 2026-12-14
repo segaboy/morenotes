@@ -96,19 +96,28 @@ internal sealed partial class NativeLayout : IDisposable
         }
     }
 
-    internal static bool HasEditorFrame(int hostPid)
+    // Do not use Discover for the supervisor. An attached strip already occupies
+    // the space between the ribbon and document, and minimized editors keep it.
+    internal static Dictionary<IntPtr, int> FindEditorFrames(ICollection<IntPtr> attached)
     {
-        foreach (var frame in EditorFrames(hostPid))
-            if (FindWindowEx(frame, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero) return true;
-        return false;
+        var result = new Dictionary<IntPtr, int>();
+        foreach (var frame in EditorFrames(0))
+        {
+            uint pid;
+            // Keep the worker pinned while Office rebuilds the document inside its frame.
+            if ((attached.Contains(frame) || FindWindowEx(frame, IntPtr.Zero, "OneNote::MainWindow", null) != IntPtr.Zero) &&
+                GetWindowThreadProcessId(frame, out pid) != 0) result[frame] = (int)pid;
+        }
+        return result;
     }
 
-    internal static List<NativeLayout> Discover(bool requireMatch = true, int hostPid = 0)
+    internal static List<NativeLayout> Discover(bool requireMatch = true, int hostPid = 0, IntPtr requested = default(IntPtr))
     {
         var result = new List<NativeLayout>();
         var observed = new List<string>();
         foreach (var frame in EditorFrames(hostPid))
         {
+            if (requested != IntPtr.Zero && frame != requested) continue;
             if (IsIconic(frame) || !IsWindowEnabled(frame)) { observed.Add("Frame " + frame + " minimized or modal"); continue; }
             MatchDpi(frame);
             observed.Add("Frame " + frame + " at " + GetDpiForWindow(frame) + " DPI");

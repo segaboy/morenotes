@@ -88,6 +88,7 @@ internal static class ThemePackageTests
             Check(legacy.StartScene == legacy.Panorama && legacy.StartGuides.Width == 96,
                 "An existing format 1 pack needs a themed start-page fallback.");
             var current = Manifest.Replace("format=\"1\"", "format=\"2\"");
+            CheckCatalogLoading(root, current);
             MakeExample(package, current, omitGuides: true);
             try { ThemePackage.Read(package); throw new InvalidOperationException("Format 2 accepted a missing guide sheet."); }
             catch (InvalidDataException) { }
@@ -154,6 +155,37 @@ internal static class ThemePackageTests
         }
         finally { Directory.Delete(root, true); }
         Console.WriteLine("PASS six default themes, modular upgrades, provider-scoped artwork, uninstall, Killswitch restoration, and buffered panorama playback.");
+    }
+
+    private static void CheckCatalogLoading(string root, string manifest)
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(root, "Catalog")).FullName;
+        string valid = Path.Combine(folder, "theme-summer-postcard.moretabstheme");
+        string invalid = Path.Combine(folder, "theme-invalid.moretabstheme");
+        MakeExample(valid, manifest);
+        MakeExample(invalid, manifest.Replace("summer-postcard", "invalid"));
+        using (var file = File.Open(invalid, FileMode.Open, FileAccess.ReadWrite))
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Update))
+        {
+            zip.GetEntry("strip.jpg").Delete();
+            using (var source = zip.GetEntry("menu.jpg").Open())
+            using (var target = zip.CreateEntry("strip.jpg").Open()) source.CopyTo(target);
+        }
+        var catalog = new ThemeCatalog(folder);
+        var theme = catalog.Installed.Single();
+        Check(theme.Id == "summer-postcard", "The catalog must still reject an incorrectly sized panorama.");
+        var icon = theme.Icon;
+        // A different editor can remove or replace the file after this window has read its manifest.
+        File.Delete(valid);
+        var art = theme.Artwork;
+        Check(art.Icon == icon && art.StripPanorama.Width >= 4096 && art.StartScene != art.Panorama &&
+            art.StripPanorama != ThemeSprites.For(MoreTabsTheme.NotebookColors).StripPanorama,
+            "First use must read the original theme's artwork even after its file changes.");
+        Check(ThemePackage.Scene(new byte[] { 0xff, 0xd8, 0xff }, () => art.Panorama) == art.Panorama,
+            "Unreadable deferred artwork must use a safe scene.");
+        catalog.Refresh();
+        Check(!catalog.Installed.Any(), "Refreshing retained an uninstalled theme.");
+        Console.WriteLine("PASS catalog checks panorama dimensions and keeps a safe snapshot for deferred rendering.");
     }
 
     private static void CheckThemePrompt(PageStrip strip)

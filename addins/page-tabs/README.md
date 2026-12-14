@@ -81,10 +81,12 @@ The launcher uses the .NET Framework x64 compiler and the installed OneNote 15 i
 | `Bind` | Matches the measured native editor to a OneNote COM window. Prints handles and bounds without moving controls or navigating. |
 | `Verify` | Creates two disposable notebooks, checks native paper export from an inactive page, keeps three pages, and picks an open page from the second notebook through **Pick a page**. Checks that its existing tab receives focus and the original tab retains its page. Also checks two **New Quick Note** selections with the destination set to a test section. Attempts to restore the original page and close the test notebooks. The disposable notebook files stay in the temporary directory. |
 | `HandsOn` | Sets up the same three disposable tabs and keeps the strip open for mouse and keyboard input. On **Close prototype**, checks for a typing marker in the disposable B page, restores the original page and closes the test notebooks. |
-| `Run` | Restores the saved tabs in the matched editor and follows its current page. When that editor closes, the running prototype waits for another compatible OneNote editor. **Close prototype** exits the program. |
+| `Run` | Attaches a strip to each compatible OneNote editor. Opening or closing another window leaves the other strips in place. **Close prototype** exits the program for all windows. |
 | `SelfTest` | Exercises a controlled window and starts fresh prototype processes to verify disk persistence, bookmark reopening, and recovery from an empty saved session. Tests Floaties at both dock positions and reads synthetic Sticky Notes through the Outlook and Graph fixtures. Uses isolated temporary data. |
 
-`Bind`, `Verify`, `HandsOn` and `Run` enumerate the visible layouts, then compare each COM window's top-level ancestor to the measured frames. They prefer the current COM window when it matches. If it cannot identify an editor, a single matching COM window is sufficient. With several candidates, supply `-WindowHandle` with the decimal frame number from the current measurement. The handle selects the initial attachment. A restarted editor receives a new handle. In the installed build, MoreTabs watches for the replacement OneNote process and reattaches the strip automatically. Choosing **Exit MoreTabs** in the tray stops that watcher.
+`Bind`, `Verify` and `HandsOn` compare each COM window's top-level ancestor to the measured frames. They prefer the current COM window when it matches. If it cannot identify an editor, a single matching COM window is sufficient. With several candidates, supply `-WindowHandle` with the decimal frame number from the current measurement. Using that option with `Run` limits the prototype to the specified window for its lifetime.
+
+By default, `Run` and the installed app watch for new editor windows, including after OneNote restarts. Each window has its own active page and navigation history. The saved tabs, bookmarks and settings are shared. MoreTabs applies the saved visibility of OneNote's section tabs and page list as soon as it can bind to the editor, before loading the theme catalog. OneNote may briefly show its own controls while the editor is starting. **Exit MoreTabs** in the tray stops the watcher and releases all strips.
 
 ### Saved tabs and bookmarks
 
@@ -110,7 +112,7 @@ Click the theme icon in **Tools** to open the **MoreTabs** menu. Notebook Colors
 
 Click the star beside a notebook, section group, section, or page to toggle its bookmark. The MoreTabs menu updates immediately, and the picker stays open so you can keep browsing. With the keyboard, highlight an entry and press **Ctrl+D** or **Space**. A section group with bookmarked descendants shows a filled star. Turning that star off removes the bookmarks beneath the group.
 
-The MoreTabs menu has the same rounded outline as the page picker. Beneath the tools, the bookmarks form one continuous pill. Colored notebook headings and section labels separate the groups. Only the first heading and the last row have rounded outer corners.
+The MoreTabs menu has the same rounded outline as the page picker. Even with no bookmarks, the menu stays open if you move the pointer past its edge or across a nearby tool. Press **Esc** or click outside to dismiss it. Beneath the tools, the bookmarks form one continuous pill. Colored notebook headings and section labels separate the groups. Only the first heading and the last row have rounded outer corners.
 
 Bookmarking a page saves its section and notebook too. When you remove the last page bookmark in a section, the section stays and a shrug appears beside its colored label. A section you bookmark on its own starts with a blank page area. Remove the last section and the notebook heading stays in the list.
 
@@ -361,9 +363,17 @@ MoreTabs first navigates using the saved page ID. If OneNote rejects it, MoreTab
 Run the launcher with `-Mode HandsOn` in a desktop PowerShell window. Wait for the three tabs and the console's READY message.
 
 1. From Dashboard in MoreTabs A, click **Schedule** in OneNote's own page list. The same tab should keep its colored bar and become Schedule, alongside the original Schedule tab. Use **Back** and watch the first tab return to Dashboard. Choose **+ → New Quick Note**, name it in its title field, and check that its active tab adopts the title.
-2. From **Dashboard / MoreTabs A**, put the caret in the page body and press **Ctrl+Alt+F6** to focus the active page tab. Press **Right** twice and **Enter** to open Dashboard in MoreTabs B. Without clicking, type `MoreTabs focus OK`. Try **Ctrl+Alt+F6** followed by **Escape** to return without navigating. The interactive prototype requests the shortcut while its editor is in the foreground and reports any registration conflict. Left and Right select a strip item, Enter activates it, and Escape exits the strip.
+2. From **Dashboard / MoreTabs A**, put the caret in the page body and press **Ctrl+Alt+F6** to focus the active page tab. Press **Right** twice and **Enter** to open Dashboard in MoreTabs B. Without clicking, type `MoreTabs focus OK`. Try **Ctrl+Alt+F6** followed by **Escape** to return without navigating. The foreground editor requests the shortcut and retries if another window still holds it. Left and Right select a strip item, Enter activates it, and Escape exits the strip.
 3. In each dock position, drag a side, the bottom edge and a corner of the window. Watch the strip during the drag and while holding the edge still before releasing it. Check that it stays visible in the selected dock and that the adjacent native controls remain usable. Maximize and restore the window, then collapse and expand the ribbon. If available, move the window to a display with a different scale setting.
 4. Click the **Close prototype** bomb in **Tools**. The output reports displayed test pages, highlighting, sampled layout changes, DPI and whether the B page body contains the marker. The operator supplies the observations about input method and focus. A normal exit alone does not establish that each step was exercised.
+
+### Multiple windows and startup
+
+Use the installed app or `Run` without a window handle for these checks. The single-window `HandsOn` test above uses a separate working set.
+
+1. In a fresh profile, open the MoreTabs menu. Move the pointer past the tools row, back over **Pick a page** on the strip, then onto the gear in the menu. Open Settings. Check **Esc** and a click outside the menu separately.
+2. Hide OneNote's own section tabs and page list. Restart OneNote with MoreTabs running. Check when the native controls disappear and confirm that the editor uses the reclaimed width. Repeat with the page list on the opposite side.
+3. Use **View → New Window**. Choose a different page in each window. Check both strips, each window's selected tab and the foreground keyboard shortcut. Close either window, open a page in the remaining window, then reopen a second window.
 
 ### Live desktop verification
 
